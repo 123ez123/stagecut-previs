@@ -13,6 +13,12 @@ class Conflict(ValueError):
     pass
 
 
+def cover_image(value):
+    if not isinstance(value,str) or not re.fullmatch('data:image/jpeg;base64,[a-zA-Z0-9+/=]{1,700000}',value):
+        raise ValueError('封面格式无效')
+    return value
+
+
 def read(path):
     return json.loads(path.read_text(encoding='utf8'))
 
@@ -59,6 +65,14 @@ class LocalProjectStore:
         return sorted((read(p) for p in self.root.glob('*/项目设定.json') if not p.parent.name.startswith('.')),
                       key=lambda m: m['updated'], reverse=True)
 
+    def director_settings(self, project, version, local):
+        meta=self.meta(project)
+        if meta['trash'] or version!=meta['rulesVersion']:
+            raise Conflict('项目设定已更新，请保存返回项目库，重新打开本集')
+        # 服务端读取所属项目的设定；分集的临时变化放在最后，按本场要求覆盖。
+        fields=[('世界观',meta['world']),('人物设定',meta['roles']),('表演与摄影风格',meta['style']),('本集及场次',local)]
+        return '\n'.join(name+'：'+value.strip() for name,value in fields if value and value.strip())
+
     def episode(self, project, episode):
         meta = self.meta(project)
         if meta['trash'] or not any(e['id'] == episode for e in meta['episodes']):
@@ -81,7 +95,11 @@ class LocalProjectStore:
                 raise Conflict('另一窗口已保存新版，请另存当前工程后重新打开')
             data = validate(d['data'])
             write(path, dict(revision=current['revision']+1, data=data))
-            self.update(m)
+            if not m['cover'] and d.get('cover'):
+                m['cover']=cover_image(d['cover'])
+            # 分集有自己的 revision。保存播放位置不使别的窗口正在编辑的项目设定或封面失效。
+            m['updated']=time.time()
+            write(self.path(key)/'项目设定.json',m)
             return dict(revision=current['revision']+1)
         if d.get('version') != m['version']:
             raise Conflict('项目已更新，请刷新项目库再试')
