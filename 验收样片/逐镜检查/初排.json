@@ -1,0 +1,406 @@
+{
+  "report": [
+    {
+      "id": "S002",
+      "before": 140,
+      "after": 0,
+      "framedFixture": "fixture-6"
+    },
+    {
+      "id": "S003",
+      "before": 164,
+      "after": 164
+    },
+    {
+      "id": "S008",
+      "before": 140,
+      "after": 140
+    }
+  ],
+  "shots": {
+    "S002": {
+      "grid": [
+        [
+          "r5",
+          "r5",
+          "时钟",
+          "-",
+          "-"
+        ],
+        [
+          "r5",
+          "r5",
+          "时钟",
+          "第六张票（钟背起始位置）",
+          "-"
+        ],
+        [
+          "-",
+          "时钟",
+          "时钟",
+          "第六张票（钟背起始位置）",
+          "-"
+        ],
+        [
+          "场",
+          "时钟",
+          "时钟",
+          "第六张票（钟背起始位置）",
+          "场"
+        ],
+        [
+          "场",
+          "场",
+          "时钟",
+          "场",
+          "场"
+        ]
+      ],
+      "samples": [
+        {
+          "fixtureCenter": [
+            -1.1604456567456558e-16,
+            -1.0315072504405828e-16,
+            0.9872279831272283
+          ],
+          "fixtureInFrame": true,
+          "subjectBlocked": false,
+          "propHidden": null
+        },
+        {
+          "fixtureCenter": [
+            -1.1604456567456558e-16,
+            -1.0315072504405828e-16,
+            0.9872279831272283
+          ],
+          "fixtureInFrame": true,
+          "subjectBlocked": false,
+          "propHidden": null
+        },
+        {
+          "fixtureCenter": [
+            -1.1604456567456558e-16,
+            -1.0315072504405828e-16,
+            0.9872279831272283
+          ],
+          "fixtureInFrame": true,
+          "subjectBlocked": false,
+          "propHidden": null
+        },
+        {
+          "fixtureCenter": [
+            -1.1604456567456558e-16,
+            -1.0315072504405828e-16,
+            0.9872279831272283
+          ],
+          "fixtureInFrame": true,
+          "subjectBlocked": false,
+          "propHidden": null
+        },
+        {
+          "fixtureCenter": [
+            -1.1604456567456558e-16,
+            -1.0315072504405828e-16,
+            0.9872279831272283
+          ],
+          "fixtureInFrame": true,
+          "subjectBlocked": false,
+          "propHidden": null
+        }
+      ],
+      "cam": [
+        {
+          "eye": [
+            0.9058055737450547,
+            0.3,
+            -0.2552866136064875
+          ],
+          "aim": [
+            -0.35,
+            0.3,
+            -1.65
+          ],
+          "fov": 32
+        },
+        {
+          "eye": [
+            0.9058055737450547,
+            0.3,
+            -0.2552866136064875
+          ],
+          "aim": [
+            -0.35,
+            0.3,
+            -1.65
+          ],
+          "fov": 32
+        }
+      ]
+    },
+    "S003": {
+      "grid": [
+        [
+          "场",
+          "r6",
+          "r6",
+          "r1",
+          "r1"
+        ],
+        [
+          "场",
+          "r6",
+          "r6",
+          "场",
+          "r1"
+        ],
+        [
+          "长桌",
+          "r6",
+          "r6",
+          "r1",
+          "r1"
+        ],
+        [
+          "r6",
+          "r6",
+          "r6",
+          "r1",
+          "r1"
+        ],
+        [
+          "r6",
+          "r6",
+          "r6",
+          "r1",
+          "r1"
+        ]
+      ],
+      "samples": [
+        {
+          "fixtureCenter": [
+            0.01071850729277445,
+            0.10483362886806001,
+            0.9940140886595015
+          ],
+          "fixtureInFrame": true,
+          "subjectBlocked": false,
+          "propHidden": true
+        },
+        {
+          "fixtureCenter": [
+            -0.07113864291254422,
+            0.10819531891659388,
+            0.9939474539238312
+          ],
+          "fixtureInFrame": true,
+          "subjectBlocked": false,
+          "propHidden": true
+        },
+        {
+          "fixtureCenter": [
+            -0.3355143766395622,
+            0.09411825252322177,
+            0.9936519377634426
+          ],
+          "fixtureInFrame": true,
+          "subjectBlocked": false,
+          "propHidden": true
+        },
+        {
+          "fixtureCenter": [
+            -0.8554911490978157,
+            -0.05512060373997534,
+            0.9926143855090608
+          ],
+          "fixtureInFrame": true,
+          "subjectBlocked": false,
+          "propHidden": true
+        },
+        {
+          "fixtureCenter": [
+            -1.1700376640179564,
+            -0.20325117086708955,
+            0.9917120446524625
+          ],
+          "fixtureInFrame": false,
+          "subjectBlocked": false,
+          "propHidden": true
+        }
+      ],
+      "cam": [
+        {
+          "eye": [
+            0.93,
+            1.43,
+            1.97
+          ],
+          "aim": [
+            0.27,
+            0.77,
+            0.15
+          ],
+          "fov": 44
+        },
+        {
+          "eye": [
+            1.02,
+            1.43,
+            1.69
+          ],
+          "aim": [
+            1.3,
+            1.16,
+            0.92
+          ],
+          "fov": 44
+        }
+      ]
+    },
+    "S008": {
+      "grid": [
+        [
+          "-",
+          "-",
+          "-",
+          "-",
+          "-"
+        ],
+        [
+          "-",
+          "-",
+          "-",
+          "-",
+          "-"
+        ],
+        [
+          "场",
+          "场",
+          "场",
+          "场",
+          "场"
+        ],
+        [
+          "场",
+          "场",
+          "场",
+          "场",
+          "场"
+        ],
+        [
+          "场",
+          "场",
+          "场",
+          "场",
+          "场"
+        ]
+      ],
+      "samples": [
+        {
+          "fixtureCenter": [
+            0.7604080436600871,
+            -2.944349964085033,
+            0.9505692313660288
+          ],
+          "fixtureInFrame": false,
+          "subjectBlocked": false,
+          "propHidden": null
+        },
+        {
+          "fixtureCenter": [
+            0.7604080436600871,
+            -2.944349964085033,
+            0.9505692313660288
+          ],
+          "fixtureInFrame": false,
+          "subjectBlocked": false,
+          "propHidden": null
+        },
+        {
+          "fixtureCenter": [
+            0.7604080436600871,
+            -2.944349964085033,
+            0.9505692313660288
+          ],
+          "fixtureInFrame": false,
+          "subjectBlocked": false,
+          "propHidden": null
+        },
+        {
+          "fixtureCenter": [
+            0.7604080436600871,
+            -2.944349964085033,
+            0.9505692313660288
+          ],
+          "fixtureInFrame": false,
+          "subjectBlocked": false,
+          "propHidden": null
+        },
+        {
+          "fixtureCenter": [
+            0.7604080436600871,
+            -2.944349964085033,
+            0.9505692313660288
+          ],
+          "fixtureInFrame": false,
+          "subjectBlocked": false,
+          "propHidden": null
+        }
+      ],
+      "cam": [
+        {
+          "eye": [
+            -0.26936336673094985,
+            1.3932,
+            -1.0270943484963244
+          ],
+          "aim": [
+            -5.298288576938556,
+            0.9132,
+            -4.169515585399229
+          ],
+          "fov": 73
+        },
+        {
+          "eye": [
+            -0.26936336673094985,
+            1.3932,
+            -1.0270943484963244
+          ],
+          "aim": [
+            -5.298288576938556,
+            0.9132,
+            -4.169515585399229
+          ],
+          "fov": 73
+        }
+      ]
+    }
+  },
+  "issues": [
+    {
+      "id": "S003",
+      "msg": "道具「五张票」在 5/5 个采样点被实体遮住。",
+      "level": "道具遮挡"
+    },
+    {
+      "id": "S003",
+      "msg": "关键道具在 1/5 个采样点贴近画框边缘。",
+      "level": "道具构图"
+    },
+    {
+      "id": "S003",
+      "msg": "主体上身有 1/5 个采样点出画。",
+      "level": "构图"
+    },
+    {
+      "id": "S003",
+      "msg": "机位跨过两人的连线，连看前后镜检查银幕方向。",
+      "level": "轴线"
+    },
+    {
+      "id": "S008",
+      "msg": "拍摄对象「时钟」在 5/5 个采样点遇到画框边缘或遮挡。",
+      "level": "道具构图"
+    }
+  ]
+}

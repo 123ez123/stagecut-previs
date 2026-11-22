@@ -1,0 +1,15 @@
+{
+  "historicalCameraUnchanged": true,
+  "firstRehearsal": {
+    "id": "S002",
+    "before": 152,
+    "after": 12,
+    "framedFixture": "fixture-6"
+  },
+  "pointOfViewUntouched": true,
+  "lockedCameraUnchanged": true,
+  "actualUI": true,
+  "loadedOriginalAIDraftResponse": true,
+  "liveAiForReplay": false,
+  "runtimeErrors": []
+}
