@@ -83,7 +83,7 @@ function choose(i,editView=false){if(busy)return;pause();idx=Math.max(0,Math.min
 function clipTools(){
  if(!p)return;
  $('leftClip').disabled=idx===0;$('rightClip').disabled=idx===p.shots.length-1;$('dropClip').disabled=p.shots.length===1;
- const current=shot(),color=tags[current.colorTag];$('tagClip').textContent=color?'● '+color[0]:'标色';$('tagClip').style.color=color?.[1]||'';
+ const current=shot();
  const checks=neighborNote(p.shots[idx-1],current)||[];
  const first=checks[0],name=first&&p.roles.find(r=>r.id===first.actor)?.name;
  $('spliceInfo').textContent=first?'入镜接点 · '+name+' 起点与前镜相差 '+first.meters.toFixed(1)+' 米，朝向差 '+Math.round(first.yaw)+'°（省略时间时可保留）':current.entry?'入镜 · '+current.entry:'';
@@ -92,10 +92,23 @@ function selectAfterEdit(i){idx=i;frame=key=0;who=shot().focus;}
 function moveClip(from,to){if(from===to||to<0||to>=p.shots.length)return;edit(()=>{const [s]=p.shots.splice(from,1);p.shots.splice(to,0,s);selectAfterEdit(to);},{retime:false});revealClip();}
 function revealClip(){const el=$('rail').querySelector('.clip.active');if(el){const rail=$('rail'),r=rail.getBoundingClientRect(),b=el.getBoundingClientRect();if(b.left<r.left)rail.scrollLeft+=b.left-r.left;else if(b.right>r.right)rail.scrollLeft+=b.right-r.right;}}
 function copyClip(){edit(()=>{p.shots.splice(idx+1,0,duplicateShot(shot()));selectAfterEdit(idx+1);},{retime:false});revealClip();}
-function removeClip(){if(p.shots.length===1)return;edit(()=>{p.shots.splice(idx,1);selectAfterEdit(Math.min(idx,p.shots.length-1));},{retime:false});status('已删除镜头，可撤销。');}
-function tagDialog(){
- dialog('镜头颜色 · '+shot().id,'<div class="swatches">'+[['',['清除颜色','#7d8691']],...Object.entries(tags)].map(([k,[name,color]])=>'<button data-tag="'+k+'" aria-pressed="'+((shot().colorTag||'')===k)+'"><i style="background:'+color+'"></i>'+name+'</button>').join('')+'</div>');
- $('dlgBody').querySelectorAll('[data-tag]').forEach(b=>b.onclick=()=>{closeDialog();edit(()=>{if(b.dataset.tag)shot().colorTag=b.dataset.tag;else delete shot().colorTag;},{retime:false,visual:false});});
+function removeClip(){
+ if(p.shots.length===1)return;
+ const id=shot().id;
+ dialog('删除镜头？','<p>'+esc(id+' · '+shot().name)+'</p><div class="row">'+button('cancelDrop','取消')+button('confirmDrop','删除镜头')+'</div>');
+ $('cancelDrop').onclick=closeDialog;$('cancelDrop').focus();
+ $('confirmDrop').onclick=()=>{closeDialog();if(shot().id!==id)return;
+  edit(()=>{p.shots.splice(idx,1);selectAfterEdit(Math.min(idx,p.shots.length-1));},{retime:false});status('镜头已删除，可撤销。');};
+}
+function addPalette(card,s){
+ const pin=document.createElement('button');pin.className='colorPin';pin.title='镜头标色';pin.setAttribute('aria-label','镜头标色');pin.textContent='●';
+ const palette=document.createElement('span');palette.className='clipPalette';
+ for(const [k,[name,color]] of [['',['清除颜色','#aaa']],...Object.entries(tags)]){
+  const b=document.createElement('button');b.title=name;b.setAttribute('aria-label',name);b.style.color=color;b.textContent=k?'●':'×';
+  b.onclick=e=>{e.stopPropagation();snapshot();s.colorTag=k;card.style.setProperty('--clip-color',color);card.classList.remove('picking');rev++;saveSoon();};
+  palette.append(b);
+ }
+ pin.onclick=e=>{e.stopPropagation();card.classList.toggle('picking');};card.append(pin,palette);
 }
 function indexSelection(){
  const rows=$('indexRows'),selected=rows.querySelector('[aria-current="true"]');
@@ -124,9 +137,10 @@ function rail(){
  const gap=i=>{const b=document.createElement('button');b.className='between';b.title='在此处插入镜头';b.setAttribute('aria-label','在第 '+(i+1)+' 个位置插镜');b.textContent='+';b.onclick=()=>oneDialog('insert',i);r.append(b);};
  p.shots.forEach((s,i)=>{
    gap(i);const c=document.createElement('div');c.className='clip';c.tabIndex=0;c.setAttribute('role','button');c.dataset.i=i;c.setAttribute('aria-label',s.id+' '+s.name+(tags[s.colorTag]?' · '+tags[s.colorTag][0]+ '标记':''));if(tags[s.colorTag])c.style.setProperty('--clip-color',tags[s.colorTag][1]);c.style.width=Math.min(234,Math.max(104,74+s.frames*1.02))+'px';
-   c.innerHTML='<img alt=""><span class="num">'+String(i+1).padStart(2,'0')+' · '+(s.frames/24).toFixed(1)+'s</span><span class="name">'+(tags[s.colorTag]?'<i class="clipTag" title="'+tags[s.colorTag][0]+'"></i>':'')+esc(s.name)+'</span><span class="edge" title="拖动改时长"></span>';
+   c.innerHTML='<img alt=""><span class="num">'+String(i+1).padStart(2,'0')+ '</span><span class="name">'+(tags[s.colorTag]?'<i class="clipTag" title="'+tags[s.colorTag][0]+'"></i>':'')+esc(s.name)+'</span><span class="edge" title="拖动改时长"></span>';
+   c.title=s.name+' · '+(s.frames/24).toFixed(2)+' 秒';addPalette(c,s);
    const cached=thumbs.get(thumbKey(s));if(cached)c.firstChild.src=cached;
-   c.onclick=e=>{if(!e.target.closest('.edge'))choose(i);};c.ondblclick=()=>choose(i,true);c.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();choose(i,true);};};
+   c.onclick=e=>{if(!e.target.closest('.edge'))choose(i);};c.ondblclick=e=>{if(!e.target.closest('button'))choose(i,true);};c.onkeydown=e=>{if(e.key==='Enter'&&e.target===c){e.preventDefault();choose(i,true);};};
    const edge=c.querySelector('.edge');edge.onpointerdown=e=>{
     e.preventDefault();e.stopPropagation();pause();const x=e.clientX,f=s.frames;let newF=f;
     const move=e=>{newF=Math.max(6,Math.min(14400,f+Math.round((e.clientX-x)*.75)));c.style.width=Math.min(234,Math.max(104,74+newF*1.02))+'px';c.querySelector('.num').textContent=s.id+' · '+newF+'f';};
@@ -688,10 +702,10 @@ function wire(){
  $('play').onclick=()=>play();$('previous').onclick=()=>choose(idx-1);$('next').onclick=()=>choose(idx+1);$('seek').oninput=e=>{pause();setMode('navigate');locate(+e.target.value);};
  $('undo').onclick=()=>restore(history,future);$('redo').onclick=()=>restore(future,history);$('guides').onclick=()=>$('guide').hidden=!$('guide').hidden;
  // Sortable 只排序镜卡；间隙按钮和改时长的右边缘保留自己的操作。
- Sortable.create($('rail'),{draggable:'.clip',filter:'.edge,.between',preventOnFilter:false,direction:'horizontal',animation:130,delay:150,delayOnTouchOnly:true,ghostClass:'dropGhost',
+ Sortable.create($('rail'),{draggable:'.clip',filter:'.edge,.between,button,.clipPalette',preventOnFilter:false,direction:'horizontal',animation:130,delay:150,delayOnTouchOnly:true,ghostClass:'dropGhost',
   onEnd:e=>{if(e.oldDraggableIndex!==e.newDraggableIndex)moveClip(e.oldDraggableIndex,e.newDraggableIndex);}
  });
- $('dupClip').onclick=copyClip;$('dropClip').onclick=removeClip;$('leftClip').onclick=()=>moveClip(idx,idx-1);$('rightClip').onclick=()=>moveClip(idx,idx+1);$('tagClip').onclick=tagDialog;
+ $('dupClip').onclick=copyClip;$('dropClip').onclick=removeClip;$('leftClip').onclick=()=>moveClip(idx,idx-1);$('rightClip').onclick=()=>moveClip(idx,idx+1);
  $('insert').onclick=()=>oneDialog('insert',idx+1);$('save').onclick=()=>{download(p.title+'.分镜工程.json',p);status('已下载可编辑工程，含场景资产和镜头参数。');};
  $('open').onclick=()=>$('file').click();$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{const loaded=validate(JSON.parse(await f.text()));loadProject(loaded);status('已打开 '+loaded.title);}catch(e){status(e.message);}};
  $('export').onclick=exportFilm;$('rail').onscroll=scheduleThumbs;
