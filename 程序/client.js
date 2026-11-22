@@ -187,7 +187,11 @@ function currentPlan(){
  if(!d)return null;
  // 老工程只有设定正文。新版还要核对版本，避免另一窗口改了设定后误用旧导演单。
  if(projectMeta && d.rulesVersion!=null && d.rulesVersion!==projectMeta.rulesVersion)return null;
- return d.script===$('scriptInput').value.trim()&&d.settings===projectSettings($('rulesInput').value.trim())?d.outline:null;
+ const local=$('rulesInput').value.trim();
+ // 旧单片工程只存原文；搬入新项目后，字段前加的“本集及场次”不代表规则有变。
+ const imported=d.rulesVersion==null && projectMeta && !projectMeta.world && !projectMeta.roles &&
+  (!projectMeta.style||projectMeta.style===d.settings) && local===d.settings;
+ return d.script===$('scriptInput').value.trim()&&(d.settings===projectSettings(local)||imported)?d.outline:null;
 }
 function directorSheet(){
  const active=currentPlan(),plan=active||p.planDraft?.outline,host=$('planSheet');
