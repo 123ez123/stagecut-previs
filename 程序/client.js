@@ -69,7 +69,7 @@ function edit(fn,{retime=true,visual=true}={}){
  try{fn();modified(visual,retime);}catch(e){const old=history.pop();p=old.p;idx=old.idx;frame=old.frame;status(e.message);}
  redraw();
 }
-function showPage(name){page=name;pause();for(const n of ['script','stage','review'])$(n+'Page').hidden=n!==name;document.querySelectorAll('[data-page]').forEach(b=>{b.classList.toggle('on',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});if(name==='script'){if(!$('scriptInput').dataset.dirty){$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings;}breakdown();}if(name==='review')review();if(name==='stage')draw();}
+function showPage(name){page=name;pause();for(const n of ['script','stage','review'])$(n+'Page').hidden=n!==name;document.querySelectorAll('[data-page]').forEach(b=>{b.classList.toggle('on',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});if(name==='script'){if(!$('scriptInput').dataset.dirty){$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings??'';}breakdown();}if(name==='review')review();if(name==='stage')draw();}
 function dialog(title,html,locked=false){$('dlgTitle').textContent=title;$('dlgBody').innerHTML=html;$('dismiss').hidden=locked;if(!$('dialog').open)$('dialog').showModal();}
 function closeDialog(){$('dialog').close();}
 function download(file,data){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -183,15 +183,24 @@ function scheduleThumbs(){
 }
 function redraw(){idx=Math.min(idx,p.shots.length-1);frame=Math.max(0,Math.min(frame,shot().frames-1));$('title').textContent=p.title;$('meta').textContent=p.sets.length+' 场  /  '+p.shots.length+' 镜  /  24 fps';$('timelineInfo').textContent=p.shots.length+' 镜 · '+clock(sum());$('undo').disabled=!history.length;$('redo').disabled=!future.length;rail();inspector();draw();if(page==='script')breakdown();if(page==='review')review();}
 function currentPlan(){
- const d=p.planDraft;return d&&d.script===$('scriptInput').value.trim()&&d.settings===projectSettings($('rulesInput').value.trim())?d.outline:null;
+ const d=p.planDraft;
+ if(!d)return null;
+ // 老工程只有设定正文。新版还要核对版本，避免另一窗口改了设定后误用旧导演单。
+ if(projectMeta && d.rulesVersion!=null && d.rulesVersion!==projectMeta.rulesVersion)return null;
+ return d.script===$('scriptInput').value.trim()&&d.settings===projectSettings($('rulesInput').value.trim())?d.outline:null;
 }
 function directorSheet(){
- const plan=currentPlan(),host=$('planSheet');
- $('split').disabled=!plan;$('split').title=plan?'使用当前导演单生成镜头':'先生成与当前剧本一致的导演单';
+ const active=currentPlan(),plan=active||p.planDraft?.outline,host=$('planSheet');
+ $('split').disabled=!active;$('split').title=active?'使用当前导演单生成镜头':'先生成与当前剧本一致的导演单';
  host.replaceChildren();
- if(!plan){if(p.planDraft)host.textContent='剧本或设定已修改，可以重新生成导演单。';return;}
+ if(!plan?.cards?.length)return;
  const reports=(plan.cardReview||[]).map(r=>'<details class="checkNotes"><summary>'+esc(r.first+' – '+r.last)+' · '+(plan.reviewStale?'修改前复核':'开拍前复核')+'</summary>'+[['knowledge','视点'],['space','空间'],['cut','剪点']].map(([k,n])=>'<p><b>'+n+'　</b>'+esc(r[k])+'</p>').join('')+'</details>').join('');
  host.innerHTML=reports+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard"><summary><span class="frameArt">'+composition(c.framing)+'</span><span><small>'+esc(c.id+' · '+framingNames[c.framing]+' · '+c.owner)+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody"><blockquote>'+esc(c.source)+'</blockquote><div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ // 更换项目设定后仍可翻看当时的导演单，重新生成后才能按新设定拍摄。
+ if(!active){
+  const hint=document.createElement('p');hint.className='hint';hint.textContent='上次的导演单 · 剧本或设定已有更新';host.prepend(hint);
+  host.querySelectorAll('[data-card]').forEach(input=>input.disabled=true);return;
+ }
  host.querySelectorAll('[data-card]').forEach(input=>input.onchange=()=>{const c=plan.cards[+input.dataset.card],k=input.dataset.field,val=input.value.trim();if(!val||k==='seconds'&&(+val<.25||+val>120)){input.value=c[k];return;}snapshot();plan.reviewStale=true;for(const x of host.querySelectorAll('.checkNotes summary'))x.textContent=x.textContent.replace('开拍前复核','修改前复核');c[k]=k==='seconds'?+val:val;
   if(['framing','view','owner'].includes(k)){
    if(k==='framing')c.view=val==='POV'?'眼睛所见':c.view==='眼睛所见'?'依附人物':c.view;
@@ -937,7 +946,7 @@ function upgradeLook(data){
  }
  return data;
 }
-function loadProject(data){$('findShot').value='';$('clearRows').replaceChildren();data=upgradeLook(data);pause();if(p)snapshot();p=data;idx=frame=key=0;tab='quick';who=p.shots[0].focus;issues=null;delete $('scriptInput').dataset.dirty;$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings;setMode('navigate');modified(false);redraw();}
+function loadProject(data){$('findShot').value='';$('clearRows').replaceChildren();data=upgradeLook(data);pause();if(p)snapshot();p=data;idx=frame=key=0;tab='quick';who=p.shots[0].focus;issues=null;delete $('scriptInput').dataset.dirty;$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings??'';setMode('navigate');modified(false);redraw();}
 async function boot(){
  try{changeTheme(localStorage.getItem('stagecut-theme'));
   token=(await api('info')).token;

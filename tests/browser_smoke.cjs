@@ -1,0 +1,182 @@
+// 用真实 Chrome / Chromium 检查用户操作。服务、浏览器和工程均使用本次测试的临时目录。
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+const { setTimeout: sleep } = require('node:timers/promises');
+
+const program = path.resolve(__dirname, '..', '程序');
+const children = [];
+let temporary, socket, cleaning;
+const errors = [];
+
+function findChrome() {
+  if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
+  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+    const found = spawnSync('which', [name], {encoding:'utf8'});
+    if (found.status === 0) return found.stdout.trim();
+  }
+  if (process.platform === 'darwin') {
+    for (const root of [path.parse(os.homedir()).root, os.homedir()]) {
+      for (const app of ['Google Chrome', 'Chromium']) {
+        const executable = path.join(root, 'Applications', app+'.app', 'Contents', 'MacOS', app);
+        if (fs.existsSync(executable)) return executable;
+      }
+    }
+  }
+  throw new Error('未找到 Chrome / Chromium，请通过 CHROME_BIN 指定浏览器可执行文件。');
+}
+
+function launch(command, args, options = {}) {
+  const child = spawn(command, args, {stdio:['ignore','pipe','pipe'], detached:true, ...options});
+  children.push(child);
+  let stderr = '';
+  child.stderr.on('data', data => { stderr = (stderr + data).slice(-1800); });
+  child.on('error', error => { child.failure = error; });
+  child.on('exit', (code, signal) => {
+    child.failure ??= new Error(path.basename(command)+' 已退出 '+(signal || code)+' '+stderr);
+  });
+  return child;
+}
+
+async function waitFor(check, label, timeout = 30000) {
+  const until = Date.now() + timeout;
+  while (Date.now() < until) {
+    for (const child of children) if (child.failure) throw child.failure;
+    const result = await check();
+    if (result) return result;
+    await sleep(120);
+  }
+  throw new Error('等待超时：'+label);
+}
+
+function cleanup() {
+  if (cleaning) return cleaning;
+  cleaning = (async () => {
+    socket?.close();
+    // 每个子进程创建独立 POSIX 进程组。只清理本次服务及其浏览器子进程。
+    const groups = children.map(c=>c.pid).filter(Boolean);
+    for (const pid of groups) { try { process.kill(-pid,'SIGTERM'); } catch {} }
+    for (let i=0;i<20 && children.some(c=>c.pid&&c.exitCode===null&&c.signalCode===null);i++) await sleep(100);
+    for (const pid of groups) { try { process.kill(-pid,'SIGKILL'); } catch {} }
+    if (temporary) await fsp.rm(temporary,{recursive:true,force:true,maxRetries:8,retryDelay:120});
+  })();
+  return cleaning;
+}
+
+async function startService() {
+  // 交给内核分配测试端口，无需占用正式工作台的端口或读取它的工程目录。
+  const code = [
+    'from server import ThreadingHTTPServer, Handler',
+    "with ThreadingHTTPServer(('127.0.0.1',0), Handler) as service:",
+    "    print(service.server_port, flush=True)",
+    '    service.serve_forever()'
+  ].join('\n');
+  const child = launch(process.env.PYTHON_BIN||'python3',['-u','-c',code],{
+    cwd:program,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',
+      STAGECUT_DATA_DIR:path.join(temporary,'data'),STAGECUT_OUTPUT_DIR:path.join(temporary,'export')}
+  });
+  let output='';child.stdout.on('data',buf=>{output+=buf;});
+  const port=await waitFor(()=>output.trim().match(/^\d+$/)?.[0],'临时工作台启动');
+  return 'http://127.0.0.1:'+port;
+}
+
+async function startBrowser(executable) {
+  const profile=path.join(temporary,'browser');
+  launch(executable,['--headless','--no-first-run','--disable-background-networking',
+    '--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader',
+    '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank']);
+  const port=await waitFor(async()=>{
+    try {return (await fsp.readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];}
+    catch (error) {if(error.code!=='ENOENT')throw error;return null;}
+  },'浏览器调试端口');
+  const tab=await waitFor(async()=>{
+    const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+    return targets.find(t=>t.type==='page')?.webSocketDebuggerUrl;
+  },'测试页面');
+  socket=new WebSocket(tab);await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});
+  let next=0;
+  const pending=new Map();
+  socket.onmessage=event=>{
+    const msg=JSON.parse(event.data),call=pending.get(msg.id);
+    if(call){pending.delete(msg.id);clearTimeout(call.timer);if(msg.error)call.reject(Error(msg.error.message));else call.resolve(msg.result);}
+    if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.exception?.description||msg.params.exceptionDetails.text);
+  };
+  const send=(method,params={})=>new Promise((resolve,reject)=>{
+    const id=++next;
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error('浏览器指令超时：'+method));},30000);
+    pending.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));
+  });
+  async function evaluate(expression) {
+    const res=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+    if(res.exceptionDetails)throw Error(res.exceptionDetails.exception?.description||res.exceptionDetails.text);
+    return res.result.value;
+  }
+  const until=(expression,label=expression)=>waitFor(async()=>{
+    try{return await evaluate(expression);}catch(err){if(/context was destroyed|Cannot find context/i.test(err.message))return false;throw err;}
+  },label);
+  async function click(selector){
+    const literal=JSON.stringify(selector);
+    await until('!!document.querySelector('+literal+')','查找 '+selector);
+    const center=await evaluate(`(()=>{const e=document.querySelector(${literal});e.scrollIntoView({block:'nearest',inline:'nearest'});
+      const b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+      if(!b.width||!b.height||!e.contains(document.elementFromPoint(x,y)))throw Error('控件被遮住：'+${literal});return {x,y};})()`);
+    for(const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
+      await send('Input.dispatchMouseEvent',{type,buttons,button:'left',clickCount:1,...center});
+  }
+  await send('Runtime.enable');await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+  return {send,evaluate,until,click};
+}
+
+async function run(){
+  if(process.platform==='win32')throw Error('此脚本使用 POSIX 进程组，请在 macOS 或 Linux 运行。');
+  if(typeof WebSocket!=='function')throw Error('需要 Node.js 22 或更高版本。');
+  const executable=findChrome();
+  temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
+  const origin=await startService(),{send,evaluate,until,click}=await startBrowser(executable);
+  await send('Page.navigate',{url:origin});
+  await until("document.body.dataset.ready==='true' && !!document.querySelector('.createTile')",'空项目库');
+
+  const nameDialog=async value=>{
+    await until("document.activeElement===document.querySelector('#dlgBody input')",'项目名称输入焦点');
+    await send('Input.insertText',{text:value});await click('#dlgBody form button');
+    await until("!document.getElementById('dialog').open",'保存名称');
+  };
+  await click('.createTile');await nameDialog('回归样本');await until("!!document.querySelector('.projectBible')");
+  assert.equal(await evaluate("document.querySelectorAll('.episodeRow').length"),0);
+  await click('.libBar button[aria-label="＋ 新建作品"]');await nameDialog('试播集');
+  await click('.episodeRow a');await until("document.body.dataset.ready==='true' && !!window.stagecut?.project && !!location.search.match(/episode=/)",'进入分集');
+  assert.equal(await evaluate('stagecut.project.title'),'试播集');
+  console.log('通过：空库新建项目、零默认集、手动建集并打开。');
+
+  await click('#projectMenu summary');
+  await evaluate("const th=document.getElementById('themeChoice');th.value='云白';th.dispatchEvent(new Event('change',{bubbles:true}))");
+  assert.equal(await evaluate('document.documentElement.dataset.theme'),'云白');
+  await click('#examples');await click('[data-example="8"]');
+  await until("stagecut.project.title==='过闸' && document.querySelectorAll('#rail .clip').length===7",'内置样片');
+  await click('[data-tab="shot"]');await click('[data-mm="50"]');
+  assert(Math.abs(await evaluate("Number(document.getElementById('focal').value)")-50)<.1);
+  await click('#dropClip');await until("document.activeElement.id==='cancelDrop'");
+  await click('#cancelDrop');assert.equal(await evaluate("stagecut.project.shots.length"),7);
+  await click('#dropClip');await click('#confirmDrop');assert.equal(await evaluate('stagecut.project.shots.length'),6);
+  await click('#undo');assert.equal(await evaluate('stagecut.project.shots.length'),7);
+  console.log('通过：主题切换、内置样片、50 毫米焦距、删除确认与撤销。');
+
+  const lines=await evaluate("stagecut.project.shots.flatMap(s=>s.dialogue||[]).length");
+  assert(lines>1);assert.equal(await evaluate("document.querySelectorAll('.mixClip').length"),lines);
+  await click('#newMixTrack');await click('#createMixTrack');
+  await click('.mixClip');await until("!document.getElementById('voiceEditPanel').hidden");
+  await evaluate("const lane=document.querySelector('#voiceEditPanel select');lane.value='对白 1';lane.dispatchEvent(new Event('change',{bubbles:true}));");
+  await until("stagecut.project.shots.flatMap(s=>s.dialogue||[]).some(l=>l.track==='对白 1')");
+  await click('#libraryBack');await until("document.body.dataset.ready==='true' && !!document.querySelector('.episodeRow a')",'保存回项目库');
+  await click('.episodeRow a');
+  await until("document.body.dataset.ready==='true' && !!window.stagecut?.project && stagecut.project.shots.some(s=>s.dialogue?.some(l=>l.track==='对白 1'))",'分集重新打开后保留音轨');
+  assert.equal(await evaluate("document.documentElement.dataset.theme"),'云白');assert.deepEqual(errors,[]);
+  console.log('通过：整集显示多句对白、新建轨道、换轨、保存重开；浏览器脚本异常为零。');
+}
+
+for (const [signal,code] of [['SIGINT',130],['SIGTERM',143]]) process.once(signal,()=>{cleanup().finally(()=>process.exit(code));});
+run().catch(err=>{console.error(err.message);process.exitCode=1;}).finally(cleanup);

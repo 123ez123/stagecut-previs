@@ -1,0 +1,22 @@
+# 工作台回归检查
+
+在仓库根目录运行。浏览器检查使用仓库内的「过闸」样片、临时服务端口、空项目目录和新浏览器配置。退出后会清理测试进程与临时文件，适合在修改界面、存档或打包前运行。
+
+## 浏览器操作
+
+开发环境需要 macOS 或 Linux、Python 3.10 及以上、Node.js 22 及以上、Chrome 或 Chromium。浏览器检查使用仓库里的已打包前端，修改前端源码后请先按主 README 重新构建。
+
+```sh
+node tests/browser_smoke.cjs
+```
+
+如果浏览器或 Python 安装在自定义位置，可设置 `CHROME_BIN` 或 `PYTHON_BIN`，其值为本机相应可执行文件的位置。
+
+脚本验证建项目、手动建集、切换主题、毫米焦距、删除和撤销，以及整集对白换轨后保存重开。任一断言失败会报告错误并返回非零退出码。运行过程使用本地样片，可离线完成。
+
+## 存储与声音数据
+
+```sh
+python3 tests/test_project_store.py
+python3 -m unittest discover -s 程序/tests -p 'test_*.py'
+```
