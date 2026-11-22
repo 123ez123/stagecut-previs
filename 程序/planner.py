@@ -1,5 +1,6 @@
 from directing import frame_open_window
 """剧本拆解与镜头表编译。几何单位为米，时间统一为 24 fps 的整数帧。"""
+from rider_binding import bind_riders
 from director_sheet import METHOD, sheet_schema, build_cards, check_cards, shoot_groups, apply_cards, review_cards
 from directing import resolve_events, schemas, validate_outline, apply_outline, shot_fields, camera_stage, finish_layout
 import hashlib, json, math, os, re, shutil, subprocess, tempfile, threading
@@ -153,6 +154,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         return data
     update('正在读取已确认的导演单' if approved is not None else '正在拆剧情节拍、角色与实物道具')
     prompt=PROMPT+' 遇到驾驶或追逐，按每次信息变化决定是否进入真正的车手眼位、车轮或手部大特写、路旁定机或空间全景。切换赛道两侧先给沿轴或俯视重建方向。先逐项复核原文，再查连续三镜是否只是同侧同速跟拍，再复核路标间距/时间、速度进出和身体滞后。将具体观测点写入 intent，勿只写景别名称。每一镜里每个人只能有一行 action，两个连续动作可拆为两镜。滑过桌面的信封等用 event 滑动及 prop，起止角色分别是递出与接收的人。需要交接的主要道具用 prop 记录持有人和接收人，持有人要在 actions 中。持续持有时 fromActor 与 toActor 相同；不拍道具可填 null。角色名字必须严格一致。\n全局设定：'+settings+'\n剧本：\n'+script
+    prompt+='\n仅在原文确认骑手和载具的骑乘区间时，对应人物和车在同一镜内共用 X/Z 行车基准点，动作填坐着；ground0/ground1 是米，每端骑手模型根节点高度等于同端车所在的路面高度加对应坐姿基面高度。保留骑手自身的朝向和上身反应。上车、下车、被甩出、换车或步行时，另写其独立动作与轨迹并交代发生在哪一镜。不要依据颜色、距离或同框关系配对。'
     import base64
     with tempfile.TemporaryDirectory(prefix='stagecut-setref-') as temp:
         paths=[]
@@ -162,6 +164,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             if ref.get('image'):
                 path=Path(temp)/f'set-{i}.jpg';path.write_bytes(base64.b64decode(ref['image'].split(',',1)[1],validate=True));paths.append(path)
         first='你是电影导演。按用户的镜数约束规划节拍。连续动作按看见诱因、身体反应、接触细节、空间后果分解；在 reason 写明观众此刻借谁的视线、剪在什么动作上。高速戏先规划至少一个可反算速度的地标距离和经过时间，先按事件的信息转折拆节拍（可将反应与追赶分开）；列出每场拍动作必需的硬道具，桌子、浴缸、遮挡物需要明确，手持钥匙放在镜头的 prop 中。只布置剧情实际用到的物件。动作对象和它的支撑物分别建模，比如翻看登记簿时，桌子和登记簿是两个对象。手持信封或钥匙只在 prop 建，不要重复成场景方块。source 必须是原文连续短句。道具尺寸无明确规格填 []。米制坐标以房间中心为原点。移动的车辆和动物列入 cast，静置车辆可做布景。颜色按用户的明文要求分配并互异。返回 JSON。\n'+script+'\n设定：'+settings+'\n现有布景：'+str([{k:v for k,v in it.items() if k!='image'} for it in library or []])
+        first+='\n只有剧本明示专属骑乘关系时才记录配对。角色规则用“骑乘时与【完整载具名】共用行车基准点”，载具规则用“与【完整骑手名】配对”；注明坐姿基准的离地高度，给上车、离座及换车标出各自节拍。多人共乘、换车或关系不清楚时写具体条件，不套用固定配对。'
         first+='\n第一轮就锁定情绪。逐节拍填写 emotion：owner 是观众跟随的人；before/after 是情绪变化，trigger 指向原剧本里可见或可听的诱因，why 写角色此时注意或忽略什么，release 写何时退出视角。眼睛所见只给实际在场角色。不要为凑主观镜头而跨越人物认知。'
         first+='每个节拍写 targetSeconds、timeReason，指出这段时间中台词、观察或动作的需要，所有节拍加起来满足全片目标。'
         first+='先写 evidence（人物确实看见或听见了什么）、decision（因此相信什么、做什么）、handoff（哪件东西、哪句话或未完成的动作带进下一个节拍）。对白写到谁听到哪一截；重要发现写明在此之前需要遮住什么。'
@@ -211,7 +214,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                     shot['cameras']=marks if shot['move']!='固定' else [marks[0],dict(marks[0])]
                 frame_open_window(shot,next(scene for scene in project['sets'] if scene['id']==shot['scene']))
                 shot['directorCamera']=True
-            return project
+            return bind_riders(project)
         requested=target_shots(settings)
         card_groups=shoot_groups(cards,outline['beats'])
         batches=[(sorted({int(n) for c in group for n in [c['beat'],*c['alsoCovers']]}),len(group)) for group in card_groups] if len(card_groups)>1 else []

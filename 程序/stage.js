@@ -381,7 +381,19 @@ export class Stage{
    const data=a.rideOn;if(!data)continue;
    const seat=this.cast[data.actor],rider=this.cast[a.actor];if(!seat?.p.visible||!rider?.p.visible)continue;
    // 骑乘期间以车身为坐标系，角色和车辆在传送镜头逐帧锁在一起。
-   rider.p.position.copy((data.bankSeat?seat.body:seat.p).localToWorld(V(...data.offset)));rider.p.rotation.y=seat.p.rotation.y;
+   rider.p.position.copy((data.bankSeat?seat.body:seat.p).localToWorld(V(...data.offset)));
+   // 新排演的骑手可回头看伙伴。原有锁朝向的骑乘动画继续跟随车头。
+   if(!data.keepFacing)rider.p.rotation.y=seat.p.rotation.y;
+   if(Number.isFinite(data.supportY)){
+    // 将坐姿躯干底面的中心贴到真实车体平面，车身倾斜时也在同一平面上；人物的导演朝向和前倾角保持原值。
+    const hip=V(0,rider.torso.position.y-rider.torso.scale.y/2,0);
+    const worldHip=rider.body.localToWorld(hip);
+    const localHip=seat.body.worldToLocal(worldHip.clone());
+    localHip.y=data.supportY;
+    const contact=rider.p.worldToLocal(seat.body.localToWorld(localHip));
+    const current=rider.p.worldToLocal(worldHip);
+    rider.body.position.add(contact.sub(current));
+   }
   }
   if(this.coast&&shot.coastCue)coastFrame(this.coast,shot,t,this.cast);
   this.lightTrail.visible=false;

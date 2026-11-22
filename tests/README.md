@@ -18,5 +18,6 @@ node tests/browser_smoke.cjs
 
 ```sh
 python3 tests/test_project_store.py
+python3 -m unittest discover -s tests -p test_rider_binding.py
 python3 -m unittest discover -s 程序/tests -p 'test_*.py'
 ```
