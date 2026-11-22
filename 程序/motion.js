@@ -111,8 +111,10 @@ export function motion(p,s,a){
  const frameAt=t=>at(w>0?t*(s.frames-1)/s.frames:t);
  return {at,frameAt,distance:d,seconds,peak,time,begin,acc,minFrames,entry:u,exit:w,label,cap:v};
 }
-export function conform(p){
+export function conform(p,{recordInitial=false}={}){
  const adjusted=new Set();
+ // 保存初次排演前的剪点，方便导演核对哪些动作超过了导演单预留的时长。
+ const original=recordInitial&&!p.initialTiming&&p.planDraft?p.shots.map(s=>s.frames):null;
  // 某镜延长可能降低相邻剪点衔接速度，复核到所有镜头均可按物理参数到达。
  for(let pass=0;pass<Math.max(4,p.shots.length+1);pass++){
    let changed=false;
@@ -122,6 +124,10 @@ export function conform(p){
      if(need>s.frames){s.frames=need;adjusted.add(s.id);changed=true;}
    }
    if(!changed)break;
+ }
+ if(original && adjusted.size){
+   const rows=p.shots.flatMap((s,i)=>original[i]!==s.frames?[{id:s.id,from:original[i],to:s.frames}]:[]);
+   p.initialTiming={planned:original.reduce((a,b)=>a+b,0),actual:p.shots.reduce((a,s)=>a+s.frames,0),rows};
  }
  return [...adjusted];
 }

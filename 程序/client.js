@@ -218,7 +218,9 @@ function breakdown(){
  directorSheet();
  const beats=(p.beats||[]).filter(b=>b.evidence&&b.decision);
  const overview=beats.length?'<details class="beatOverview"><summary>场次节拍 · '+beats.length+' 段</summary>'+beats.map((b,i)=>'<p><b>'+esc((i+1)+' · '+(b.emotion?.owner||'全场')+' · '+b.change)+'</b>　'+esc(Math.round(b.targetSeconds||0)+' 秒')+'<br>'+esc(b.evidence+' → '+b.decision)+'<br><small>接到下段　'+esc(b.handoff)+'</small></p>').join('')+'</details>':'';
- $('breakdown').innerHTML=(currentPlan()?'<h3>已排演镜头</h3>':'')+overview+p.shots.map((s,i)=>'<button class="breakcard" data-goto="'+i+'"><b>'+esc(s.id+' · '+s.name)+'</b><small>'+esc([s.scale||s.lens,s.angle,s.rhythm?.phase||s.tempo,s.support].filter(Boolean).join(' / '))+'</small><p>'+esc(s.cut||s.source)+'</p>'+(s.emotion?'<small>'+esc(s.emotion.owner+' · '+s.emotion.after+' · '+s.emotion.view)+'</small>':'')+'<p>'+esc(s.rhythm?s.rhythm.signal+' → '+s.rhythm.carry:s.intent)+'</p><p>入 · '+esc(s.entry)+'　出 · '+esc(s.exit)+'</p></button>').join('');
+ const timing=p.initialTiming,seconds=frames=>Number((frames/24).toFixed(2));
+ const timingInfo=timing?.rows?.length?'<details class="beatOverview"><summary>初排时长 · '+seconds(timing.planned)+' → '+seconds(timing.actual)+' 秒</summary><p>走位、转向和对白需要的实际时间超过了导演单预留时间。</p>'+timing.rows.map(r=>'<p>'+esc(r.id)+'　'+seconds(r.from)+' → '+seconds(r.to)+' 秒</p>').join('')+'</details>':'';
+ $('breakdown').innerHTML=(currentPlan()?'<h3>已排演镜头</h3>':'')+timingInfo+overview+p.shots.map((s,i)=>'<button class="breakcard" data-goto="'+i+'"><b>'+esc(s.id+' · '+s.name)+'</b><small>'+esc([s.scale||s.lens,s.angle,s.rhythm?.phase||s.tempo,s.support].filter(Boolean).join(' / '))+'</small><p>'+esc(s.cut||s.source)+'</p>'+(s.emotion?'<small>'+esc(s.emotion.owner+' · '+s.emotion.after+' · '+s.emotion.view)+'</small>':'')+'<p>'+esc(s.rhythm?s.rhythm.signal+' → '+s.rhythm.carry:s.intent)+'</p><p>入 · '+esc(s.entry)+'　出 · '+esc(s.exit)+'</p></button>').join('');
  $('breakdown').querySelectorAll('button').forEach(b=>b.onclick=()=>choose(+b.dataset.goto,true));
 }
 function poseEditor(host,a){
@@ -897,7 +899,7 @@ function wire(){
   working('导演拆镜',async()=>{const library=await sceneLibrary();const {job}=await api('outline',{script,settings,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion});const outline=await poll(job,'核对剧情、视点与剪点');snapshot();p.planDraft={script,settings,outline,rulesVersion:projectMeta?.rulesVersion};rev++;saveSoon();breakdown();status('导演单已保存，可逐镜修改或开始排演。');});};
  function split(manual){
   const script=$('scriptInput').value.trim(),settings=projectSettings($('rulesInput').value.trim());if(!script)return status('请输入剧本。');
-  working(manual?'逐行建镜':'Codex 拆镜',async()=>{const library=manual?[]:await sceneLibrary();const plan=currentPlan();if(!manual&&!plan)throw Error('请先生成导演单');const {job}=await api('split',{script,settings,manual,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan});const fresh=validate(await poll(job,'正在拆解整部剧本'));for(const set of fresh.sets){const ref=p.sets.find(v=>v.name.trim()===set.name.trim()&&(v.assets.length||v.blocks?.length));if(ref){set.kind=ref.kind;set.blocks=[...clone(ref.blocks||[]),...(set.blocks||[]).filter(b=>!ref.blocks?.some(v=>v.name===b.name))];set.assets=clone(ref.assets);set.pieceScales=clone(ref.pieceScales||{});}}if(!manual){fresh.planDraft=clone(p.planDraft);bridgeCuts(fresh);conform(fresh);fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true});}if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}loadProject(fresh);showPage('script');status('拆镜完成。点击镜头表中的任意镜头进入拍摄。');});
+  working(manual?'逐行建镜':'Codex 拆镜',async()=>{const library=manual?[]:await sceneLibrary();const plan=currentPlan();if(!manual&&!plan)throw Error('请先生成导演单');const {job}=await api('split',{script,settings,manual,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan});const fresh=validate(await poll(job,'正在拆解整部剧本'));for(const set of fresh.sets){const ref=p.sets.find(v=>v.name.trim()===set.name.trim()&&(v.assets.length||v.blocks?.length));if(ref){set.kind=ref.kind;set.blocks=[...clone(ref.blocks||[]),...(set.blocks||[]).filter(b=>!ref.blocks?.some(v=>v.name===b.name))];set.assets=clone(ref.assets);set.pieceScales=clone(ref.pieceScales||{});}}if(!manual){fresh.planDraft=clone(p.planDraft);bridgeCuts(fresh);conform(fresh,{recordInitial:true});fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true});}if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}loadProject(fresh);showPage('script');status('拆镜完成。点击镜头表中的任意镜头进入拍摄。');});
  }
  $('split').onclick=()=>split(false);$('manual').onclick=()=>split(true);
  $('assetFile').onchange=async()=>{
@@ -943,7 +945,7 @@ function wire(){
 }
 function upgradeLook(data){
  for(const scene of data.sets)scene.assets??=[];
- const corrected=conform(data);if(corrected.length&&data.visualReview)data.visualReview.stale=true;
+ const corrected=conform(data,{recordInitial:true});if(corrected.length&&data.visualReview)data.visualReview.stale=true;
  if(data.renderStyle!=='cutmix-4'){
    if(data.visualReview)data.visualReview.stale=true;
    data.renderStyle='cutmix-4';
