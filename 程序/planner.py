@@ -157,9 +157,9 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                 outline=checkpointed('审核-'+label,review,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths)
             update('正在编制逐镜导演单')
             groups=shoot_batches(outline,target_shots(settings)) or [(list(range(1,len(outline['beats'])+1)),target_shots(settings))]
-            outline['cards']=build_cards(outline,script,settings,groups,ask_codex,CARD_SCHEMA)
+            outline['cards']=build_cards(outline,script,settings,groups,ask_codex,CARD_SCHEMA,update)
             update('开拍前审核 · 逐镜信息差、走位与衔接')
-            outline['cardReview']=review_cards(outline,script,ask_codex,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False))
+            outline['cardReview']=review_cards(outline,script,ask_codex,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update)
         else:
             outline=validate_outline(approved,script,requested_seconds(settings))
             cards=outline.get('cards',[])

@@ -30,9 +30,10 @@ def check_cards(cards,beats,script,cast,ids,quota=None):
     if covered!=set(ids):raise ValueError('导演单存在未覆盖的节拍')
     return cards
 
-def build_cards(outline,script,settings,groups,ask,schema):
+def build_cards(outline,script,settings,groups,ask,schema,progress=None):
     cards=[];ids=set(range(1,len(outline['beats'])+1));cast=[r['name'] for r in outline['cast']]
-    for subset,count in groups:
+    for i,(subset,count) in enumerate(groups,1):
+        if progress:progress(f'编制导演单 · 第 {i}/{len(groups)} 组 · 节拍 {subset[0]}–{subset[-1]}')
         brief=dict(beats={n:outline['beats'][n-1] for n in subset},cast=cast,previous=cards[-2:],settings=settings)
         prompt=METHOD+'\n现在只做第一阶段导演拆镜。给以下节拍逐镜写导演卡。每张只用一条连续原文 source；purpose 写此镜观看目的，knowledge 写角色和观众的信息差，blocking 写站位与视线，entry 写入镜动作，cut 写看得见的切点，carry 写接往下一镜的状态，alternative 写备选及放弃原因（普通镜可写沿用的理由）。framing 是构图类型；只有实际从人物眼睛看才选 POV。秒数参考台词或动作。每镜一个主 beat，alsoCovers 填其余覆盖序号。'
         if count:prompt+=f'本组共 {count} 镜。'
@@ -59,11 +60,13 @@ def apply_cards(shots,cards):
         if c['framing'] in SCALES:s['scale']=SCALES[c['framing']]
         s['directorCard']=dict(c)
 
-def review_cards(outline,script,ask,schema,read):
+def review_cards(outline,script,ask,schema,read,progress=None):
     """逐镜稿写出后再查接缝。返修限于当前组，可同时看到组外前后镜。"""
     cards=outline['cards'];beats=outline['beats'];cast=[r['name'] for r in outline['cast']]
     notes=[];start=0
-    for block in shoot_groups(cards,beats):
+    groups=shoot_groups(cards,beats)
+    for i,block in enumerate(groups,1):
+        if progress:progress(f"开拍前复核 · 第 {i}/{len(groups)} 组 · {block[0]['id']}–{block[-1]['id']}")
         end=start+len(block);ids={c['id'] for c in block}
         context=dict(before=cards[start-1] if start else None,cards=cards[start:end],
                      after=cards[end] if end<len(cards) else None)
