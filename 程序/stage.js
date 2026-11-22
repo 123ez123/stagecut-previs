@@ -227,6 +227,22 @@ export class Stage{
   this.resize(960,540);
  }
  resize(w,h){this.r.setSize(w,h,false);this.cam.aspect=w/h;this.cam.updateProjectionMatrix();}
+ actorTarget(id){
+  const n=this.cast[id];return n?.p.visible?n.head.getWorldPosition(V()).toArray():null;
+ }
+ pickFrame(clientX,clientY){
+  const r=this.r.domElement.getBoundingClientRect(),ray=new T.Raycaster();
+  ray.setFromCamera({x:2*(clientX-r.left)/r.width-1,y:1-2*(clientY-r.top)/r.height},this.cam);
+  // 只命中实际可见表面。组合车模按点中的子网格计算半径，避免把整车框进轮胎特写。
+  const hits=ray.intersectObjects([this.set,...Object.values(this.cast).map(n=>n.p)],true);
+  for(const hit of hits){
+   let visible=true;for(let n=hit.object;n;n=n.parent)if(!n.visible)visible=false;
+   if(!visible||!hit.object.isMesh)continue;
+   const box=new T.Box3().setFromObject(hit.object),size=box.getSize(V()),radius=size.length()/2;
+   const center=radius<3?box.getCenter(V()):hit.point;
+   return {aim:center.toArray(),radius:Math.max(.06,Math.min(1.2,radius)),surface:hit.point.toArray()};
+  }return null;
+ }
  cameraData(){return {eye:this.cam.position.toArray(),aim:this.orbit.target.toArray(),fov:this.cam.fov};}
  prepare(p,shot){
   const set=p.sets.find(v=>v.id===shot.scene);const signature=set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor])+'|'+set.kind+'|'+JSON.stringify(set.blocks||[])+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
@@ -459,6 +475,7 @@ export class Stage{
     for(const [n] of this.hiddenForView)n.visible=false;
    }
   }
+  const locked=this.actorTarget(shot.lookLock);if(locked)aim.fromArray(locked);
   this.cam.fov=mix(a.fov,b.fov,u);this.cam.lookAt(aim);
   if(rig?.roll&&subject)this.cam.rotateZ(subject.body.rotation.z*rig.roll);
   if(rig?.fixedRoll)this.cam.rotateZ(rig.fixedRoll);this.cam.updateProjectionMatrix();this.cam.updateMatrixWorld();

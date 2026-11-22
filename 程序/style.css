@@ -244,3 +244,7 @@ html[data-theme="云白"] :is(button:not(.lime):not(.play),select,input:not([typ
 html[data-theme="云白"] :is(.quickhead+h3,.sectionLine h4,.railTitle span,.clip .name,.directionCard summary b,.shotIntent b,label,.frameLink,#indexRows b,#indexRows button,.voiceTitle small,.voiceRow b,.spliceInfo,footer,#shotMeta,.sheetBody blockquote){color:#44525a}
 html[data-theme="云白"] :is(.tabs .on,nav .on,.clip.active,.preset [aria-pressed=true],.keyPair .on){background:#e7dbc5;color:#3e3321}
 html[data-theme="深海"] :is(button:not(.lime):not(.play),input:not([type=range]),textarea,select){background:#23394a;color:#dce9ef;border-color:#486374}
+#screen.camEditing:after{content:'';position:absolute;inset:0;pointer-events:none;z-index:4;border:2px solid #e56e62}
+#camState{position:absolute;top:7px;left:7px;z-index:4;padding:2px 6px;border-radius:4px;background:#392120eb;color:#ffd5c9;font-size:11px;pointer-events:none}
+.endFrames{display:flex;gap:8px}.endFrames figure{min-width:0;margin:0}.endFrames img{width:100%;border-radius:4px}.endFrames figcaption,.lensTools small{color:var(--muted);font-size:11px}
+.lensPresets,.lensButtons{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:6px 0}.lensTools button{font-size:12px;padding:3px 8px}
