@@ -1,0 +1,85 @@
+// 在渲染器最终姿态上检查。先用包围盒排除远处物体，再用每个三角面测人物体积。
+// 车轮、车壳和带空洞的桌架不能简化成一个大方盒，否则坐在车上也会误报。
+import * as T from 'three';
+import {OBB} from 'three/addons/math/OBB.js';
+const V=()=>new T.Vector3(), tol=.007;
+const cube=new T.Box3(V().setScalar(-.5),V().setScalar(.5));
+function boxOf(node){
+ const m=node.matrixWorld,half=V().setFromMatrixScale(m).multiplyScalar(.5);
+ half.set(...half.toArray().map(v=>Math.max(.0001,v-tol)));
+ return new OBB(V().setFromMatrixPosition(m),half,new T.Matrix3().setFromMatrix4(new T.Matrix4().extractRotation(m)));
+}
+function bounds(o){
+ if(o.isSphere)return o.getBoundingBox(new T.Box3());
+ const mat=new T.Matrix4().makeBasis(...[0,1,2].map(i=>V().fromArray(o.rotation.elements,3*i)));
+ mat.scale(o.halfSize.clone().multiplyScalar(2)).setPosition(o.center);return cube.clone().applyMatrix4(mat);
+}
+const tri=new T.Triangle(), closest=V(), localBox=new T.Box3(), transform=new T.Matrix4(), rot=new T.Matrix4();
+function hitsMesh(vol,broad,node){
+ const g=node.geometry;if(!g.boundingBox)g.computeBoundingBox();
+ if(!broad.intersectsBox(g.boundingBox.clone().applyMatrix4(node.matrixWorld)))return false;
+ // 体积完全进入封闭道具时没有边界相交。以局部坐标检查常见实体，
+ // 对开放网格（车架、桌架）仍按真实三角面判断，保留空腔。
+ const center=node.worldToLocal(vol.center.clone()),par=g.parameters;
+ if(g.type==='BoxGeometry'&&g.boundingBox.containsPoint(center))return true;
+ if(g.type==='SphereGeometry'&&par.thetaLength>=Math.PI&&par.phiLength>=2*Math.PI&&center.length()<par.radius)return true;
+ transform.copy(node.matrixWorld);
+ if(!vol.isSphere){
+  // 三角面转到人体局部正交坐标后，用 Three.js 的三角面/盒相交测试。
+  rot.makeBasis(...[0,1,2].map(i=>V().fromArray(vol.rotation.elements,i*3))).setPosition(vol.center);
+  transform.premultiply(rot.invert());localBox.min.copy(vol.halfSize).negate();localBox.max.copy(vol.halfSize);
+ }
+ const pos=g.attributes.position,ix=g.index, count=ix?ix.count:pos.count;
+ for(let j=0;j<count;j+=3){
+  for(const [k,v] of [tri.a,tri.b,tri.c].entries())v.fromBufferAttribute(pos,ix?ix.getX(j+k):j+k).applyMatrix4(transform);
+  if(vol.isSphere?tri.closestPointToPoint(vol.center,closest).distanceToSquared(vol.center)<vol.radius**2:localBox.intersectsTriangle(tri))return true;
+ }
+ return false;
+}
+function overlap(a,b){return a.isSphere?(b.isSphere?a.intersectsSphere(b):b.intersectsSphere(a)):(b.isSphere?a.intersectsSphere(b):a.intersectsOBB(b));}
+function visibleMeshes(root,owner,label,parts){if(root?.visible)root.traverseVisible(n=>{if(n.isMesh&&!n.isInstancedMesh)parts.push({owner,label,node:n});});}
+export async function scanClearance(p,st,shots,onProgress=()=>{}){
+ const rows=[],uncovered=new Set(),sandContacts={};let frames=0;
+ for(const s of shots){
+  st.prepare(p,s);await st.ready;const scene=p.sets.find(v=>v.id===s.scene),prev=new Map();
+  for(let f=0;f<s.frames;f++){
+   st.at(p,s,f/Math.max(1,s.frames-1),false);st.world.updateMatrixWorld(true);frames++;
+   const marks=new Set(),people=[],parts=[];
+   for(const a of s.actions){
+    const n=st.cast[a.actor];if(!n?.p.visible)continue;
+    const name=p.roles.find(r=>r.id===a.actor)?.name||a.actor;
+    if(n.model){visibleMeshes(n.model,a.actor,name,parts);continue;}
+    people.push({id:a.actor,label:name+'·躯干',v:boxOf(n.torso)});
+    people.push({id:a.actor,label:name+'·头部',v:new T.Sphere(n.head.getWorldPosition(V()),(.16*(n.helmet.visible?1:0)||.14)*n.p.scale.x-tol)});
+   }
+   for(const n of st.set.children){
+    if(n.userData.fixture)visibleMeshes(n,n.uuid,n.userData.label||'布景',parts);
+    else if(n.userData.auditAsset)visibleMeshes(n,n.uuid,n.userData.auditAsset,parts);
+   }
+   if(st.coast){
+    visibleMeshes(st.coast.faceFish,'fish','拍脸飞鱼',parts);uncovered.add('海浪、群鱼与其余实例化赛道布景');
+    const coast=scene.coast,model=st.cast.bike?.model;
+    for(const [tag,label] of [['wheel_front','前轮'],['wheel_back','后轮']]){
+     const wheel=model?.getObjectByName(tag);if(!wheel)continue;
+     const min=new T.Box3().setFromObject(wheel,true).min.y,x=wheel.getWorldPosition(V()).x;
+     // 硬路面和软沙面有各自的判据。入沙必须同时满足地点、动作号和可见陷入深度。
+     const inSand=x>=coast.sand&&x<=coast.sand+15&&s.coastCue?.number>=33;
+     const depth=(inSand?.0325:0)-min,limit=inSand?.46:.035;
+     if(depth>limit)marks.add(label+(inSand?' / 沙地过深':' / 硬路面'));
+     else if(inSand&&depth>.035)sandContacts[label]=Math.max(depth,sandContacts[label]||0);
+    }
+   }
+   if(st.prop.visible)visibleMeshes(st.prop,'prop',s.prop?.name||'手持道具',parts);
+   for(const [i,a] of people.entries()){
+    const bb=bounds(a.v),floor=scene.coast?0:scene.floorOffset||0;
+    if(bb.min.y<floor-.012)marks.add(a.label+' / 地面');
+    for(const b of people.slice(i+1))if(a.id!==b.id&&overlap(a.v,b.v))marks.add(a.label+' / '+b.label);
+    for(const b of parts)if(b.owner!==a.id&&hitsMesh(a.v,bb,b.node))marks.add(a.label+' / '+b.label);
+    if(!(s.viewRig?.eyes&&s.viewRig.actor===a.id)&&a.v.containsPoint(st.cam.position))marks.add('机位 / '+a.label);
+   }
+   for(const label of marks){let row=prev.get(label);if(!row||row.end!==f-1){row={id:s.id,label,start:f,end:f};rows.push(row);prev.set(label,row);}row.end=f;}
+   if(f%12===0){onProgress(s.id,f);await new Promise(r=>setTimeout(r,0));}
+  }
+ }
+ return {frames,rows,sandContacts,uncovered:[...uncovered]};
+}

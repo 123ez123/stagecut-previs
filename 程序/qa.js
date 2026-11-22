@@ -1,0 +1,91 @@
+import {defaultRampPercent} from './camera-path.js';
+import {reverseTravel} from './cut_axis.js';
+// 可量化的检查只给出证据；视线、动机、遮挡和有意越轴仍由看片判断。
+import {motion} from './motion.js';
+import catalog from './catalog.json';
+export function crossesAxis(prev,s,p){
+ if(!prev||prev.scene!==s.scene)return false;
+ const common=s.actions.filter(a=>!a.continuityExtra&&prev.actions.some(old=>old.actor===a.actor&&!old.continuityExtra));
+ if(common.length<2)return false;
+ // 两辆同向赛车互相超越时，连接两车的线会旋转。以赛道行进轴检查空间方向。
+ if(p&&common.slice(0,2).every(a=>['赛车','汽车'].includes(p.roles.find(r=>r.id===a.actor)?.profile))){
+  const tracks=common.slice(0,2).map(a=>[a.end[0]-a.start[0],a.end[1]-a.start[1]]);
+  const [u,v]=tracks;if(Math.hypot(...u)>.5&&Math.hypot(...v)>.5&&(u[0]*v[0]+u[1]*v[1])>.9*Math.hypot(...u)*Math.hypot(...v))return false;
+ }
+ function side(shot,end){
+  const at=end?'end':'start',loc=a=>shot.actions.find(other=>other.actor===a.actor)[at];
+  const a=loc(common[0]),b=loc(common[1]),eye=shot.cameras[end?1:0].eye;
+  return (b[0]-a[0])*(eye[2]-a[1])-(b[1]-a[1])*(eye[0]-a[0]);
+ }
+ return side(prev,true)*side(s,false)<-.2;
+}
+export function inspect(p,stage){
+ const out=[],add=(s,msg,level='提示')=>out.push({id:s.id,msg,level});
+ const actor=(s,r)=>s.actions.find(a=>a.actor===r);
+ for(let i=0;i<p.shots.length;i++){
+   const s=p.shots[i],prev=p.shots[i-1];let off=0,propEdge=0,propHidden=0,fixtureMiss=0,occlusion=0,positions=[];const required=new Map();
+   for(const t of [0,.25,.5,.75,1]){
+     stage.at(p,s,t,false);if(s.fixtureFocus){const v=stage.fixtureView(p,s);if(!v.visible||v.hidden)fixtureMiss++;}const subject=s.viewRig?.gazeActor||s.focus,c=stage.project(subject,.72);if(!s.viewRig?.hideCarrier||s.viewRig?.gazeActor){if(!c.visible)off++;else if(stage.occluded(subject))occlusion++;}positions.push(c);for(const id of s.requiredOnScreen||[]){if(id!==s.focus&&s.actions.some(a=>a.actor===id)&&!stage.project(id,.7).visible)required.set(id,(required.get(id)||0)+1);}if(s.lens==='细节'&&stage.prop.visible){if(stage.detailVisibility().hidden)propHidden++;const key=stage.prop.position.clone().project(stage.cam);if(Math.abs(key.y)>.88||Math.abs(key.x)>.9)propEdge++;}
+   }
+   for(const [id,count] of required)add(s,p.roles.find(r=>r.id===id).name+' 必须留在画内，现有 '+count+'/5 个采样点出画。','构图');
+   if(fixtureMiss)add(s,'本镜要看的布景物在 '+fixtureMiss+'/5 个采样点遇到画框边缘或遮挡。','道具构图');
+   if(propHidden>=3)add(s,'道具特写在 '+propHidden+'/5 个采样点被实体遮住。','道具遮挡');
+   if(propEdge)add(s,'关键道具在 '+propEdge+'/5 个采样点贴近画框边缘。','道具构图');
+   if(!s.fixtureFocus&&occlusion>=3)add(s,'主体头胸在 '+occlusion+'/5 个采样点被其他人物或布景同时遮住。','遮挡');
+   if(off&&!s.fixtureFocus&&!(s.lens==='细节'&&s.prop))add(s,'主体上身有 '+off+'/5 个采样点出画。','构图');
+   if(!s.source?.trim())add(s,'需要补上对应的剧本原文。','拆镜');
+   if(!s.intent?.trim())add(s,'需要写明这一镜观众要看见什么。','拆镜');
+   if(s.prop&&!s.prop.offscreen&&![s.prop.fromActor,s.prop.toActor].every(id=>actor(s,id)))add(s,'道具持有人在本镜调度表中缺席。','道具');
+   for(const a of s.actions){
+     const m=motion(p,s,a);
+     if(m.minFrames>s.frames)add(s,'当前镜长无法在速度上限内走完 '+m.distance.toFixed(2)+' 米。','速度');
+     if(a.action==='跑'&&m.peak<2&&!p.roles.find(r=>r.id===a.actor).float)add(s,'快速移动只涉及 '+m.distance.toFixed(2)+' 米，峰值 '+m.peak.toFixed(2)+' 米/秒。画面按短距起动或原地处理。','调度');
+   }
+   if(!prev||prev.scene!==s.scene)continue;
+   for(const a of s.actions){
+     const old=actor(prev,a.actor);if(!old)continue;const delta=Math.hypot(a.start[0]-old.end[0],a.start[1]-old.end[1]),name=p.roles.find(r=>r.id===a.actor).name;
+     if(delta>.32)add(s,name+' 在剪点前后相差 '+delta.toFixed(2)+' 米，核对跳切或对齐站位。','接点');
+     const turn=Math.abs(((a.start[2]-old.end[2]+540)%360)-180);
+     if(turn>55)add(s,name+' 在剪点处朝向变化 '+Math.round(turn)+'°。','视线');
+   }
+   if(prev.prop&&s.prop&&!prev.prop.restOn&&!s.prop.restOn&&!(prev.events||[]).some(e=>['放下','滑动'].includes(e.kind))&&(prev.prop.id||prev.prop.name)===(s.prop.id||s.prop.name)&&prev.prop.toActor!==s.prop.fromActor)add(s,'上一镜结束和本镜开头的道具持有人不同。','道具');
+   if(reverseTravel(prev,s))add(s,'同向行进的角色切镜后在银幕上反向，复看片段或用中性机位过渡。','运动方向');
+   if(crossesAxis(prev,s,p))add(s,'机位跨过两人的连线，连看前后镜检查银幕方向。','轴线');
+ }
+ return out;
+}
+export function validate(p){
+ const fail=m=>{throw Error('工程数据有误：'+m);},number=Number.isFinite;
+ if(!p||p.format!=='stagecut/1'||p.fps!==24||typeof p.title!=='string'||typeof p.script!=='string')fail('格式或帧率');
+ for(const k of ['shots','sets','roles'])if(!Array.isArray(p[k])||!p[k].length||new Set(p[k].map(o=>o.id)).size!==p[k].length)fail(k+' 为空或编号重复');
+ for(const r of p.roles)if(typeof r.name!=='string'||!number(r.height)||r.height<=0||!number(r.lift)||!/^#[a-f\d]{6}$/i.test(r.color))fail('角色参数');
+ for(const r of p.roles)if(r.profile!==undefined&&!Object.hasOwn(catalog.profiles,r.profile))fail('未知的角色物理类型');
+ for(const set of p.sets)for(const a of set.assets||[])if(!['image','glb'].includes(a.type)||typeof a.data!=='string'||!a.data.startsWith('data:')||![a.x,a.y,a.z,a.yaw,a.scale].every(number))fail('场景资产');
+ const positive=v=>number(v)&&v>0;
+ for(const r of p.roles)for(const k of ['walkMps','runMps','floatMps','accel','widthScale','depthScale'])if(r[k]!==undefined&&!positive(r[k]))fail('全局尺寸或速度');
+ for(const item of p.propSizes||[])if(typeof item.id!=='string'||!positive(item.scale))fail('道具尺寸');
+ for(const set of p.sets){
+   for(const scale of Object.values(set.pieceScales||{}))if(!positive(scale))fail('场景块尺寸');
+   for(const b of set.blocks||[])if(![b.x,b.y,b.z,b.yaw].every(number)||![b.w,b.h,b.d,b.scale].every(positive))fail('自建遮挡物');
+ }
+ const ids=p.roles.map(r=>r.id),sets=p.sets.map(s=>s.id),vec=v=>Array.isArray(v)&&v.length===3&&v.every(number);
+ for(const s of p.shots){
+  if(!sets.includes(s.scene)||!Number.isInteger(s.frames)||s.frames<1||s.frames>14400||!Array.isArray(s.actions)||!s.actions.some(a=>a.actor===s.focus))fail('镜号 '+s.id);
+  if(!s.actions.every(a=>ids.includes(a.actor)&&vec(a.start)&&vec(a.end)&&number(a.speed)&&a.speed>0))fail('动作 '+s.id);
+  for(const a of s.actions)for(const k of ['look','lookUp','lean','bank','via','liftKeys','gestureKeys'])if(a[k]!==undefined&&(!Array.isArray(a[k])||a[k].length!==2||!a[k].every(number)))fail('姿态或路线 '+s.id);
+  for(const a of s.actions){
+   for(const k of ['scaleKeys','groundLevels'])if(a[k]!==undefined&&(!Array.isArray(a[k])||a[k].length!==2||!a[k].every(v=>number(v)&&(k==='scaleKeys'?v>0:v>=0))))fail('地面和变身关键帧 '+s.id);
+   for(const k of ['holdIn','holdOut'])if(a[k]!==undefined&&(!number(a[k])||a[k]<0||a[k]>=1))fail('人物停留比例 '+s.id);
+   if((a.holdIn||0)+(a.holdOut||0)>.95)fail('运动时段太短 '+s.id);
+  }
+  for(const d of s.dialogue||[])if(typeof d.text!=='string'||typeof d.speaker!=='string'||(d.clip!==undefined&&(typeof d.clip!=='string'||!Number.isInteger(d.frame)||d.frame<0||!positive(d.samples))))fail('对白 '+s.id);
+  if(s.cameraPath!=null&&!['直线','曲线','绕主体'].includes(s.cameraPath))fail('机位路线 '+s.id);
+  if(s.camRisePct!=null||s.camFallPct!=null){
+   const ramps=[s.camRisePct??defaultRampPercent,s.camFallPct??defaultRampPercent];
+   if(ramps.some(v=>!Number.isInteger(v)||v<0||v>100)||ramps[0]+ramps[1]>100)fail('运镜缓入缓出时长 '+s.id);
+  }
+  if(s.cameraBend!=null&&!vec(s.cameraBend))fail('机位弯点 '+s.id);
+  if(s.cameras?.length!==2||!s.cameras.every(c=>vec(c.eye)&&vec(c.aim)&&number(c.fov)&&c.fov>=10&&c.fov<=100))fail('机位 '+s.id);
+ }
+ return p;
+}

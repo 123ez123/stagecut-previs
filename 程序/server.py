@@ -1,0 +1,232 @@
+from voicefiles import append_tracks
+"""只监听本机的工作台服务：持久化工程、调度拆镜任务、逐帧编码和 XML 交接。"""
+from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
+from urllib.parse import urlparse
+import json,os,re,sys,uuid,time,shutil,struct,threading,subprocess,secrets,tempfile,webbrowser,mimetypes
+from pathlib import Path
+import xml.etree.ElementTree as ET
+from seedance import package as seedance_package
+from render_cache import render_keys,remember
+from voices import voice_shot,audio_tracks
+import minimax_voice as mm
+from planner import split_ai,manual,revise_one,visual_review,global_rule,reframe
+ROOT=Path(__file__).resolve().parent; HOME=Path(os.environ.get('STAGECUT_DATA_DIR',ROOT.parent));HOME.mkdir(exist_ok=True,parents=True); OUT=Path(os.environ.get('STAGECUT_OUTPUT_DIR',HOME/'交付')).resolve(); SAVE=HOME/'工程'; OUT.mkdir(exist_ok=True);SAVE.mkdir(exist_ok=True)
+PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); tasks={}; renders={};lock=threading.RLock()
+def safe(name):return re.sub(r'[^\w\u4e00-\u9fff.-]+','-',name).strip('.-')[:55] or '工程'
+def unique():return uuid.uuid4().hex[:12]
+def valid(p):
+    if p.get('format')!='stagecut/1' or p.get('fps')!=24 or not p.get('roles') or not p.get('sets') or not p.get('shots'):raise ValueError('工程缺少有效角色、场景或镜头')
+    keys=[s['id'] for s in p['shots']]
+    if len(keys)!=len(set(keys)):raise ValueError('镜号重复')
+    for s in p['shots']:
+        if type(s.get('frames'))!=int or not 1<=s['frames']<=14400:raise ValueError('单镜时长超出有效范围')
+    return p
+def atomic(path,data):
+    tmp=path.with_suffix('.'+unique()+'.tmp');tmp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf8');os.replace(tmp,path)
+def task(fn,report=False):
+    key=unique();tasks[key]=dict(state='working')
+    def work():
+        try:
+            def update(message):tasks[key]=dict(state='working',message=message)
+            tasks[key]=dict(state='done',value=fn(update) if report else fn())
+        except Exception as e:tasks[key]=dict(state='error',message=str(e))
+    threading.Thread(target=work,daemon=True).start();return {'job':key}
+def tool(name):
+    p=shutil.which(name)
+    if not p:
+        p=next((str(x) for x in [Path('/opt/homebrew/bin')/name,Path('/opt/homebrew/opt/ffmpeg-full/bin')/name] if x.exists()),None)
+    if not p:raise ValueError('缺少本地工具 '+name)
+    return p
+def with_voices(p):
+    for shot in p['shots']:voice_shot(shot,p['roles'],SAVE/'.参考音缓存',tool('ffmpeg'))
+    return p
+
+def revise_request(d):
+    # 镜头的台词文本和时间可供导演参考，压缩音频不放进模型输入。
+    for key in ('prev','current','next'):
+        for line in (d.get(key) or {}).get('dialogue',[]):line.pop('clip',None)
+    out=revise_one(d['project'],d.get('prev'),d.get('current'),d.get('next'),d['instruction'],d.get('photo'))
+    out['tempo']=(d.get('current') or d.get('prev') or d.get('next') or {}).get('tempo','平稳')
+    return voice_shot(out,d['project']['roles'],SAVE/'.参考音缓存',tool('ffmpeg'))
+
+def child(node,name,value=None):
+    k=ET.SubElement(node,name)
+    if value is not None:k.text=str(value)
+    return k
+def rate(node):
+    r=child(node,'rate');child(r,'timebase',24);child(r,'ntsc','FALSE')
+def format_video(node):
+    f=child(node,'format');sc=child(f,'samplecharacteristics');rate(sc);child(sc,'width',1280);child(sc,'height',720);child(sc,'anamorphic','FALSE');child(sc,'pixelaspectratio','square');child(sc,'fielddominance','none')
+def xml_out(project,final,names):
+    # 剪辑落点是从序列开头算的整数帧，文件 in/out 是源素材帧。末帧采用右开区间。
+    root=ET.Element('xmeml',version='5');seq=ET.SubElement(root,'sequence',id='seq-1');child(seq,'name',project['title']);child(seq,'duration',sum(s['frames'] for s in project['shots']));rate(seq)
+    tc=child(seq,'timecode');rate(tc);child(tc,'string','01:00:00:00');child(tc,'frame',86400);child(tc,'displayformat','NDF')
+    video=child(child(seq,'media'),'video');format_video(video);track=child(video,'track');start=0
+    for i,(s,n) in enumerate(zip(project['shots'],names)):
+        size=s['frames'];clip=ET.SubElement(track,'clipitem',id=f'clip-{i+1}')
+        child(clip,'name',s['id']+' '+s['name']);child(clip,'duration',size);rate(clip)
+        for field,val in [('start',start),('end',start+size),('in',0),('out',size)]:child(clip,field,val)
+        file=ET.SubElement(clip,'file',id=f'file-{i+1}');picture=Path(n).stem+'.mp4';child(file,'name',picture);child(file,'pathurl',(final/'Seedance参考'/'静音版'/picture).as_uri());rate(file);child(file,'duration',size)
+        v=child(child(file,'media'),'video');sc=child(v,'samplecharacteristics');rate(sc);child(sc,'width',1280);child(sc,'height',720);src=child(clip,'sourcetrack');child(src,'mediatype','video');child(src,'trackindex',1);start+=size
+    append_tracks(seq.find('media'),project,final,names,child,rate)
+    ET.indent(root);return b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n'+ET.tostring(root,encoding='utf-8')
+class Render:
+    def __init__(self,p):
+        self.p=valid(p);self.key=unique();self.final=OUT/(safe(p['title'])+'-'+time.strftime('%m%d-%H%M%S')+'-'+self.key[:4]);self.temp=OUT/('.render-'+self.key);self.temp.mkdir();(self.temp/'镜头').mkdir();self.i=0;self.frames=0;self.process=None;self.names=[];self.lock=threading.Lock();self.touch=time.monotonic()
+        self.cache=[SAVE/'.镜头缓存'/(key+'.mov') for key in render_keys(p)];self.hits=0
+    def reuse(self,idx):
+        with self.lock:
+            if idx!=self.i or self.frames or self.process:raise ValueError('片段复用顺序不一致')
+            if not self.cache[idx].is_file():return {'reused':False}
+            name=self.file();shutil.copyfile(self.cache[idx],self.temp/'镜头'/name)
+            self.names.append(name);self.i+=1;self.hits+=1;self.touch=time.monotonic();return {'reused':True}
+    def file(self):
+        s=self.p['shots'][self.i];return f'{self.i+1:03d}_'+safe(s['id']+'_'+s['name'])+'.mov'
+    def add(self,idx,start,body):
+        with self.lock:
+            if idx!=self.i or start!=self.frames:raise ValueError('渲染顺序冲突，请重新导出')
+            if self.process is None:
+                cmd=[tool('ffmpeg'),'-hide_banner','-loglevel','error','-f','image2pipe','-framerate','24','-vcodec','mjpeg','-i','pipe:0','-an','-c:v','libx264','-preset','veryfast','-crf','17','-pix_fmt','yuv420p','-movflags','+faststart','-video_track_timescale','24000',str(self.temp/'镜头'/self.file())]
+                self.process=subprocess.Popen(cmd,stdin=subprocess.PIPE,stderr=subprocess.PIPE)
+            at=0
+            while at<len(body):
+                if at+4>len(body):raise ValueError('帧头不完整')
+                n=struct.unpack_from('>I',body,at)[0];at+=4
+                if n<4 or at+n>len(body) or body[at:at+2]!=b'\xff\xd8' or self.frames>=self.p['shots'][idx]['frames']:raise ValueError('图像帧不完整')
+                self.process.stdin.write(body[at:at+n]);at+=n;self.frames+=1
+            if self.frames==self.p['shots'][idx]['frames']:
+                self.process.stdin.close();err=self.process.stderr.read();code=self.process.wait();self.process=None
+                if code:raise ValueError('视频编码失败 '+err.decode(errors='replace')[-300:])
+                self.names.append(self.file());self.i+=1;self.frames=0
+            self.touch=time.monotonic();return {'finished':self.i}
+    def finish(self,observations,speeds):
+        with self.lock:
+            if self.i!=len(self.p['shots']):raise ValueError('视频尚未全部写完')
+            # 编码器成功退出后继续核对每个容器的真实视频参数，避免丢帧工程进入剪辑。
+            log=[self.p['title']+' · 剪辑交接单','时间线 24 fps，1280 × 720。剪点区间含入点、不含出点。','']
+            review=self.p.get('visualReview') or {};rows=review.get('rows',[])
+            current=not review.get('stale',True) and [v['id'] for v in rows]==[v['id'] for v in self.p['shots']]
+            log.append('画面审片　'+('本版仍有返修镜头' if any(v['result']=='返修' for v in rows) else '本版已完成逐镜复核') if current else '草稿导出　当前版本尚待逐镜画面复核')
+            cursor=0
+            for index,(shot,name) in enumerate(zip(self.p['shots'],self.names)):
+                source=self.temp/'镜头'/name
+                meta=json.loads(subprocess.check_output([tool('ffprobe'),'-v','error','-select_streams','v:0','-show_entries','stream=width,height,r_frame_rate,nb_frames','-of','json',str(source)],timeout=45))['streams'][0]
+                if (meta['width'],meta['height'],meta['r_frame_rate'],int(meta['nb_frames']))!=(1280,720,'24/1',shot['frames']):
+                    self.cache[index].unlink(missing_ok=True)
+                    raise ValueError('媒体验收失败：'+name)
+                try:remember(self.cache[index],source)
+                except OSError:pass  # 缓存空间不足时，已验证的视频仍可正常交付。
+                log.extend([f"{shot['id']}  {shot['name']}  [{cursor}, {cursor+shot['frames']})  {shot['frames']} 帧",shot['lens']+' / '+shot['move']+'  '+name,'原文　'+shot['source'],'意图　'+shot['intent'],'接入　'+shot['entry'],'切出　'+shot['exit'],''])
+                cursor+=shot['frames']
+            log.append(f'合计 {len(self.names)} 镜，{cursor} 帧。复用 {self.hits} 段，本次渲染 {len(self.names)-self.hits} 段。文件参数逐个通过。')
+            (self.temp/'剪辑交接单.txt').write_text('\n'.join(log),encoding='utf8')
+            seedance_package(self.p,self.names,self.temp,tool('ffmpeg'),observations,speeds)
+            audio_tracks(self.p,self.temp,self.names,tool('ffmpeg'))
+            (self.temp/'时间线.xml').write_bytes(xml_out(self.p,self.final,self.names));atomic(self.temp/'可编辑工程.json',self.p);self.temp.rename(self.final)
+            return {'path':str(self.final),'xml':str(self.final/'时间线.xml')}
+    def cancel(self):
+        with self.lock:
+            if self.process:self.process.kill();self.process.communicate();self.process=None
+            shutil.rmtree(self.temp,ignore_errors=True)
+DRAFTS={'draft':'自动恢复','demo-draft':'白模示例自动恢复','director-draft':'导演版自动恢复','chase-draft':'追逐版自动恢复','sprint-draft':'冲刺版自动恢复'}
+def draft_file(route,copy):
+    suffix='-并行副本-'+copy if copy and re.fullmatch('[a-f0-9]{12}',copy) else ''
+    return SAVE/(DRAFTS[route]+suffix+'.json')
+def revision(path):
+    if not path.exists():return '0'
+    st=path.stat();return f'{st.st_mtime_ns}-{st.st_size}'
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def reply(self,data,mime='application/json',code=200,headers=None):
+        if mime=='application/json' and not isinstance(data,bytes):data=json.dumps(data,ensure_ascii=False).encode()
+        self.send_response(code)
+        for k,v in (headers or {}).items():self.send_header(k,v)
+        self.send_header('Content-Type',mime+'; charset=utf-8' if mime.startswith('text/') or mime=='application/json' else mime);self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.end_headers()
+        try:self.wfile.write(data)
+        except (BrokenPipeError,ConnectionResetError):pass
+    def local(self):return self.headers.get('Host','').split(':')[0] in ['127.0.0.1','localhost']
+    def do_GET(self):
+        if not self.local():return self.reply({'error':'local only'},code=403)
+        path=urlparse(self.path).path
+        if path=='/api/mm-info':return self.reply(dict(model=mm.MODEL,emotions=mm.EMOTIONS,envKey=bool(os.getenv('MINIMAX_API_KEY'))))
+        if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':1,'dialogueTracks':1})
+        if path.startswith('/api/task/'):return self.reply(tasks.get(path.rsplit('/',1)[-1],{'state':'error','message':'任务已失效'}))
+        if path.removeprefix('/api/') in DRAFTS and path.startswith('/api/'):
+            f=draft_file(path.split('/')[-1],self.headers.get('X-Draft-Copy',''))
+            with lock:return self.reply(f.read_bytes() if f.exists() else None,headers={'X-Draft-Revision':revision(f)})
+        name={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/sample.json':'sample.json','/director.json':'director.json'}.get(path)
+        if path=='/director.json':name='examples/08.json'
+        if path in {f'/examples/{i:02d}.json' for i in range(1,11)}:name=path.lstrip('/')
+        if name and (ROOT/name).is_file():return self.reply((ROOT/name).read_bytes(),mimetypes.guess_type(name)[0] or 'application/octet-stream')
+        return self.reply({'error':'未找到'},code=404)
+    def do_POST(self):
+        if not self.local() or self.headers.get('X-Studio-Token')!=TOKEN:return self.reply({'error':'无效本机请求'},code=403)
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if not 0<=size<=180*1024*1024:raise ValueError('单次请求超过 180 MB')
+            raw=self.rfile.read(size);path=self.path.split('/')
+            if path[2]=='bed':
+                r=renders[path[3]];i=int(path[4]);at=int(path[5])
+                with r.lock:
+                    if not 0<=i<len(r.p['shots']) or at<0:raise ValueError('无效声音区间')
+                    dest=r.temp/(f'.bed-{i}.pcm');prev=dest.stat().st_size if dest.exists() else 0
+                    if prev!=at*2000 or not raw or len(raw)%2000 or prev+len(raw)>r.p['shots'][i]['frames']*2000:raise ValueError('声音帧数不匹配')
+                    with dest.open('ab') as sink:sink.write(raw)
+                return self.reply({'ok':True})
+            if path[2]=='frames':
+                r=renders[path[3]];return self.reply(r.add(int(path[4]),int(path[5]),raw))
+            d=json.loads(raw or b'{}');action=path[2]
+            if action in DRAFTS:
+                copy=self.headers.get('X-Draft-Copy','');requested=self.headers.get('X-Draft-Revision')
+                with lock:
+                    dest=draft_file(action,copy)
+                    if requested is not None and requested!=revision(dest):
+                        # 两个窗口从同一旧版本开始修改时，各自保存，避免后写入的窗口盖掉前一个。
+                        copy=unique();dest=draft_file(action,copy)
+                    atomic(dest,valid(d))
+                    return self.reply({'ok':True,'copy':copy},headers={'X-Draft-Revision':revision(dest)})
+            elif action in ('outline','split'):
+                if not d.get('script','').strip():raise ValueError('请输入剧本')
+                def make(update):
+                    if d.get('manual'):return manual(d['script'],d.get('settings',''))
+                    project=split_ai(d['script'],d.get('settings',''),d.get('library',[]),update,SAVE/'.拆镜断点',outline_only=action=='outline',approved=d.get('outline'))
+                    if action=='outline':return project
+                    update('正在按镜合成参考对白')
+                    return with_voices(project)
+                result=task(make,report=True)
+            elif action=='revise':result=task(lambda:revise_request(d))
+            elif action=='mm-cast':
+                speaker=str(d.get('speaker','')).strip()
+                if not speaker:raise ValueError('请填写角色名。')
+                result=task(lambda:mm.casting(str(d.get('title',''))[:160],speaker[:80],str(d.get('note',''))[:500],str(d.get('script',''))[:10000]))
+            elif action=='mm-voice':
+                result=mm.synth(d,tool('ffmpeg'))
+            elif action=='voice':result=task(lambda:voice_shot(d['shot'],d['roles'],SAVE/'.参考音缓存',tool('ffmpeg')))
+            elif action=='visual':result=task(lambda:visual_review(d['packets']))
+            elif action=='global':result=task(lambda:global_rule(d['project'],d['role'],d['rule']))
+            elif action=='reframe':result=reframe(d['shot'],d['roles'])
+            elif action=='begin':
+                r=Render(d);renders[r.key]=r;result={'id':r.key,'cached':[f.is_file() for f in r.cache]}
+            elif action=='reuse':result=renders[d['id']].reuse(d['index'])
+            elif action=='finish':
+                r=renders[d['id']];result=r.finish(d.get('observations',{}),d.get('speeds',{}));renders.pop(r.key,None)
+            elif action=='abort':
+                r=renders.pop(d['id'],None)
+                if r:r.cancel()
+                result={'ok':True}
+            elif action=='reveal':
+                target=Path(d['path']).resolve()
+                if target.parent!=OUT or not target.is_dir():raise ValueError('交付目录无效')
+                subprocess.Popen(['/usr/bin/open',str(target)]);result={'ok':True}
+            else:raise ValueError('未知操作')
+            self.reply(result)
+        except Exception as e:self.reply({'error':str(e)},code=400)
+def cleanup():
+    while True:
+        time.sleep(60)
+        for k,r in list(renders.items()):
+            if time.monotonic()-r.touch>1800 and not r.lock.locked():renders.pop(k,None);r.cancel()
+if __name__=='__main__':
+    server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler);threading.Thread(target=cleanup,daemon=True).start()
+    print(f'分镜预演工作台 http://127.0.0.1:{PORT}',flush=True);server.serve_forever()

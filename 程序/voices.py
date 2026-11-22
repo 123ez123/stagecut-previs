@@ -1,0 +1,76 @@
+"""离线语音引擎生成用于剪辑的中文参考对白。以帧对齐时间，并将压缩音频随可编辑工程带走。"""
+from array import array
+from voicefiles import prepare_line,writewav
+import base64,hashlib,json,math,shutil,subprocess,tempfile,wave
+from pathlib import Path
+RATE=48000
+def speak(text,voice,wpm,cache,ffmpeg):
+    key=hashlib.sha256(json.dumps([text,voice,wpm],ensure_ascii=False).encode()).hexdigest()
+    cache.mkdir(parents=True,exist_ok=True);dest=cache/(key+'.mp3')
+    if not dest.exists():
+        exe=shutil.which('espeak-ng') or next((str(p) for p in [Path('/opt/homebrew/bin/espeak-ng'),Path('/usr/local/bin/espeak-ng')] if p.is_file()),None)
+        if not exe:raise ValueError('未找到 eSpeak NG，请安装本地语音引擎后生成对白。')
+        with tempfile.TemporaryDirectory(dir=cache) as td:
+            d=Path(td);src=d/'line.txt';src.write_text(text)
+            subprocess.run([exe,'-v',voice,'-s',str(wpm),'-f',str(src),'-w',str(d/'line.wav')],check=True,capture_output=True,timeout=80)
+            subprocess.run([ffmpeg,'-v','error','-i',str(d/'line.wav'),'-ac','1','-ar','24000','-c:a','libmp3lame','-q:a','4',str(d/'line.mp3')],check=True,timeout=60)
+            (d/'line.mp3').replace(dest)
+    raw=subprocess.check_output([ffmpeg,'-v','error','-i',str(dest),'-f','s16le','-ac','1','-ar',str(RATE),'-'],timeout=45)
+    if len(raw)<1000 or not any(raw):raise ValueError('引擎没有返回可播放的参考音。')
+    return dict(clip=base64.b64encode(dest.read_bytes()).decode(),samples=len(raw)//2,voice=voice,wpm=wpm)
+def voice_shot(s,roles,cache,ffmpeg):
+    cursor=0
+    for line in s.get('dialogue',[]):
+        name=line['speaker'];idx=next((i for i,r in enumerate(roles) if r['name']==name),0)
+        voice=['cmn','cmn+f3','cmn+m2','cmn+f2'][idx%4]
+        wpm={'舒缓':155,'平稳':183,'紧张':215}.get(s.get('tempo'),180)
+        text=line['text'].strip()
+        if len(text)>2000:raise ValueError('单句超过 2000 字，请拆分对白。')
+        if not text:continue
+        line.update(speak(text,voice,wpm,cache,ffmpeg))
+        cursor+=round(24*max(0,min(30,line.get('pause',.1))))
+        line['frame']=cursor;cursor+=math.ceil(line['samples']*24/RATE)
+    if cursor:s['frames']=max(s['frames'],cursor+4)
+    return s
+def audio_tracks(p,folder,names,ffmpeg):
+    """播放器与导出共用同一套场次音效，按真实帧号混入原始对白。"""
+    tracks=folder/'对白';tracks.mkdir(exist_ok=True);whole=folder/'参考对白.wav'
+    lines=folder/'逐句对白';lines.mkdir(exist_ok=True)
+    effects=folder/'音效'
+    if p.get('audioMode')!='dialogue-only':effects.mkdir(exist_ok=True)
+    ref=folder/'Seedance参考';silent=ref/'静音版';silent.mkdir(exist_ok=True)
+    def wav_pcm(args):
+        return subprocess.check_output([ffmpeg,'-v','error',*args,'-f','s16le','-ac','1','-ar',str(RATE),'-'],timeout=120)
+    def mux(video,audio,dest,codec):
+        subprocess.run([ffmpeg,'-v','error','-y','-i',str(video),'-i',str(audio),'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a',codec,*(['-b:a','160k'] if codec=='aac' else []),'-movflags','+faststart',str(dest)],check=True,timeout=180)
+    with wave.open(str(whole),'wb') as all_audio:
+        all_audio.setparams((1,2,RATE,0,'NONE',''))
+        for i,(shot,name) in enumerate(zip(p['shots'],names)):
+            bed=folder/f'.bed-{i}.pcm';samples=shot['frames']*(RATE//24)
+            if not bed.is_file() or bed.stat().st_size!=shot['frames']*2000:raise ValueError('镜头 '+shot['id']+' 缺少参考混音，请刷新工作台再导出。')
+            pcm=array('h');pcm.frombytes(wav_pcm(['-f','s16le','-ar','24000','-ac','1','-i',str(bed)]))
+            if len(pcm)!=samples:raise ValueError('混音与画面长度不符')
+            # 同帧重叠对白先叠加、再限幅；压低环境声只做一次，独立声轨与预览混音一致。
+            dialogue=array('i',[0])*samples;mask=bytearray(samples)
+            for j,line in enumerate(shot.get('dialogue',[])):
+                if not line.get('clip'):raise ValueError('镜头 '+shot['id']+' 的对白尚未生成。')
+                with tempfile.NamedTemporaryFile(suffix='.audio') as src:
+                    src.write(base64.b64decode(line['clip'],validate=True));src.flush()
+                    voice=array('h');voice.frombytes(wav_pcm(['-i',src.name]))
+                at,part=prepare_line(lines,i,j,line,shot,voice)
+                if line.get('muted'):continue
+                mask[at:at+len(part)]=bytes([1])*len(part)
+                for k,value in enumerate(part,at):dialogue[k]+=value
+            if any(mask):pcm=array('h',(round(v*.68) if mask[k] else v for k,v in enumerate(pcm)))
+            if effects.exists():writewav(effects/(Path(name).stem+'.wav'),pcm)
+            if any(mask):pcm=array('h',(max(-32768,min(32767,v+dialogue[k])) for k,v in enumerate(pcm)))
+            clip=tracks/(Path(name).stem+'.wav');raw=pcm.tobytes()
+            with wave.open(str(clip),'wb') as part:
+                part.setparams((1,2,RATE,0,'NONE',''));part.writeframes(raw)
+            all_audio.writeframes(raw);bed.unlink()
+            source=folder/'镜头'/name;temp=source.with_suffix('.mix.mov')
+            mux(source,clip,temp,'pcm_s16le');temp.replace(source)
+            mp4=ref/(Path(name).stem+'.mp4');dry=silent/mp4.name;mp4.replace(dry)
+            mux(dry,clip,mp4,'aac')
+    preview=folder/'全片预览.mp4';done=folder/'带声.tmp.mp4';mux(preview,whole,done,'aac');done.replace(preview)
+    return True

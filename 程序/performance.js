@@ -1,0 +1,55 @@
+import catalog from './catalog.json';
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const ease=u=>u*u*(3-2*u);
+export function physics(role){return catalog.profiles[role.profile]||catalog.profiles['人'];}
+export function turnPlan(a,role){
+ const angle=Math.abs(((a.end[2]-a.start[2]+540)%360)-180);
+ const gaze=a.look||[0,0],gazeAngle=Math.abs(((gaze[1]-gaze[0]+540)%360)-180);
+ const pitch=a.lookUp||[0,0],headAngle=Math.max(gazeAngle,Math.abs(pitch[1]-pitch[0]));
+ const vehicle=['赛车','汽车'].includes(role.profile);
+ const duration=a.turnSeconds??(angle?clamp(angle/(vehicle?70:205),.22,vehicle?3:.95):0);
+ return {delay:a.reactionDelay||0,body:duration,head:headAngle?clamp(headAngle/245,.16,.65):0};
+}
+export function jumpPlan(a){
+ const [start,end]=a.groundLevels||[0,0];
+ if(!a.jumpHeight)return {start,end,time:0,up:0};
+ // 自由飞行段对地面使用同一个重力加速度，上台与下台分别求解到达时间。
+ const peak=Math.max(start,end)+a.jumpHeight,up=Math.sqrt(2*9.81*(peak-start));
+ return {start,end,up,time:up/9.81+Math.sqrt(2*(peak-end)/9.81)};
+}
+export function perform(a,r,s,t,plan){
+ const sec=t*Math.max(0,s.frames-1)/24,turn=turnPlan(a,r);
+ const phase=(delay,duration)=>duration?ease(clamp((sec-delay)/duration,0,1)):0;
+ const body=phase(turn.delay,turn.body),head=phase(turn.delay,turn.head);
+ const pos=plan.frameAt(t),flight=jumpPlan(a);let altitude=flight.start;
+ if(flight.time){
+   const active=Math.max(0,(s.frames-1)/24-flight.time);
+   // 登上高台时，落点靠近水平位移的停止点；留出最后一小段台面减速。
+   const begin=a.jumpAt!=null?clamp(a.jumpAt,0,1)*active:flight.end>flight.start?clamp(plan.begin+plan.time-.3-flight.time,0,active):.5*active;
+   const elapsed=sec-begin;
+   if(elapsed>=flight.time)altitude=flight.end;
+   else if(elapsed>0){
+     altitude=flight.start+flight.up*elapsed-.5*9.81*elapsed*elapsed;
+     // 空中只保留起跳水平速度。两端使用同一条米制路线确定落点。
+     const total=Math.max(1,s.frames-1)/24;
+     const first=plan.frameAt(begin/total).position,last=plan.frameAt((begin+flight.time)/total).position;
+     for(const i of [0,2])pos.position[i]=first[i]+(last[i]-first[i])*elapsed/flight.time;
+   }
+ }else altitude=flight.start+(flight.end-flight.start)*pos.fraction;
+ const keys=a.scaleKeys||[1,1],growth=phase(a.scaleDelay??turn.delay,a.scaleSeconds??Math.min(1.25,Math.max(.15,(s.frames-1)/24-turn.delay)));
+ return {pos,altitude,yaw:a.start[2]+(((a.end[2]-a.start[2]+540)%360)-180)*body,head,scale:keys[0]+(keys[1]-keys[0])*growth};
+}
+export function minimumFrames(a,r){
+ if(a.takeKeys?.length>1)return 1; // 已采样的实拍轨迹在剪点截取，保留原帧长。
+ const k=turnPlan(a,r),jump=jumpPlan(a);
+ return 1+Math.ceil(24*Math.max((k.body||k.head)?k.delay+Math.max(k.body,k.head):0,jump.time));
+}
+export function eventState(p,s,name,t,kind){
+ const index=p.shots.indexOf(s);
+ if(s.entryDamage?.includes(name)&&kind==='损坏')return true;
+ for(let i=index;i>=0;i--){
+   const prev=p.shots[i];if(prev.scene!==s.scene)continue;
+   if((prev.events||[]).some(e=>e.kind===kind&&e.target===name&&(i!==index||t>=e.at)))return true;
+ }
+ return false;
+}
