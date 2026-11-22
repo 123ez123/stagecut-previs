@@ -1,10 +1,12 @@
+import {detailFixture,fixtureReading,fitFreshFixture} from './framing-target.js';
 import {reverseTravel} from './cut_axis.js';
 import {crossesAxis} from './qa.js';
 // 只在新拍一稿时试机位，导演手调的镜头不会在下次打开时重新取景。
-export async function coverage(p,stage){
+export async function coverage(p,stage,{firstRehearsal=false}={}){
  const report=[];
  for(let i=0;i<p.shots.length;i++){
   const s=p.shots[i];stage.prepare(p,s);await stage.ready;
+  const fixture=detailFixture(p,s);
   const subject=s.viewRig?.gazeActor||s.focus,original=structuredClone(s.cameras),main=p.roles.find(r=>r.id===subject);
   const interaction=s.prop&&(s.events||[]).find(e=>['取物','放下','滑动'].includes(e.kind));
   const sample=interaction?[...new Set([0,.25,.5,.75,interaction.at,1])]:[0,.25,.5,.75,1];
@@ -13,8 +15,8 @@ export async function coverage(p,stage){
    let cost=(crossesAxis(p.shots[i-1],s,p)?12:0)+(reverseTravel(p.shots[i-1],s)?17:0);for(const t of sample){
     stage.at(p,s,t,false);const chest=stage.project(subject,.72),head=stage.project(subject,.86);
     const detail=s.lens==='细节'&&stage.prop.visible;
-    if(s.fixtureFocus){const f=stage.fixtureView(p,s);if(!f.visible||f.hidden)cost+=28;}
-    if(!detail&&!s.fixtureFocus){
+    if(fixture){const f=fixtureReading(stage,fixture);if(!f.inFrame||f.blocked)cost+=28;}
+    if(!detail&&!fixture){
      if(!chest.visible)cost+=16;if(!head.visible)cost+=10;
      if(stage.occluded(subject))cost+=10;
      if(Math.abs(chest.x)>.86)cost+=2;
@@ -39,7 +41,12 @@ export async function coverage(p,stage){
   }
   let best=original,min=score(),before=min;
   // 导演单给出的观察侧及眼位是叙事决定。不以提高可见性为由把窗外机位绕进室内。
-  if(s.directorCamera){report.push({id:s.id,before,after:min});continue;}
+  if(s.directorCamera){
+   if(firstRehearsal&&fixture&&fitFreshFixture(p,s,fixture,stage)){
+    s.fixtureFocus=fixture.id;report.push({id:s.id,before,after:score(),framedFixture:fixture.id});
+   }else report.push({id:s.id,before,after:min});
+   continue;
+  }
   if(min>=8){
    for(const degrees of [0,18,-18,38,-38,65,-65,100,-100,160]){
     for(const zoom of [1.08,1.45]){

@@ -1,3 +1,4 @@
+import {detailFixture,fixtureReading,inspectHandProp} from './framing-target.js';
 import {defaultRampPercent} from './camera-path.js';
 import {reverseTravel} from './cut_axis.js';
 // 可量化的检查只给出证据；视线、动机、遮挡和有意越轴仍由看片判断。
@@ -23,16 +24,16 @@ export function inspect(p,stage){
  const out=[],add=(s,msg,level='提示')=>out.push({id:s.id,msg,level});
  const actor=(s,r)=>s.actions.find(a=>a.actor===r);
  for(let i=0;i<p.shots.length;i++){
-   const s=p.shots[i],prev=p.shots[i-1];let off=0,propEdge=0,propHidden=0,fixtureMiss=0,occlusion=0,positions=[];const required=new Map();
+   const s=p.shots[i],prev=p.shots[i-1],fixture=detailFixture(p,s),handDetail=inspectHandProp(s);let off=0,propEdge=0,propHidden=0,fixtureMiss=0,occlusion=0,positions=[];const required=new Map();
    for(const t of [0,.25,.5,.75,1]){
-     stage.at(p,s,t,false);if(s.fixtureFocus){const v=stage.fixtureView(p,s);if(!v.visible||v.hidden)fixtureMiss++;}const subject=s.viewRig?.gazeActor||s.focus,c=stage.project(subject,.72);if(!s.viewRig?.hideCarrier||s.viewRig?.gazeActor){if(!c.visible)off++;else if(stage.occluded(subject))occlusion++;}positions.push(c);for(const id of s.requiredOnScreen||[]){if(id!==s.focus&&s.actions.some(a=>a.actor===id)&&!stage.project(id,.7).visible)required.set(id,(required.get(id)||0)+1);}if(s.lens==='细节'&&stage.prop.visible){if(stage.detailVisibility().hidden)propHidden++;const key=stage.prop.position.clone().project(stage.cam);if(Math.abs(key.y)>.88||Math.abs(key.x)>.9)propEdge++;}
+     stage.at(p,s,t,false);if(fixture){const v=fixtureReading(stage,fixture);if(!v.inFrame||v.blocked)fixtureMiss++;}const subject=s.viewRig?.gazeActor||s.focus,c=stage.project(subject,.72);if(!s.viewRig?.hideCarrier||s.viewRig?.gazeActor){if(!c.visible)off++;else if(stage.occluded(subject))occlusion++;}positions.push(c);for(const id of s.requiredOnScreen||[]){if(id!==s.focus&&s.actions.some(a=>a.actor===id)&&!stage.project(id,.7).visible)required.set(id,(required.get(id)||0)+1);}if(handDetail&&stage.prop.visible){if(stage.detailVisibility().hidden)propHidden++;const key=stage.prop.position.clone().project(stage.cam);if(Math.abs(key.y)>.88||Math.abs(key.x)>.9)propEdge++;}
    }
    for(const [id,count] of required)add(s,p.roles.find(r=>r.id===id).name+' 必须留在画内，现有 '+count+'/5 个采样点出画。','构图');
-   if(fixtureMiss)add(s,'本镜要看的布景物在 '+fixtureMiss+'/5 个采样点遇到画框边缘或遮挡。','道具构图');
-   if(propHidden>=3)add(s,'道具特写在 '+propHidden+'/5 个采样点被实体遮住。','道具遮挡');
+   if(fixtureMiss)add(s,'拍摄对象「'+fixture.name+'」在 '+fixtureMiss+'/5 个采样点遇到画框边缘或遮挡。','道具构图');
+   if(propHidden>=3)add(s,'道具「'+s.prop.name+'」在 '+propHidden+'/5 个采样点被实体遮住。','道具遮挡');
    if(propEdge)add(s,'关键道具在 '+propEdge+'/5 个采样点贴近画框边缘。','道具构图');
-   if(!s.fixtureFocus&&occlusion>=3)add(s,'主体头胸在 '+occlusion+'/5 个采样点被其他人物或布景同时遮住。','遮挡');
-   if(off&&!s.fixtureFocus&&!(s.lens==='细节'&&s.prop))add(s,'主体上身有 '+off+'/5 个采样点出画。','构图');
+   if(!fixture&&occlusion>=3)add(s,'主体头胸在 '+occlusion+'/5 个采样点被其他人物或布景同时遮住。','遮挡');
+   if(off&&!fixture&&!(s.lens==='细节'&&s.prop))add(s,'主体上身有 '+off+'/5 个采样点出画。','构图');
    if(!s.source?.trim())add(s,'需要补上对应的剧本原文。','拆镜');
    if(!s.intent?.trim())add(s,'需要写明这一镜观众要看见什么。','拆镜');
    if(s.prop&&!s.prop.offscreen&&![s.prop.fromActor,s.prop.toActor].every(id=>actor(s,id)))add(s,'道具持有人在本镜调度表中缺席。','道具');
