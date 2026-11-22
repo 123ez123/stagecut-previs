@@ -121,10 +121,14 @@ class Render:
                 log.extend([f"{shot['id']}  {shot['name']}  [{cursor}, {cursor+shot['frames']})  {shot['frames']} 帧",shot['lens']+' / '+shot['move']+'  '+name,'原文　'+shot['source'],'意图　'+shot['intent'],'接入　'+shot['entry'],'切出　'+shot['exit'],''])
                 cursor+=shot['frames']
             log.append(f'合计 {len(self.names)} 镜，{cursor} 帧。复用 {self.hits} 段，本次渲染 {len(self.names)-self.hits} 段。文件参数逐个通过。')
-            (self.temp/'剪辑交接单.txt').write_text('\n'.join(log),encoding='utf8')
             seedance_package(self.p,self.names,self.temp,tool('ffmpeg'),observations,speeds)
             audio_tracks(self.p,self.temp,self.names,tool('ffmpeg'))
-            (self.temp/'时间线.xml').write_bytes(xml_out(self.p,self.final,self.names));atomic(self.temp/'可编辑工程.json',self.p);self.temp.rename(self.final)
+            xml=xml_out(self.p,self.final,self.names)
+            # 达芬奇导入 XML 时有的版本只显示“音频 1”，按最终 XML 的真实顺序写出角色对照。
+            tracks=ET.fromstring(xml).findall('sequence/media/audio/track')
+            log.extend(['','声音轨道']+[f"A{i}　{track.findtext('name') or '对白'}" for i,track in enumerate(tracks,1)])
+            (self.temp/'剪辑交接单.txt').write_text('\n'.join(log),encoding='utf8')
+            (self.temp/'时间线.xml').write_bytes(xml);atomic(self.temp/'可编辑工程.json',self.p);self.temp.rename(self.final)
             return {'path':str(self.final),'xml':str(self.final/'时间线.xml')}
     def cancel(self):
         with self.lock:
