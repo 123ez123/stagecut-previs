@@ -1,0 +1,125 @@
+"""项目库的本地实现。浏览器只使用项目和分集标识；云端可实现相同接口。"""
+import json
+import os
+import re
+import shutil
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+
+class Conflict(ValueError):
+    pass
+
+
+def read(path):
+    return json.loads(path.read_text(encoding='utf8'))
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False, encoding='utf8') as out:
+        json.dump(value, out, ensure_ascii=False)
+        tmp = out.name
+    os.replace(tmp, path)
+
+
+def uid():
+    return uuid.uuid4().hex
+
+
+def label(value):
+    name = str(value or '').strip()
+    if not name or len(name) > 160:
+        raise ValueError('名称须为 1 至 160 个字')
+    return name
+
+
+class LocalProjectStore:
+    def __init__(self, root):
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+
+    def path(self, project):
+        if not re.fullmatch('[a-f0-9]{32}', str(project)):
+            raise ValueError('项目标识无效')
+        return self.root / project
+
+    def meta(self, project):
+        return read(self.path(project) / '项目设定.json')
+
+    def update(self, meta):
+        meta['updated'] = time.time()
+        meta['version'] += 1
+        write(self.path(meta['id']) / '项目设定.json', meta)
+        return meta
+
+    def listing(self):
+        return sorted((read(p) for p in self.root.glob('*/项目设定.json') if not p.parent.name.startswith('.')),
+                      key=lambda m: m['updated'], reverse=True)
+
+    def episode(self, project, episode):
+        meta = self.meta(project)
+        if meta['trash'] or not any(e['id'] == episode for e in meta['episodes']):
+            raise ValueError('项目或分集不可用')
+        return self.path(project) / (episode + '.json')
+
+    def act(self, d, validate):
+        op = d['op']
+        if op == 'create':
+            return self.update(dict(id=uid(), name=label(d['name']), color='', cover='', world='', roles='', style='',
+                                    version=0, rulesVersion=1, episodes=[], trash=False))
+        key = d['project']
+        m = self.meta(key)
+        if op in ('read','save'):
+            path = self.episode(key, d['episode'])
+            current = read(path)
+            if op == 'read':
+                return dict(**current, meta=m)
+            if d.get('revision') != current['revision']:
+                raise Conflict('另一窗口已保存新版，请另存当前工程后重新打开')
+            data = validate(d['data'])
+            write(path, dict(revision=current['revision']+1, data=data))
+            self.update(m)
+            return dict(revision=current['revision']+1)
+        if d.get('version') != m['version']:
+            raise Conflict('项目已更新，请刷新项目库再试')
+        if op == 'duplicate':
+            # 在临时目录复制完成后一次改名，避免显示复制到一半的项目。
+            new = uid()
+            tmp = self.root / ('.' + new)
+            try:
+                shutil.copytree(self.path(key), tmp)
+                m.update(id=new, name=label(d['name']), version=1, updated=time.time(), trash=False)
+                write(tmp/'项目设定.json', m)
+                tmp.rename(self.path(new))
+            finally:
+                if tmp.exists(): shutil.rmtree(tmp)
+            return m
+        if op == 'episode':
+            if m['trash']: raise ValueError('请先恢复项目')
+            eid = uid()
+            episode_name = label(d['name'])
+            data = validate(d['data']) if d.get('data') else None
+            write(self.path(key)/(eid+'.json'), dict(revision=0, data=data))
+            m['episodes'].append(dict(id=eid, name=episode_name))
+        elif op == 'rules':
+            for field in ('world','roles','style'):
+                m[field] = str(d.get(field,'')).strip()
+            m['rulesVersion'] += 1
+        elif op == 'rename':
+            m['name'] = label(d['name'])
+        elif op == 'trash':
+            m['trash'] = bool(d['value'])
+        elif op == 'color':
+            color = str(d.get('color',''))
+            if color and not re.fullmatch('#[\da-fA-F]{6}', color): raise ValueError('颜色无效')
+            m['color'] = color
+        elif op == 'cover':
+            image = d.get('image','')
+            if not re.fullmatch('data:image/jpeg;base64,[a-zA-Z0-9+/=]{1,700000}',image): raise ValueError('封面格式无效')
+            m['cover'] = image
+        else:
+            raise ValueError('未知项目操作')
+        return self.update(m)

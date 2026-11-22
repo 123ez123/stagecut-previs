@@ -1,0 +1,91 @@
+// 云端适配器可以复用这些请求和版本号。前端不读取用户磁盘路径。
+export const params = new URLSearchParams(location.search);
+export const episodeId = params.get('episode');
+export const projectId = params.get('project');
+export const inEpisode = Boolean(projectId && episodeId);
+export const libraryHome = !inEpisode && !['demo','shot','editor'].some(k=>params.has(k));
+export const styles = ['炭黑','云白','深海'];
+export function changeTheme(name){
+ document.documentElement.dataset.theme=styles.includes(name)?name:styles[0];
+ localStorage.setItem('stagecut-theme',document.documentElement.dataset.theme);
+}
+const colors=['','#eb9e91','#e5bc77','#94c5a6','#86b5dc','#b397d6'];
+const safe=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function element(tag,text,cls){
+ const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;
+}
+function action(text,fn,title=text){
+ const b=element('button',text);b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;return b;
+}
+export async function openLibrary(api){
+ document.body.classList.add('inLibrary');
+ document.querySelector('body>header').hidden=true;document.querySelector('body>main').hidden=true;document.getElementById('stagePage').hidden=true;
+ const home=element('main',undefined,'library');document.body.prepend(home);
+ const dlg=document.getElementById('dialog'),body=document.getElementById('dlgBody');
+ document.getElementById('dismiss').onclick=()=>dlg.close();
+ let selected=projectId,trash=false,query='',filter='',list=localStorage.getItem('stagecut-library-view')==='list',items=[],legacy=[];
+ const notice=element('p','','libNotice');notice.setAttribute('role','status');
+ const report=e=>{notice.textContent=e.message||String(e);};
+ function modal(title,build){
+  document.getElementById('dlgTitle').textContent=title;body.replaceChildren();build(body);if(!dlg.open)dlg.showModal();
+ }
+ async function refresh(){const data=await api('library');items=data.projects;legacy=data.legacy;render();}
+ async function mutate(op,m,extra={}){
+  const result=await api('library',{op,project:m?.id,version:m?.version,...extra});await refresh();return result;
+ }
+ function inputName(title,initial,commit){
+  modal(title,box=>{const form=element('form'),input=element('input'),error=element('p');
+   input.value=initial;input.required=true;input.maxLength=160;input.setAttribute('aria-label',title);
+   const submit=element('button','保存','lime');form.append(input,error,submit);box.append(form);
+   form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{await commit(input.value.trim());dlg.close();}catch(ex){error.textContent=ex.message;}finally{submit.disabled=false;}};
+   requestAnimationFrame(()=>{input.focus();input.select();});});
+ }
+ function enter(id){selected=id;history.replaceState(null,'',id?'/?project='+id:'/');render();}
+ function rules(m){
+  modal('项目设定',box=>{const fields={};for(const [key,title] of [['world','世界观'],['roles','人物设定'],['style','表演与摄影风格']]){
+   const l=element('label',title),v=element('textarea');v.rows=3;v.value=m[key];fields[key]=v;l.append(v);box.append(l);
+  }const error=element('p');box.append(error,action('保存',async()=>{try{await mutate('rules',m,Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value])));dlg.close();}catch(e){error.textContent=e.message;}}));});
+ }
+ function palette(current,fn){const row=element('div',undefined,'libPalette');for(const c of colors){
+  const b=action(c?'●':'×',()=>fn(c),c||'清除颜色');b.style.color=c||'inherit';b.setAttribute('aria-pressed',String(c===current));row.append(b);
+ }return row;}
+ function tile(m){
+  const card=element('article',undefined,'projectTile');
+  const open=action('',()=>enter(m.id),m.name);open.className='tileOpen';open.disabled=trash;
+  const art=element('div',undefined,'tileArt');if(m.cover){const img=element('img');img.src=m.cover;img.alt='';art.append(img);}else art.innerHTML='<svg viewBox="0 0 100 64" aria-hidden="true"><path d="M10 47V17a4 4 0 014-4h23l8 8h40a4 4 0 014 4v22a4 4 0 01-4 4H14a4 4 0 01-4-4Z" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
+  const title=element('b',m.name);if(m.color){const dot=element('i');dot.style.background=m.color;title.prepend(dot);}
+  open.append(art,title,element('small',m.episodes.length+' 部作品'));card.append(open);
+  const menu=element('details'),sum=element('summary','•••');sum.setAttribute('aria-label',m.name+'的操作');menu.append(sum);
+  const actions=element('div',undefined,'tileMenu');menu.append(actions);card.append(menu);
+  if(trash){actions.append(action('恢复',()=>mutate('trash',m,{value:false}).catch(report)));}
+  else{actions.append(action('重命名',()=>inputName('项目名称',m.name,name=>mutate('rename',m,{name}))),action('复制',()=>inputName('副本名称',m.name+' 副本',name=>mutate('duplicate',m,{name}))),palette(m.color,c=>mutate('color',m,{color:c}).catch(report)),action('移入回收站',()=>mutate('trash',m,{value:true}).catch(report)));}
+  return card;
+ }
+ async function importData(m,data){
+  if(data?.format!=='stagecut/1')throw Error('请选择工作台导出的工程 JSON');
+  const updated=await mutate('episode',m,{name:data.title||'导入作品',data});enter(updated.id);
+ }
+ function render(){
+  home.replaceChildren();const top=element('div',undefined,'libTop'),m=items.find(item=>item.id===selected&&!item.trash);
+  top.append(element('strong','分镜工作台'));const themes=element('select');themes.setAttribute('aria-label','界面主题');
+  for(const t of styles)themes.add(new Option(t,t));themes.value=document.documentElement.dataset.theme;themes.onchange=()=>changeTheme(themes.value);
+  top.append(themes);home.append(top,notice);
+  const bar=element('div',undefined,'libBar');home.append(bar);
+  if(m){bar.append(action('‹',()=>enter(null),'返回项目库'),element('h1',m.name),action('项目设定',()=>rules(m)),action('＋ 新建作品',()=>inputName('作品名称','',name=>mutate('episode',m,{name}))));
+   const file=element('input');file.type='file';file.accept='.json';file.hidden=true;file.onchange=async()=>{try{await importData(m,JSON.parse(await file.files[0].text()));}catch(e){report(e);}};
+   bar.append(action('导入工程',()=>file.click()),file);
+   if(legacy.length)bar.append(action('旧版存档',()=>modal('导入旧版存档',box=>legacy.forEach(name=>box.append(action(name,async()=>{try{await importData(m,await api('library',{op:'legacy',name}));dlg.close();}catch(e){report(e);}}))))));
+   const grid=element('div',undefined,'episodeList');home.append(grid);
+   for(const [i,ep] of m.episodes.entries()){const a=element('a');a.href='/?project='+m.id+'&episode='+ep.id;a.innerHTML='<small>'+String(i+1).padStart(2,'0')+'</small><b>'+safe(ep.name)+'</b><span>打开 ›</span>';grid.append(a);}
+   return;
+  }
+  const title=element('h1',trash?'回收站':'项目库');bar.append(title);
+  const input=element('input');input.type='search';input.placeholder='搜索项目';input.value=query;input.setAttribute('aria-label','搜索项目');
+  const grid=element('div');function draw(){grid.className='projectGrid'+(list?' listView':'');grid.replaceChildren(...items.filter(m=>m.trash===trash&&m.name.toLowerCase().includes(query.toLowerCase())&&(!filter||m.color===filter)).map(tile));}
+  input.oninput=()=>{query=input.value;draw();};
+  bar.append(input,action(list?'▦':'☰',()=>{list=!list;localStorage.setItem('stagecut-library-view',list?'list':'grid');render();},'切换项目视图'),action(trash?'项目库':'回收站',()=>{trash=!trash;render();}));
+  if(!trash)bar.append(action('＋ 新建项目',()=>inputName('新建项目','',async name=>{const created=await mutate('create',null,{name});enter(created.id);})));
+  home.append(grid);if(items.some(m=>m.color))bar.append(palette(filter,c=>{filter=c;draw();}));draw();
+ }
+ await refresh();document.body.dataset.ready='true';
+}

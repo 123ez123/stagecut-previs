@@ -1,3 +1,4 @@
+from project_store import LocalProjectStore, Conflict
 from voicefiles import append_tracks
 """只监听本机的工作台服务：持久化工程、调度拆镜任务、逐帧编码和 XML 交接。"""
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
@@ -12,6 +13,7 @@ import minimax_voice as mm
 from planner import split_ai,manual,revise_one,visual_review,global_rule,reframe
 ROOT=Path(__file__).resolve().parent; HOME=Path(os.environ.get('STAGECUT_DATA_DIR',ROOT.parent));HOME.mkdir(exist_ok=True,parents=True); OUT=Path(os.environ.get('STAGECUT_OUTPUT_DIR',HOME/'交付')).resolve(); SAVE=HOME/'工程'; OUT.mkdir(exist_ok=True);SAVE.mkdir(exist_ok=True)
 PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); tasks={}; renders={};lock=threading.RLock()
+store=LocalProjectStore(SAVE/'项目库')
 def safe(name):return re.sub(r'[^\w\u4e00-\u9fff.-]+','-',name).strip('.-')[:55] or '工程'
 def unique():return uuid.uuid4().hex[:12]
 def valid(p):
@@ -148,6 +150,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():return self.reply({'error':'local only'},code=403)
         path=urlparse(self.path).path
+        if path=='/api/library':
+            with lock:return self.reply({'projects':store.listing(),'legacy':[p.name for p in SAVE.glob('*.json') if '自动恢复' in p.name]})
         if path=='/api/mm-info':return self.reply(dict(model=mm.MODEL,emotions=mm.EMOTIONS,envKey=bool(os.getenv('MINIMAX_API_KEY'))))
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
         if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':1,'dialogueTracks':1})
@@ -177,6 +181,13 @@ class Handler(BaseHTTPRequestHandler):
             if path[2]=='frames':
                 r=renders[path[3]];return self.reply(r.add(int(path[4]),int(path[5]),raw))
             d=json.loads(raw or b'{}');action=path[2]
+            if action=='library':
+                with lock:
+                    if d.get('op')=='legacy':
+                        name=d.get('name','')
+                        if name not in [p.name for p in SAVE.glob('*.json') if '自动恢复' in p.name]:raise ValueError('旧版工程不存在')
+                        return self.reply(valid(json.loads((SAVE/name).read_text())))
+                    return self.reply(store.act(d,valid))
             if action in DRAFTS:
                 copy=self.headers.get('X-Draft-Copy','');requested=self.headers.get('X-Draft-Revision')
                 with lock:
@@ -186,7 +197,10 @@ class Handler(BaseHTTPRequestHandler):
                         copy=unique();dest=draft_file(action,copy)
                     atomic(dest,valid(d))
                     return self.reply({'ok':True,'copy':copy},headers={'X-Draft-Revision':revision(dest)})
+            elif action=='empty-episode':result=manual('待排镜','')
             elif action in ('outline','split'):
+                if d.get('project') and d.get('rulesVersion')!=store.meta(d['project'])['rulesVersion']:
+                    raise Conflict('项目设定已更新，请保存返回项目库，再打开本集重新生成导演单')
                 if not d.get('script','').strip():raise ValueError('请输入剧本')
                 def make(update):
                     if d.get('manual'):return manual(d['script'],d.get('settings',''))
@@ -221,6 +235,7 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.Popen(['/usr/bin/open',str(target)]);result={'ok':True}
             else:raise ValueError('未知操作')
             self.reply(result)
+        except Conflict as e:self.reply({'error':str(e)},code=409)
         except Exception as e:self.reply({'error':str(e)},code=400)
 def cleanup():
     while True:

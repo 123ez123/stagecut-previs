@@ -12,7 +12,7 @@ if ! curl -fsS --max-time 2 "$url/api/info" 2>/dev/null | /usr/bin/grep -q stage
   done
 fi
 if curl -fsS --max-time 2 "$url/api/info" 2>/dev/null | /usr/bin/grep -q stagecut; then
-  open "$url/?demo=director"
+  open "$url/"
 else
   print '启动失败，请查看工程/运行.log。'; read
 fi
