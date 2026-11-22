@@ -6,15 +6,29 @@ from xml.etree import ElementTree as ET
 
 SPF=2000  # 48 kHz / 24 帧。时间线位置用帧，处理声音时才换算到采样点。
 
-def timings(line,shot):
-    full=math.ceil(line['samples']/SPF)
-    start=int(line.get('frame',0))
-    head=int(line.get('trimHead',0));tail=int(line.get('trimTail',0))
-    if start<0 or min(head,tail)<0 or head+tail>=full or not -48<=float(line.get('gainDb',0))<=12:
-        raise ValueError('对白的入点、裁剪或音量无效：'+line['text'][:28])
-    length=full-head-tail
-    if start+length>shot['frames']:raise ValueError('对白超出 '+shot['id']+'，请在对白音轨修剪台词或延长镜头。')
-    return start,head,length,full
+def dialogue_events(project):
+    """原工程保留相对入点。脱钩后使用整集绝对帧，跨剪点时由同一句源录音连续读出。"""
+    events=[]
+    duration=sum(s['frames'] for s in project['shots'])
+    offset=0
+    for i,shot in enumerate(project['shots']):
+        for j,line in enumerate(shot.get('dialogue',[])):
+            if not line.get('clip'):
+                raise ValueError('对白尚未生成：'+line['text'][:24])
+            full=math.ceil(line['samples']/SPF)
+            head=line.get('trimHead',0)
+            tail=line.get('trimTail',0)
+            start=line.get('timelineFrame',offset+line.get('frame',0))
+            if any(type(n) is not int or n<0 for n in (head,tail,start)) or head+tail>=full or not -48<=float(line.get('gainDb',0))<=12:
+                raise ValueError('对白的入点、裁剪或音量无效：'+line['text'][:28])
+            # 工程缩短后保留源录音和原始绝对位置，播放和 XML 同时以当前画面结尾为界。
+            end=min(duration,start+full-head-tail)
+            if end>start:
+                events.append(dict(i=i,j=j,line=line,head=head,full=full,start=start,end=end,
+                                   track=line.get('track') or line['speaker'],file=filename(i,j,line)))
+        offset+=shot['frames']
+    return sorted(events,key=lambda e:e['start'])
+
 
 def writewav(path,data):
     with wave.open(str(path),'wb') as part:
@@ -25,13 +39,14 @@ def filename(i,j,line):
     def label(value,limit):return re.sub(r'[^\w\u3400-\u9fff-]+','',value)[:limit]
     return f"{i+1:03d}-{j+1:03d}_{label(line['speaker'],14)}_{label(line['text'],20)}.wav" 
 
-def prepare_line(folder,i,j,line,shot,voice):
-    start,head,length,full=timings(line,shot);gain=10**(float(line.get('gainDb',0))/20)
-    # 逐句 WAV 烘入本次增益；工程保留原始音频。补齐末帧可使达芬奇按整帧自由延展剪点。
-    pcm=array('h',(max(-32768,min(32767,round(v*gain))) for v in voice[:line['samples']])) if gain!=1 else voice[:line['samples']]
-    pcm.extend(array('h',[0])*(full*SPF-len(pcm)))
-    writewav(folder/filename(i,j,line),pcm)
-    return start*SPF,pcm[head*SPF:(head+length)*SPF]
+def prepare_line(folder,event,voice):
+    line=event['line']
+    gain=10**(float(line.get('gainDb',0))/20)
+    pcm=voice[:line['samples']]
+    if gain!=1:
+        pcm=array('h',(max(-32768,min(32767,round(v*gain))) for v in pcm))
+    pcm.extend(array('h',[0])*(event['full']*SPF-len(pcm)))
+    writewav(folder/event['file'],pcm)
 
 def append_tracks(media,project,final,names,child,rate):
     audio=child(media,'audio');child(audio,'numOutputChannels',1)
@@ -42,15 +57,15 @@ def append_tracks(media,project,final,names,child,rate):
         f=ET.SubElement(clip,'file',id='snd-'+uid);child(f,'name',path.name);child(f,'pathurl',path.as_uri());rate(f);child(f,'duration',source)
         a=child(child(f,'media'),'audio');ch=child(a,'samplecharacteristics');child(ch,'depth',16);child(ch,'samplerate',48000);child(a,'channelcount',1)
         st=child(clip,'sourcetrack');child(st,'mediatype','audio');child(st,'trackindex',1)
-    for i,s in enumerate(project['shots']):
-        for j,line in sorted(enumerate(s.get('dialogue',[])),key=lambda pair:pair[1]['frame']):
-            start,head,length,full=timings(line,s);at=cursor+start
-            group=lanes.setdefault(line['speaker'],[]);lane=next((v for v in group if v[1]<=at),None)
-            if lane is None:
-                t=child(audio,'track');child(t,'name',line['speaker']);lane=[t,0];group.append(lane)
-            lane[1]=at+length
-            add(lane[0],final/'逐句对白'/filename(i,j,line),line['speaker']+' · '+line['text'],f'{i}-{j}',full,at,head,length,not line.get('muted'))
-        cursor+=s['frames']
+    for e in dialogue_events(project):
+        line=e['line'];at=e['start'];end=e['end']
+        group=lanes.setdefault(e['track'],[])
+        lane=next((v for v in group if v[1]<=at),None)
+        if lane is None:
+            t=child(audio,'track');child(t,'name',e['track']);lane=[t,0];group.append(lane)
+        lane[1]=end
+        add(lane[0],final/'逐句对白'/e['file'],line['speaker']+' · '+line['text'],
+            f"{e['i']}-{e['j']}",e['full'],at,e['head'],end-at,not line.get('muted'))
     if project.get('audioMode')!='dialogue-only':
         t=child(audio,'track');child(t,'name','环境与音效');cursor=0
         for i,(s,n) in enumerate(zip(project['shots'],names)):

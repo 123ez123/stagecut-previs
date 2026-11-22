@@ -199,8 +199,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({'ok':True,'copy':copy},headers={'X-Draft-Revision':revision(dest)})
             elif action=='empty-episode':result=manual('待排镜','')
             elif action in ('outline','split'):
-                if d.get('project') and d.get('rulesVersion')!=store.meta(d['project'])['rulesVersion']:
-                    raise Conflict('项目设定已更新，请保存返回项目库，再打开本集重新生成导演单')
+                if d.get('project'):
+                    with lock:d['settings']=store.director_settings(d['project'],d.get('rulesVersion'),d.get('localSettings',''))
                 if not d.get('script','').strip():raise ValueError('请输入剧本')
                 def make(update):
                     if d.get('manual'):return manual(d['script'],d.get('settings',''))

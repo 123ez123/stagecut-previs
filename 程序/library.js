@@ -10,6 +10,7 @@ export function changeTheme(name){
  localStorage.setItem('stagecut-theme',document.documentElement.dataset.theme);
 }
 const colors=['','#eb9e91','#e5bc77','#94c5a6','#86b5dc','#b397d6'];
+const colorNames=['清除颜色','珊瑚','琥珀','青绿','海蓝','淡紫'];
 const safe=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function element(tag,text,cls){
  const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;
@@ -47,12 +48,12 @@ export async function openLibrary(api){
   }const error=element('p');box.append(error,action('保存',async()=>{try{await mutate('rules',m,Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value])));dlg.close();}catch(e){error.textContent=e.message;}}));});
  }
  function palette(current,fn){const row=element('div',undefined,'libPalette');for(const c of colors){
-  const b=action(c?'●':'×',()=>fn(c),c||'清除颜色');b.style.color=c||'inherit';b.setAttribute('aria-pressed',String(c===current));row.append(b);
+  const b=action(c?'●':'×',()=>fn(c),colorNames[colors.indexOf(c)]);b.style.color=c||'inherit';b.setAttribute('aria-pressed',String(c===current));row.append(b);
  }return row;}
  function tile(m){
   const card=element('article',undefined,'projectTile');
   const open=action('',()=>enter(m.id),m.name);open.className='tileOpen';open.disabled=trash;
-  const art=element('div',undefined,'tileArt');if(m.cover){const img=element('img');img.src=m.cover;img.alt='';art.append(img);}else art.innerHTML='<svg viewBox="0 0 100 64" aria-hidden="true"><path d="M10 47V17a4 4 0 014-4h23l8 8h40a4 4 0 014 4v22a4 4 0 01-4 4H14a4 4 0 01-4-4Z" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
+  const art=element('div',undefined,'tileArt');if(m.color)art.style.color=m.color;if(m.cover){const img=element('img');img.src=m.cover;img.alt='';art.append(img);}else art.innerHTML='<svg viewBox="0 0 100 64" aria-hidden="true"><path d="M10 47V17a4 4 0 014-4h23l8 8h40a4 4 0 014 4v22a4 4 0 01-4 4H14a4 4 0 01-4-4Z" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
   const title=element('b',m.name);if(m.color){const dot=element('i');dot.style.background=m.color;title.prepend(dot);}
   open.append(art,title,element('small',m.episodes.length+' 部作品'));card.append(open);
   const menu=element('details'),sum=element('summary','•••');sum.setAttribute('aria-label',m.name+'的操作');menu.append(sum);
@@ -71,11 +72,12 @@ export async function openLibrary(api){
   for(const t of styles)themes.add(new Option(t,t));themes.value=document.documentElement.dataset.theme;themes.onchange=()=>changeTheme(themes.value);
   top.append(themes);home.append(top,notice);
   const bar=element('div',undefined,'libBar');home.append(bar);
-  if(m){bar.append(action('‹',()=>enter(null),'返回项目库'),element('h1',m.name),action('项目设定',()=>rules(m)),action('＋ 新建作品',()=>inputName('作品名称','',name=>mutate('episode',m,{name}))));
+  if(m){bar.append(action('‹',()=>enter(null),'返回项目库'),element('h1',m.name),action('＋ 新建作品',()=>inputName('作品名称','',name=>mutate('episode',m,{name}))));
    const file=element('input');file.type='file';file.accept='.json';file.hidden=true;file.onchange=async()=>{try{await importData(m,JSON.parse(await file.files[0].text()));}catch(e){report(e);}};
    bar.append(action('导入工程',()=>file.click()),file);
    if(legacy.length)bar.append(action('旧版存档',()=>modal('导入旧版存档',box=>legacy.forEach(name=>box.append(action(name,async()=>{try{await importData(m,await api('library',{op:'legacy',name}));dlg.close();}catch(e){report(e);}}))))));
-   const grid=element('div',undefined,'episodeList');home.append(grid);
+   const doc=action('项目设定',()=>rules(m));doc.className='projectBible';doc.innerHTML='<span aria-hidden="true">▤</span><b>项目设定</b><small>世界观 · 人物 · 表演与摄影</small>';
+   const grid=element('div',undefined,'episodeList');home.append(doc,grid);
    for(const [i,ep] of m.episodes.entries()){const a=element('a');a.href='/?project='+m.id+'&episode='+ep.id;a.innerHTML='<small>'+String(i+1).padStart(2,'0')+'</small><b>'+safe(ep.name)+'</b><span>打开 ›</span>';grid.append(a);}
    return;
   }
@@ -83,8 +85,19 @@ export async function openLibrary(api){
   const input=element('input');input.type='search';input.placeholder='搜索项目';input.value=query;input.setAttribute('aria-label','搜索项目');
   const grid=element('div');function draw(){grid.className='projectGrid'+(list?' listView':'');grid.replaceChildren(...items.filter(m=>m.trash===trash&&m.name.toLowerCase().includes(query.toLowerCase())&&(!filter||m.color===filter)).map(tile));}
   input.oninput=()=>{query=input.value;draw();};
-  bar.append(input,action(list?'▦':'☰',()=>{list=!list;localStorage.setItem('stagecut-library-view',list?'list':'grid');render();},'切换项目视图'),action(trash?'项目库':'回收站',()=>{trash=!trash;render();}));
-  if(!trash)bar.append(action('＋ 新建项目',()=>inputName('新建项目','',async name=>{const created=await mutate('create',null,{name});enter(created.id);})));
+  if(!items.length){
+   const create=action('＋ 新建项目',()=>inputName('新建项目','',async name=>{const created=await mutate('create',null,{name});enter(created.id);}));create.className='createTile';
+   home.append(create);
+   if(!legacy.length)return;
+   // 有旧版自动存档时仍保留导入入口，避免首次升级后误以为原稿丢失。
+  }
+  if(items.length)bar.append(input,action(list?'▦':'☰',()=>{list=!list;localStorage.setItem('stagecut-library-view',list?'list':'grid');render();},'切换项目视图'),action(trash?'项目库':'回收站',()=>{trash=!trash;render();}));
+  if(!trash&&items.length)bar.append(action('＋ 新建项目',()=>inputName('新建项目','',async name=>{const created=await mutate('create',null,{name});enter(created.id);})));
+  if(!trash&&legacy.length)bar.append(action('导入旧版存档',()=>modal('导入旧版存档',box=>{
+   for(const name of legacy)box.append(action(name.replace(/\.json$/,''),async()=>{
+    try{const data=await api('library',{op:'legacy',name});const project=await mutate('create',null,{name:data.title.split(' · ')[0]||data.title});await importData(project,data);dlg.close();}catch(e){report(e);}
+   }));
+  })));
   home.append(grid);if(items.some(m=>m.color))bar.append(palette(filter,c=>{filter=c;draw();}));draw();
  }
  await refresh();document.body.dataset.ready='true';

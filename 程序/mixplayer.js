@@ -1,4 +1,4 @@
-import {span,volume} from './voiceedit.js';
+import {span,volume,dialogueEvents} from './audio-timeline.js';
 import {acousticTimeline,renderBed,soundRate} from './sound.js';
 // 先由用户手势打开音频时钟，再提前排下一段，切镜、掉帧或后台解码不会重启声场。
 export class MixPlayer{
@@ -10,8 +10,8 @@ export class MixPlayer{
   this.setup();
   await this.ctx.resume();if(epoch!==this.epoch)return false;
   this.desc=acousticTimeline(project);this.first=frame;this.next=frame;this.last=last;
-  const near=this.desc.filter(d=>d.start<frame+72&&d.start+d.shot.frames>frame);
-  await Promise.all(near.flatMap(d=>(d.shot.dialogue||[]).filter(l=>l.clip).map(l=>this.decode(l.clip))));
+  this.events=dialogueEvents(project).filter(e=>e.line.clip&&!e.line.muted);
+  await Promise.all(this.events.filter(e=>e.start<frame+72 && e.end>frame).map(e=>this.decode(e.line.clip)));
   if(epoch!==this.epoch)return false;
   this.voiceKeys=new Set();this.zero=this.ctx.currentTime+.07-frame/24;this.active=true;this.pump();return true;
  }
@@ -32,15 +32,14 @@ export class MixPlayer{
    const local=absolute-d.start,count=Math.min(12,end-absolute,d.shot.frames-local);
    const pcm=renderBed(d,local,count),b=this.ctx.createBuffer(1,pcm.length,soundRate);// 与文件导出使用同样的对白避让，句子响起时将底声压低。
    const duck=new Uint8Array(pcm.length);
-   for(const line of d.shot.dialogue||[]){
-    if(!line.clip||line.muted)continue;const from=Math.max(0,(line.frame-local)*1000),to=Math.min(pcm.length,(line.frame-local+span(line).frames)*1000);
+   for(const e of this.events){
+    const from=Math.max(0,(e.start-absolute)*1000),to=Math.min(pcm.length,(e.end-absolute)*1000);
     if(to>from)duck.fill(1,from,to);
    }
    for(let j=0;j<pcm.length;j++)if(duck[j])pcm[j]*=.68;
    b.copyToChannel(pcm,0);
    this.node(b,this.zero+absolute/24);
-   for(const [i,line] of (d.shot.dialogue||[]).entries()){
-    const {head,frames}=span(line),key=d.shot.id+'/'+i,begin=d.start+line.frame,finish=Math.min(begin+frames,d.start+d.shot.frames);
+   for(const {line,head,key,start:begin,end:finish} of this.events){
     if(!line.clip||line.muted||this.voiceKeys.has(key)||finish<=absolute||begin>=absolute+count)continue;
     this.voiceKeys.add(key);const at=Math.max(this.first,begin);
     this.decode(line.clip).then(buf=>{if(this.active&&epoch===this.epoch)this.node(buf,this.zero+at/24,(head+at-begin)/24,(Math.min(this.last,finish)-at)/24,volume(line));}).catch(()=>this.report('参考对白解码失败，可以在本镜重新生成。'));

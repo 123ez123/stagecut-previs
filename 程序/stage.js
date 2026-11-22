@@ -1,3 +1,4 @@
+import {stageSection,stageActor} from './reaction.js';
 import {cameraEye,cameraProgress} from './camera-path.js';
 import * as T from 'three';
 import {createField,fieldFrame} from './energyfield.js';
@@ -275,6 +276,8 @@ export class Stage{
  }
  at(p,shot,t,render=true){
   this.prepare(p,shot);t=clamp(t,0,1);
+  const timeline={p,shot,t};
+  if(shot.takeWindows)({p,shot,t}=stageSection(p,shot,t,'scene'));
   for(const fixture of this.set.children){
     const parts=fixture.userData.parts;if(!parts)continue;
     // 纸片、照片等用相对关键帧，移动整个布景后道具轨迹仍与布景一致。
@@ -296,7 +299,8 @@ export class Stage{
   // 主观镜头临时隐藏本人的头壳，切回客观机位时恢复原先的显示状态。
   if(this.hiddenForView){for(const [n,visible] of this.hiddenForView)n.visible=visible;this.hiddenForView=null;}
   for(const n of Object.values(this.cast))n.p.visible=false;
-  for(const a of shot.actions){
+  for(const action of timeline.shot.actions){
+   const {p,shot,t,a}=stageActor(timeline.p,timeline.shot,action,timeline.t);
    const role=p.roles.find(r=>r.id===a.actor),n=this.cast[a.actor];if(!n)continue;
    // 站位继承角色规则，浮空优先于局部步态。速度改变抵达过程，起点和终点仍对齐剪点。
    const local=clamp((t-(a.holdIn||0))/(1-(a.holdOut||0)-(a.holdIn||0)),0,1);
@@ -429,6 +433,8 @@ export class Stage{
     }
    }
   }
+  ({p,shot,t}=timeline);
+  if(shot.takeWindows)({p,shot,t}=stageSection(p,shot,t,'camera'));
   const [a,b]=shot.cameras;
   const u=cameraProgress(shot,t);
   cameraEye(shot,u,this.cam.position);
@@ -480,7 +486,7 @@ export class Stage{
   if(rig?.roll&&subject)this.cam.rotateZ(subject.body.rotation.z*rig.roll);
   if(rig?.fixedRoll)this.cam.rotateZ(rig.fixedRoll);this.cam.updateProjectionMatrix();this.cam.updateMatrixWorld();
   if(this.orbit){const was=this.userOrbit;this.userOrbit=false;this.orbit.target.copy(aim);if(was)this.orbit.update();this.userOrbit=was;}
-  if(render){this.r.render(this.world,this.cam);this.filmSample=shot.shutter?{p,shot,t}:null;}
+  if(render){this.r.render(this.world,this.cam);this.filmSample=shot.shutter?timeline:null;}
  }
  fixtureView(p,shot){
   const node=this.set.children.find(n=>n.userData.fixture===shot.fixtureFocus);

@@ -1,7 +1,11 @@
+import {guardRevision,rememberRevision,restoreRevision,revisionList} from './repair-history.js';
+import {setIcons} from './ui-icons.js';
+import {splitReaction} from './reaction.js';
 import {focalLength,verticalFov,aimFromAngles} from './lens.js';
 import {libraryHome,openLibrary,inEpisode,projectId,episodeId,changeTheme,styles} from './library.js';
 import {cameraPathMode,initialBend,manualCameraMove,defaultRampPercent} from './camera-path.js';
-import {voiceLane} from './voiceedit.js';
+import {ensembleTrack} from './voiceedit.js';
+import {dialogueWindow} from './audio-timeline.js';
 import {keySample} from './keytrack.js';
 import Sortable from './vendor/sortable.js';
 import {tags,frames as framingNames,cardFields,composition,duplicateShot,neighborNote} from './editdesk.js';
@@ -40,9 +44,12 @@ async function api(route,data){
  if(route==='draft' && inEpisode){
   if(data===undefined){
    const r=await api('library',{op:'read',project:projectId,episode:episodeId});
-   draftRevision=r.revision;projectMeta=r.meta;restoredView=r.data?.workspaceView;return r.data;
+   draftRevision=r.revision;projectMeta=r.meta;restoredView=r.data?.workspaceView;
+   try{restoredView=JSON.parse(localStorage.getItem('stagecut-view-'+episodeId))||restoredView;}catch{}return r.data;
   }
-  const r=await api('library',{op:'save',project:projectId,episode:episodeId,revision:draftRevision,data});
+  const firstCover=!projectMeta.cover && thumbs.get(thumbKey(shot()));
+  const r=await api('library',{op:'save',project:projectId,episode:episodeId,revision:draftRevision,data,cover:firstCover?.startsWith?.('data:image/jpeg;')?firstCover:undefined});
+  if(firstCover)projectMeta.cover=firstCover;
   draftRevision=r.revision;return r;
  }
  const isDraft=route==='draft';
@@ -68,7 +75,7 @@ function closeDialog(){$('dialog').close();}
 function download(file,data){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function draw(){
  const s=shot();stage.at(p,s,s.frames<=1?0:frame/(s.frames-1));const total=sum();
- $('time').textContent=clock(before(idx)+frame)+' / '+clock(total);$('seek').max=total-1;$('seek').value=before(idx)+frame;const card=$('rail').querySelector('.clip.active');if(card)card.style.setProperty('--playpos',(frame/Math.max(1,s.frames-1)*100)+'%');
+ $('time').textContent=clock(before(idx)+frame)+' / '+clock(total);$('seek').max=total-1;$('seek').value=before(idx)+frame;$('sequenceNeedle').style.left=(64+(before(idx)+frame)*pixelsPerFrame)+'px';const card=$('rail').querySelector('.clip.active');if(card)card.style.setProperty('--playpos',(frame/Math.max(1,s.frames-1)*100)+'%');
  if(mapOn)drawMap?.();
  $('shotCode').textContent=s.id;$('shotTitle').textContent=s.name;$('shotMeta').textContent=set().name+'  ·  '+s.lens+'  ·  '+s.move;
 }
@@ -91,15 +98,18 @@ function clipTools(){
 }
 function selectAfterEdit(i){idx=i;frame=key=0;who=shot().focus;}
 function moveClip(from,to){if(from===to||to<0||to>=p.shots.length)return;edit(()=>{const [s]=p.shots.splice(from,1);p.shots.splice(to,0,s);selectAfterEdit(to);},{retime:false});revealClip();}
-function revealClip(){const el=$('rail').querySelector('.clip.active');if(el){const rail=$('rail'),r=rail.getBoundingClientRect(),b=el.getBoundingClientRect();if(b.left<r.left)rail.scrollLeft+=b.left-r.left;else if(b.right>r.right)rail.scrollLeft+=b.right-r.right;}}
-function copyClip(){edit(()=>{p.shots.splice(idx+1,0,duplicateShot(shot()));selectAfterEdit(idx+1);},{retime:false});revealClip();}
+function revealClip(){const el=$('rail').querySelector('.clip.active');if(el){const rail=$('cutScroller'),r=rail.getBoundingClientRect(),b=el.getBoundingClientRect();if(b.left<r.left)rail.scrollLeft+=b.left-r.left;else if(b.right>r.right)rail.scrollLeft+=b.right-r.right;}}
+function copyClip(){edit(()=>{const copy=duplicateShot(shot());copy.dialogue=(copy.dialogue||[]).filter(l=>!Number.isInteger(l.timelineFrame));p.shots.splice(idx+1,0,copy);selectAfterEdit(idx+1);},{retime:false});revealClip();}
 function removeClip(){
  if(p.shots.length===1)return;
  const id=shot().id;
  dialog('删除镜头？','<p>'+esc(id+' · '+shot().name)+'</p><div class="row">'+button('cancelDrop','取消')+button('confirmDrop','删除镜头')+'</div>');
  $('cancelDrop').onclick=closeDialog;$('cancelDrop').focus();
  $('confirmDrop').onclick=()=>{closeDialog();if(shot().id!==id)return;
-  edit(()=>{p.shots.splice(idx,1);selectAfterEdit(Math.min(idx,p.shots.length-1));},{retime:false});status('镜头已删除，可撤销。');};
+  edit(()=>{const keep=(shot().dialogue||[]).filter(l=>Number.isInteger(l.timelineFrame));p.shots.splice(idx,1);selectAfterEdit(Math.min(idx,p.shots.length-1));
+   // 已脱钩的对白属于整集，删除原画面时交给相邻镜保管，绝对入点不变。
+   shot().dialogue??=[];shot().dialogue.push(...keep);
+  },{retime:false});status('镜头已删除，可撤销。');};
 }
 function addPalette(card,s){
  const pin=document.createElement('button');pin.className='colorPin';pin.title='镜头标色';pin.setAttribute('aria-label','镜头标色');pin.textContent='●';
@@ -130,34 +140,41 @@ function shotIndex(){
  if(!rows.childElementCount)rows.textContent='没有匹配的镜头';
  rows.scrollTop=scroll;indexSelection();
 }
-function activeCard(){indexSelection();voiceLane($('voiceTrack'),shot(),{edit,decode:clip=>player.decode(clip),preview:line=>{pause();return player.preview(line);},stop:pause,seek:f=>locate(before(idx)+f),status});clipTools();[...$('rail').querySelectorAll('.clip')].forEach((c,i)=>c.classList.toggle('active',i===idx));}
+function activeCard(){indexSelection();clipTools();[...$('rail').querySelectorAll('.clip')].forEach((c,i)=>c.classList.toggle('active',i===idx));}
 function setMode(v){mode=v;stage.userOrbit=v==='orbit';stage.orbit.enabled=v==='orbit';
  const editing=['orbit','aim','detail'].includes(v);
  $('screen').classList.toggle('camEditing',editing);
  $('camState').hidden=!editing;
  $('camState').textContent=(v==='detail'?'点选部件 · 快速特写':v==='aim'?'点选主体':'调整机位')+' · '+(key?'终点':'起点');}
 function thumbKey(s){return s.id+':'+rev;}
+let pixelsPerFrame=2.4;
 function rail(){
- const r=$('rail'),scroll=r.scrollLeft;r.replaceChildren();
- const gap=i=>{const b=document.createElement('button');b.className='between';b.title='在此处插入镜头';b.setAttribute('aria-label','在第 '+(i+1)+' 个位置插镜');b.textContent='+';b.onclick=()=>oneDialog('insert',i);r.append(b);};
+ const r=$('rail'),scroller=$('cutScroller'),scroll=scroller.scrollLeft;r.replaceChildren();
+ const total=sum(),fit=Math.max(.01,(scroller.clientWidth-64)/total);
+ pixelsPerFrame=Math.max(fit,Number($('timelineZoom').value)||fit);
+ $('sequenceSheet').style.setProperty('--film-width',(total*pixelsPerFrame)+'px');
+ let cutFrame=0;
+ const gap=i=>{const b=document.createElement('button');b.className='between';b.style.left=Math.max(0,cutFrame*pixelsPerFrame-6)+'px';b.title='在此处插入镜头';b.setAttribute('aria-label','在第 '+(i+1)+' 个位置插镜');b.textContent='+';b.onclick=()=>oneDialog('insert',i);r.append(b);};
  p.shots.forEach((s,i)=>{
-   gap(i);const c=document.createElement('div');c.className='clip';c.tabIndex=0;c.setAttribute('role','button');c.dataset.i=i;c.setAttribute('aria-label',s.id+' '+s.name+(tags[s.colorTag]?' · '+tags[s.colorTag][0]+ '标记':''));if(tags[s.colorTag])c.style.setProperty('--clip-color',tags[s.colorTag][1]);c.style.width=Math.min(234,Math.max(104,74+s.frames*1.02))+'px';
+   gap(i);const c=document.createElement('div');c.className='clip';c.tabIndex=0;c.setAttribute('role','button');c.dataset.i=i;c.setAttribute('aria-label',s.id+' '+s.name+(tags[s.colorTag]?' · '+tags[s.colorTag][0]+ '标记':''));if(tags[s.colorTag])c.style.setProperty('--clip-color',tags[s.colorTag][1]);c.style.width=(s.frames*pixelsPerFrame)+'px';cutFrame+=s.frames;
    c.innerHTML='<img alt=""><span class="num">'+String(i+1).padStart(2,'0')+ '</span><span class="name">'+(tags[s.colorTag]?'<i class="clipTag" title="'+tags[s.colorTag][0]+'"></i>':'')+esc(s.name)+'</span><span class="edge" title="拖动改时长"></span>';
    c.title=s.name+' · '+(s.frames/24).toFixed(2)+' 秒';addPalette(c,s);
    const cached=thumbs.get(thumbKey(s));if(cached)c.firstChild.src=cached;
    c.onclick=e=>{if(!e.target.closest('.edge'))choose(i);};c.ondblclick=e=>{if(!e.target.closest('button'))choose(i,true);};c.onkeydown=e=>{if(e.key==='Enter'&&e.target===c){e.preventDefault();choose(i,true);};};
    const edge=c.querySelector('.edge');edge.onpointerdown=e=>{
     e.preventDefault();e.stopPropagation();pause();const x=e.clientX,f=s.frames;let newF=f;
-    const move=e=>{newF=Math.max(6,Math.min(14400,f+Math.round((e.clientX-x)*.75)));c.style.width=Math.min(234,Math.max(104,74+newF*1.02))+'px';c.querySelector('.num').textContent=s.id+' · '+newF+'f';};
+    const move=e=>{newF=Math.max(6,Math.min(14400,f+Math.round((e.clientX-x)/pixelsPerFrame)));c.style.width=(newF*pixelsPerFrame)+'px';c.querySelector('.num').textContent=s.id+' · '+newF+'f';};
     const up=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);if(newF!==f)edit(()=>{s.frames=newF;frame=Math.min(frame,shot().frames-1);});};
     window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);
    };r.append(c);
- });gap(p.shots.length);r.scrollLeft=scroll;shotIndex();activeCard();scheduleThumbs();
+ });gap(p.shots.length);
+ ensembleTrack($('voiceTrack'),p,{edit,decode:clip=>player.decode(clip),preview:line=>{pause();return player.preview(line);},stop:pause,seek:f=>{pause();locate(f);},frame:()=>before(idx)+frame,scale:pixelsPerFrame,snap:()=>$('audioSnap').getAttribute('aria-pressed')==='true',status});
+ scroller.scrollLeft=scroll;shotIndex();activeCard();scheduleThumbs();
 }
 function scheduleThumbs(){
  const serial=++thumbToken;
  setTimeout(async()=>{if(serial!==thumbToken||busy)return;
-   const nodes=[...$('rail').querySelectorAll('.clip')],box=$('rail').getBoundingClientRect();
+   const nodes=[...$('rail').querySelectorAll('.clip')],box=$('cutScroller').getBoundingClientRect();
    for(const c of nodes){if(serial!==thumbToken||busy||playing)return;const b=c.getBoundingClientRect();if(b.right<box.left-130||b.left>box.right+130)continue;
     const s=p.shots[+c.dataset.i],k=thumbKey(s);if(thumbs.has(k)){c.firstChild.src=thumbs.get(k);continue;}
     try{thumbStage.at(p,s,.4,false);await thumbStage.ready;if(serial!==thumbToken)return;thumbStage.at(p,s,.4);const url=thumbStage.r.domElement.toDataURL('image/jpeg',.72);thumbs.set(k,url);c.firstChild.src=url;}catch(e){status(e.message);}await sleep(6);
@@ -341,7 +358,7 @@ function quickPanel(s,host){
  cameraMotionPanel(s)+'<div class="duo">'+select('稳定方式','support',['平稳','轻手持','追拍手持'].map(v=>opt(v,v,s.support||'平稳')).join(''))+field('镜长 · 秒','quickDuration',(s.frames/24).toFixed(2),'number','step=".1" min=".25"')+'</div>'+
  '<div class="cameraActions">'+button('orbit','拖机位')+'</div></section>'+
  '<details><summary>导演笔记</summary>'+(s.emotion?'<p>'+esc(s.emotion.owner+' · '+s.emotion.before+' → '+s.emotion.after)+'</p><p>'+esc(s.emotion.view+' · '+s.emotion.why)+'</p>':'')+field('为什么在这里切','cutNote',s.cut||'')+field('交给 Seedance 的表演','perfNote',s.performance||'')+'</details>'+
- '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句</summary><label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('makeVoice','生成本镜参考音')+'</details>'+
+ '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句</summary><label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','生成本镜参考音')+'</details>'+
  '<div class="sep"></div><div class="row">'+button('quickAI','AI 改这一镜')+button('quickOut','导出本镜')+'</div>';
  const ref=document.createElement('button');ref.type='button';ref.textContent='构图参考';ref.className='frameLink';
  ref.onclick=()=>dialog('构图参考','<div class="refGrid">'+Object.entries(framingNames).map(([k,n])=>'<figure>'+composition(k)+'<figcaption>'+n+'</figcaption></figure>').join('')+'</div>');host.querySelector('.sectionLine')?.append(ref);
@@ -355,8 +372,16 @@ function quickPanel(s,host){
  host.querySelectorAll('[data-preset]').forEach(b=>b.onclick=async()=>{const lens=b.dataset.preset;try{await fitPreset(s,lens,s.move);}catch(e){status(e.message);}});
  bind('support',v=>edit(()=>s.support=v));bind('quickDuration',v=>edit(()=>s.frames=Math.max(6,Math.min(14400,Math.round((+v||.25)*24)))));
  bind('cutNote',v=>edit(()=>s.cut=v));bind('perfNote',v=>edit(()=>s.performance=v));$('quickAI').onclick=()=>oneDialog('revise',idx);$('quickOut').onclick=()=>exportFilm(true);
- $('makeVoice').onclick=()=>{const raw=$('lineText').value,wait=Math.max(0,Math.min(30,+$('linePause').value||0));let lines=[];
- for(const text of raw.split(/\n/).filter(x=>x.trim())){const parts=text.match(/^([^｜|：:]+)[｜|：:](.+)$/);if(!parts)return status('每行请写成：角色｜台词');lines.push({speaker:parts[1].trim(),text:parts[2].trim(),pause:wait});}
+ function readLines(){const originalLines=[...(s.dialogue||[])];const raw=$('lineText').value,wait=Math.max(0,Math.min(30,+$('linePause').value||0));let lines=[];
+ for(const text of raw.split(/\n/).filter(x=>x.trim())){const parts=text.match(/^([^｜|：:]+)[｜|：:](.+)$/);if(!parts){status('每行请写成：角色｜台词');return null;}const speaker=parts[1].trim(),words=parts[2].trim();
+  const j=originalLines.findIndex(l=>l.speaker===speaker&&l.text===words);
+  const old=j<0?{}:originalLines.splice(j,1)[0];
+  const next={...old,speaker,text:words,pause:wait};lines.push(next);}
+ return lines;
+ }
+ $('draftVoice').onclick=()=>{const lines=readLines();if(!lines)return;edit(()=>{let at=0;for(const l of lines){l.frame??=at;at=l.frame+Math.max(6,Math.round(l.text.length*4));}s.dialogue=lines;},{visual:false,retime:false});};
+ $('makeVoice').onclick=()=>{const lines=readLines();if(!lines)return;
+ for(const l of lines){delete l.clip;delete l.samples;}
  working('生成本机参考音',async()=>{const {job}=await api('voice',{shot:{...s,dialogue:lines},roles:p.roles});const result=await poll(job,'合成参考对白');snapshot();s.dialogue=result.dialogue;s.frames=result.frames;modified();redraw();});};
 }
 function interactionPanel(s,host){
@@ -375,7 +400,7 @@ function interactionPanel(s,host){
  };
  $('eventRemove').onclick=()=>{const i=Number($('eventIndex').value);if(Number.isInteger(i))edit(()=>s.events.splice(i,1));};
 }
-function pointCamera(s,hit,closer){
+function pointCamera(s,hit,closer,subjectId=null){
  if(!hit)return;
  const fixed=JSON.stringify(s.cameras[0])===JSON.stringify(s.cameras[1]) && s.move==='固定';
  // 捕捉渲染后的实际机位，再解除旧跟拍补偿，保证从主观或车把机位切来时位置准确。
@@ -385,7 +410,7 @@ function pointCamera(s,hit,closer){
   const distance=hit.radius*1.15/Math.sin(cam.fov*Math.PI/360);
   cam.eye=cam.aim.map((v,i)=>v+dir[i]/len*distance);
  }
- edit(()=>{delete s.lookLock;delete s.viewRig;delete s.trackingId;delete s.trackFixture;s.cameras[key]=cam;if(fixed)s.cameras[1-key]=clone(cam);setMode('navigate');},{retime:false});
+ edit(()=>{if(subjectId){s.focus=subjectId;who=subjectId;}delete s.lookLock;delete s.viewRig;delete s.trackingId;delete s.trackFixture;s.cameras[key]=cam;if(fixed)s.cameras[1-key]=clone(cam);setMode('navigate');},{retime:false});
 }
 function cameraTools(host,s){
  const cam=s.cameras[key],panel=document.createElement('section');panel.className='quickSection lensTools';
@@ -395,20 +420,40 @@ function cameraTools(host,s){
   '<div class="lensButtons">'+button('aimHere','对准主体')+button('pickDetail','部件特写')+button('lockTarget',s.lookLock?'解除注视':'锁定注视')+button('seeEnds','起落幅')+button('reactionCut','切到反应')+'</div>';
  const target=host.querySelector('.cameraActions')||$('orbit').parentNode;target.after(panel);
  for(const b of panel.querySelectorAll('[data-mm]'))b.onclick=()=>edit(()=>{cam.fov=verticalFov(+b.dataset.mm);},{retime:false});
- bind('takeSubject',v=>{const aim=stage.actorTarget(v);if(!aim)return;edit(()=>{s.focus=v;who=v;},{retime:false});pointCamera(s,{aim},false);});
+ bind('takeSubject',v=>{
+  pause();frame=key?s.frames-1:0;draw();const aim=stage.actorTarget(v);
+  if(aim)pointCamera(s,{aim},false,v);
+ });
  $('aimHere').onclick=() => {pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='aim'?'navigate':'aim');};
  $('pickDetail').onclick=()=>{pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='detail'?'navigate':'detail');};
  $('lockTarget').onclick=()=>edit(()=>{s.lookLock=s.lookLock?null:s.focus;},{retime:false});
  $('seeEnds').onclick=async()=>{const off=new Stage(document.createElement('div'),{offscreen:true});
   try{off.resize(384,216);off.prepare(p,s);await off.ready;const imgs=[0,1].map(t=>{off.at(p,s,t);return off.r.domElement.toDataURL('image/jpeg',.85);});
   dialog('起幅与落幅','<div class="endFrames">'+imgs.map((src,i)=>'<figure><img src="'+src+'"><figcaption>'+(i?'落幅':'起幅')+'</figcaption></figure>').join('')+'</div>');}finally{off.dispose();}};
- $('reactionCut').hidden=true;
+ $('reactionCut').disabled=s.actions.length<2||s.frames<2;
+ $('reactionCut').onclick=()=>reactionDialog(s);
  if(tab==='shot'){
   const diff=cam.aim.map((v,i)=>v-cam.eye[i]),yaw=Math.atan2(diff[0],diff[2])*180/Math.PI,pitch=Math.atan2(diff[1],Math.hypot(diff[0],diff[2]))*180/Math.PI;
   panel.insertAdjacentHTML('beforeend','<details><summary>机位精调</summary>'+field('机位高度 m','eyeY',+cam.eye[1].toFixed(2),'number','step=".1"')+field('水平偏转 °','eyeYaw',+yaw.toFixed(1),'number','step="1"')+field('俯仰 °','eyePitch',+pitch.toFixed(1),'number','step="1"')+'</details>');
   bind('eyeY',v=>edit(()=>{cam.aim[1]+=+v-cam.eye[1];cam.eye[1]=+v;},{retime:false}));
   for(const [id,isYaw] of [['eyeYaw',true],['eyePitch',false]])bind(id,v=>edit(()=>{delete s.lookLock;cam.aim=aimFromAngles(cam.eye,cam.aim,isYaw?+v:yaw,isYaw?pitch:Math.max(-89,Math.min(89,+v)));},{retime:false}));
  }
+}
+function reactionDialog(s){
+ pause();const cut=frame;
+ if(cut<1||cut>=s.frames){status('请先在进度条或时间尺上选中本镜内部的一帧');return;}
+ const choices=s.actions.map(a=>{const i=p.roles.findIndex(r=>r.id===a.actor);return [a.actor,(i+1)+' · '+p.roles[i].name];});
+ const other=choices.find(([id])=>id!==s.focus)?.[0];
+ dialog('切到谁的反应？',select('听者','reactionListener',choices.map(([id,n])=>opt(id,n,other)).join(''))+'<p class="hint">剪点 '+clock(before(idx)+cut)+' · 声音连续</p>'+button('applyReaction','在此帧切镜'));
+ $('applyReaction').onclick=async()=>{
+  const speakerIndex=idx,listener=$('reactionListener').value;const apply=$('applyReaction');apply.disabled=true;
+  try{const [first,second]=splitReaction(p,speakerIndex,cut,listener);
+   second.cameras=await api('reframe',{shot:second,roles:p.roles});second.lookLock=listener;
+   if(shot()!==s||!$('dialog').open)return;
+   closeDialog();edit(()=>{p.shots.splice(speakerIndex,1,first,second);selectAfterEdit(speakerIndex+1);},{retime:false});
+   revealClip();status('已切到'+p.roles.find(r=>r.id===listener).name+'的反应，原对白继续播放');
+  }catch(e){apply.disabled=false;status(e.message);}
+ };
 }
 function inspector(){
  legend();
@@ -479,6 +524,15 @@ function inspector(){
   $('orbit').onclick=()=>{pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='orbit'?'navigate':'orbit');inspector();};
   $('orbit').classList.toggle('on',mode==='orbit');
  }
+ if(tab==='quick'||tab==='shot'){
+  const section=document.createElement('details');section.className='repairControls';
+  section.innerHTML='<summary>返修保护</summary><label><input type="checkbox" data-lock="camera">锁定机位</label><label><input type="checkbox" data-lock="acting">锁定表演与节奏</label>'+button('priorVersion','比较 / 还原本镜');
+  host.append(section);section.open=!!(s.repairLocks?.camera||s.repairLocks?.acting);
+  for(const input of section.querySelectorAll('[data-lock]')){
+   input.checked=!!s.repairLocks?.[input.dataset.lock];input.onchange=()=>edit(()=>{(s.repairLocks??={})[input.dataset.lock]=input.checked;},{retime:false,visual:false});
+  }
+  $('priorVersion').disabled=!revisionList(p,s.id).length;$('priorVersion').onclick=()=>versionDialog(s.id);
+ }
  if(tab==='actor')interactionPanel(s,host);
  if($('startKey'))for(const [id,value] of [['startKey',0],['endKey',1]]){$(id).classList.toggle('on',key===value);$(id).onclick=()=>{pause();key=value;frame=key?s.frames-1:0;draw();setMode(mode);inspector();};}
 }
@@ -490,6 +544,17 @@ async function contextImage(ctx){
  }}finally{off.dispose();}return c.toDataURL('image/jpeg',.82);
 }
 function contextAround(kind,i){return {prev:p.shots[i-1]||null,current:kind==='revise'?p.shots[i]:null,next:p.shots[kind==='revise'?i+1:i]||null};}
+function directorContext(ctx){
+ // AI 只读当前片段及其剪点。历史表演底片、完整声音和逐帧采样留在本机，避免长镜头淹没修改请求。
+ return Object.fromEntries(Object.entries(ctx).map(([name,s])=>{
+  if(!s)return [name,s];
+  const {takeWindows,...shot}=s;
+  return [name,{...shot,dialogue:(s.dialogue||[]).map(({clip,...line})=>line),actions:s.actions.map(({takeWindow,...action})=>{
+   if(action.takeKeys?.length>24){const keys=action.takeKeys;action.takeKeys=Array.from({length:24},(_,i)=>keys[Math.round(i*(keys.length-1)/23)]);}
+   return action;
+  })}];
+ }));
+}
 async function poll(job,label){
  let n=0;for(;;){const state=await api('task/'+job);if(state.state==='done')return state.value;if(state.state==='error')throw Error(state.message);
   const info=$('taskTime');if(info)info.textContent=(state.message||label)+' · '+n+' 秒';await sleep(1000);n++;}
@@ -506,13 +571,42 @@ function connectCandidate(project,index){
  const start=Math.max(0,index-1),local={...project,sets:clone(project.sets),shots:clone(project.shots.slice(start,index+2))};
  bridgeCuts(local);project.shots[index]=local.shots[index-start];
 }
+async function versionDialog(id){
+ const i=p.shots.findIndex(v=>v.id===id),current=p.shots[i],versions=revisionList(p,id);if(!versions.length)return;
+ dialog('本镜返修版本',select('返修前','versionChoice',versions.map((v,j)=>opt(String(j),(j+1)+' · '+new Date(v.time).toLocaleString('zh-CN')+' · '+v.note,String(versions.length-1))).reverse().join(''))+
+  '<div id="compareImages" class="endFrames"></div><label>对照帧<input id="versionTime" type="range" min="0" max="100" value="50"></label>'+button('restoreOne','还原所选版本'));
+ let sequence=0;
+ async function show(){
+  const token=++sequence,off=new Stage(document.createElement('div'),{offscreen:true});
+  try{off.resize(320,180);const t=+$('versionTime').value/100,old=versions[+$('versionChoice').value].shot,imgs=[];
+   for(const v of [old,current]){
+    const project={...p,shots:p.shots.map((s,index)=>index===i?v:s)};off.prepare(project,v);await off.ready;
+    if(sequence!==token||!$('versionTime'))return;
+    off.at(project,v,t);imgs.push(off.r.domElement.toDataURL('image/jpeg',.82));
+   }
+   $('compareImages').innerHTML=imgs.map((src,j)=>'<figure><img alt="'+(j?'当前':'返修前')+'" src="'+src+'"><figcaption>'+(j?'当前':'返修前')+'</figcaption></figure>').join('');
+  }catch(e){status(e.message);}finally{off.dispose();}
+ }
+ // 滑动过程复用最后一次确认的帧，避免连续创建大量 WebGL 上下文。
+ $('versionChoice').onchange=show;$('versionTime').onchange=show;
+ $('restoreOne').onclick=()=>{const saved=+$('versionChoice').value;sequence++;closeDialog();edit(()=>restoreRevision(p,id,saved),{retime:false});status('已还原 '+id+'，其他镜头保持原版本');};
+ await show();
+}
+function installRevised(original,test,i,note){
+ const candidate=guardRevision(original,test.shots[i]);test.shots[i]=candidate;
+ if(!original.repairLocks?.acting){
+  // 检查单镜最低时长，避免全片 conform 顺手改动其他已剪好的镜长。
+  const isolated={...test,shots:[clone(candidate)]};conform(isolated);candidate.frames=Math.max(candidate.frames,isolated.shots[0].frames);
+ }
+ validate(test);rememberRevision(test,original,note);
+}
 function oneDialog(kind,i){
  if(busy)return;pause();const ctx=contextAround(kind,i),name=kind==='insert'?'插入新镜头':'AI 修改本镜';
  const label=s=>s?s.id+' '+s.name:'片段边界';
  dialog(name,'<p class="hint">前镜 · '+esc(label(ctx.prev))+'<br>后镜 · '+esc(label(ctx.next))+'</p><label>这一镜需要怎么拍？<textarea id="instruction" rows="3" placeholder="例如，插入浮光的反应近景，接住上一镜视线，再切回信使。"></textarea></label><div class="row"><button id="askOne" class="lime">用 Codex '+(kind==='insert'?'插入':'修改')+'</button>'+(kind==='insert'?button('blankOne','手动插入承接镜'):'')+'</div>');
  $('askOne').onclick=()=>{const instruction=$('instruction').value.trim();if(!instruction){$('instruction').focus();return;}
-  working(name,async()=>{const {job}=await api('revise',{project:aiProject(),...ctx,instruction,photo:await contextImage(ctx)});const candidate=await poll(job,'正在核对前后镜与全局设定');
-   const test=clone(p);test.shots.splice(i,kind==='revise'?1:0,candidate);connectCandidate(test,i);validate(test);snapshot();p=test;idx=i;frame=0;key=0;who=shot().focus;modified();redraw();status('已更新 '+candidate.id+'，相邻镜头保持原有修改。');});};
+  working(name,async()=>{const {job}=await api('revise',{project:aiProject(),...directorContext(ctx),instruction,photo:await contextImage(ctx)});const candidate=await poll(job,'正在核对前后镜与全局设定');
+   const test=clone(p);test.shots.splice(i,kind==='revise'?1:0,candidate);connectCandidate(test,i);if(kind==='revise')installRevised(p.shots[i],test,i,'单镜返修');else validate(test);snapshot();p=test;idx=i;frame=0;key=0;who=shot().focus;modified(true,false);redraw();status('已更新 '+candidate.id+'，相邻镜头保持原有修改。');});};
  if($('blankOne'))$('blankOne').onclick=()=>{closeDialog();edit(()=>{
   const template=ctx.prev||ctx.next,s=clone(template);s.id='S-'+crypto.randomUUID().slice(0,8);s.name='承接镜';delete s.directorCard;delete s.colorTag;s.frames=36;s.intent='';s.source='';s.entry=ctx.prev?.exit||'';s.exit=ctx.next?.entry||'';s.move='固定';delete s.cameraPath;delete s.cameraBend;s.cameras=[clone(template.cameras[ctx.prev?1:0]),clone(template.cameras[ctx.prev?1:0])];delete s.aiContext;s.dialogue=[];s.events=[];s.soundCues=[];delete s.trackingId;delete s.settleSeconds;delete s.camHoldOut;
   for(const a of s.actions){delete a.poseCues;delete a.takeTiming;const start=ctx.prev?a.end:a.start,end=ctx.next?.scene===s.scene?ctx.next.actions.find(v=>v.actor===a.actor)?.start:null;// 承接镜只取两个剪点的真实姿态，避免把上一镜整段冲刺或后仰重演一次。
@@ -535,6 +629,8 @@ function review(){
  $('reviewSummary').textContent=p.shots.length+' 镜，'+(p.shots.length-1)+' 个剪点 · '+issues.length+' 项需人工判断。五点投影检查不代表表演或遮挡已获通过。';
  list.innerHTML=p.shots.map((s,i)=>{const items=issues.filter(n=>n.id===s.id);const visual=p.visualReview?.rows.find(v=>v.id===s.id);return '<div class="reviewcard"><div class="strip"><b>'+esc(s.id+'  '+s.name)+'</b><div class="row"><button data-viewshot="'+i+'">查看本镜</button><button data-cut="'+i+'">连看剪点</button></div></div><p class="'+(items.length?'warn':'ok')+'">'+(items.length?items.map(n=>esc(n.level+' · '+n.msg)).join('<br>'):'数值检查未发现异常')+'</p><p>'+esc(s.entry)+' → '+esc(s.exit)+'</p>'+(visual?'<p><b>Codex · '+esc(visual.result)+(p.visualReview.stale?'（修改前）':'')+'</b> '+esc(visual.evidence)+'</p><p>'+esc(visual.fix)+'</p><button data-repair="'+i+'">按建议修改本镜</button>':'')+field('审片记录','review-'+i,s.review||'')+'</div>';}).join('');
  list.querySelectorAll('[data-viewshot]').forEach(b=>b.onclick=()=>choose(+b.dataset.viewshot,true));list.querySelectorAll('[data-cut]').forEach(b=>b.onclick=()=>{const i=+b.dataset.cut;showPage('stage');const cut=before(i);locate(Math.max(0,cut-24));play(cut+23);});
+ for(const [i,card] of list.querySelectorAll('.reviewcard').entries()){if(revisionList(p,p.shots[i].id).length){
+  const b=document.createElement('button');b.textContent='比较 / 还原本镜';b.onclick=()=>versionDialog(p.shots[i].id);card.append(b);}}
  list.querySelectorAll('[data-repair]').forEach(b=>b.onclick=()=>{const i=+b.dataset.repair;oneDialog('revise',i);$('instruction').value=p.visualReview.rows.find(v=>v.id===p.shots[i].id).fix;});
  p.shots.forEach((s,i)=>bind('review-'+i,v=>{snapshot();s.review=v;rev++;saveSoon();}));
 }
@@ -587,14 +683,14 @@ async function repairReviewedShots(){
       // 已确认主体出画时先按站位重建本镜机位，只动摄影机。取景仍异常才要求 AI 重新调度。
       const frameProblems=list=>list.filter(n=>n.id===row.id&&['构图','遮挡','道具构图'].includes(n.level)).length;
       const previousCount=frameProblems(issues||inspect(p,thumbStage));
-      if(previousCount){
+      if(previousCount&&!p.shots[i].repairLocks?.camera){
         const test=clone(p);const s=test.shots[i];
         s.cameras=await api('reframe',{shot:s,roles:test.roles});
         if(frameProblems(inspect(test,thumbStage))<previousCount){candidate=s;candidate.repairNote='参考角色站位重建机位；已对照前后镜画面审片意见。';}
       }
-      if(!candidate){const {job}=await api('revise',{project:aiProject(),...ctx,instruction:row.fix,photo:await contextImage(ctx)});
+      if(!candidate){const {job}=await api('revise',{project:aiProject(),...directorContext(ctx),instruction:row.fix,photo:await contextImage(ctx)});
         candidate=await poll(job,'第 '+round+' 轮返修 '+row.id);}
-      const test=clone(p);test.shots[i]=candidate;connectCandidate(test,i);validate(test);snapshot();p=test;modified();
+      const test=clone(p);test.shots[i]=candidate;connectCandidate(test,i);installRevised(p.shots[i],test,i,'审片返修 · '+round);snapshot();p=test;modified(true,false);
     }
     redraw();await auditVisual();
    }
@@ -605,7 +701,7 @@ async function exportFilm(single=false){
  if(single===true){const selected=project.shots[idx];
    for(const a of selected.actions){const m=motion(p,shot(),shot().actions.find(v=>v.actor===a.actor));a.entryMps=m.entry;a.exitMps=m.exit;}
    selected.entryDamage=(set().blocks||[]).filter(b=>eventState(p,shot(),b.name,-1,'损坏')).map(b=>b.name);
-   project.shots=[selected];project.title+=' · '+project.shots[0].id;delete project.visualReview;}
+   selected.dialogue=dialogueWindow(p,before(idx),before(idx)+selected.frames);project.shots=[selected];project.title+=' · '+project.shots[0].id;delete project.visualReview;}
  const observations={},speeds={},sound=acousticTimeline(p);
  const total=project.shots.reduce((v,s)=>v+s.frames,0);
  dialog('导出调度参考','<p id="exportInfo">准备渲染…</p><progress id="progress" max="'+total+'" value="0"></progress><p class="hint">每镜生成干净 MP4 和中文提示词，同时保留达芬奇 XML 与 MOV。</p><button id="cancelExport">取消本次导出</button>',true);
@@ -688,6 +784,7 @@ function wirePreviewSize(){
  });
 }
 function wire(){
+ setIcons();
  $('libraryBack').onclick=async()=>{
   if(busy)return;
   try{pause();clearTimeout(autoTimer);await autosave;
@@ -749,7 +846,21 @@ function wire(){
  $('dupClip').onclick=copyClip;$('dropClip').onclick=removeClip;$('leftClip').onclick=()=>moveClip(idx,idx-1);$('rightClip').onclick=()=>moveClip(idx,idx+1);
  $('insert').onclick=()=>oneDialog('insert',idx+1);$('save').onclick=()=>{download(p.title+'.分镜工程.json',p);status('已下载可编辑工程，含场景资产和镜头参数。');};
  $('open').onclick=()=>$('file').click();$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{const loaded=validate(JSON.parse(await f.text()));loadProject(loaded);status('已打开 '+loaded.title);}catch(e){status(e.message);}};
- $('export').onclick=exportFilm;$('rail').onscroll=scheduleThumbs;
+ $('export').onclick=exportFilm;$('cutScroller').onscroll=scheduleThumbs;
+ $('newMixTrack').onclick=()=>{
+  const names=[...(p.dialogueTracks||[]),...p.shots.flatMap(s=>(s.dialogue||[]).map(l=>l.track||l.speaker))];
+  let n=1;while(names.includes('对白 '+n))n++;
+  dialog('添加对白轨道',field('轨道名称','mixTrackName','对白 '+n,'text','maxlength="40"')+button('createMixTrack','添加'));
+  $('createMixTrack').onclick=()=>{const name=$('mixTrackName').value.trim();if(!name||names.includes(name)){status('请输入新的轨道名称');return;}closeDialog();edit(()=>{p.dialogueTracks??=[];p.dialogueTracks.push(name);},{visual:false,retime:false});};
+  $('mixTrackName').focus();$('mixTrackName').select();
+ };
+ $('audioSnap').onclick=()=>{const b=$('audioSnap');b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));};
+ $('foldVoices').onclick=()=>{const v=$('voiceTrack');v.hidden=!v.hidden;$('foldVoices').setAttribute('aria-expanded',String(!v.hidden));if(v.hidden)$('voiceEditPanel').hidden=true;};
+ $('audioHeight').oninput=e=>$('stagePage').style.setProperty('--audio-height',e.target.value+'px');
+ $('timelineZoom').onchange=()=>{rail();draw();revealClip();};
+ let knownWidth=0;
+ const resizeRail=new ResizeObserver(([entry])=>{const width=Math.round(entry.contentRect.width);if(width&&width!==knownWidth){knownWidth=width;rail();draw();}});
+ resizeRail.observe($('cutScroller'));
  $('autoRepair').onclick=()=>working('自动返修并复查',repairReviewedShots);
  $('reviewExport').onclick=async()=>{
    if(busy)return;let accepted=false;
@@ -770,10 +881,10 @@ function wire(){
  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;setMode('navigate');inspector();});
  for(const id of ['scriptInput','rulesInput'])$(id).oninput=()=>{$('scriptInput').dataset.dirty='yes';p.scriptDraft=$('scriptInput').value;p.settingsDraft=$('rulesInput').value;rev++;saveSoon();directorSheet();};
  $('planShots').onclick=()=>{const script=$('scriptInput').value.trim(),settings=projectSettings($('rulesInput').value.trim());if(!script)return status('请输入剧本。');
-  working('导演拆镜',async()=>{const library=await sceneLibrary();const {job}=await api('outline',{script,settings,library,project:projectId,rulesVersion:projectMeta?.rulesVersion});const outline=await poll(job,'核对剧情、视点与剪点');snapshot();p.planDraft={script,settings,outline,rulesVersion:projectMeta?.rulesVersion};rev++;saveSoon();breakdown();status('导演单已保存，可逐镜修改或开始排演。');});};
+  working('导演拆镜',async()=>{const library=await sceneLibrary();const {job}=await api('outline',{script,settings,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion});const outline=await poll(job,'核对剧情、视点与剪点');snapshot();p.planDraft={script,settings,outline,rulesVersion:projectMeta?.rulesVersion};rev++;saveSoon();breakdown();status('导演单已保存，可逐镜修改或开始排演。');});};
  function split(manual){
   const script=$('scriptInput').value.trim(),settings=projectSettings($('rulesInput').value.trim());if(!script)return status('请输入剧本。');
-  working(manual?'逐行建镜':'Codex 拆镜',async()=>{const library=manual?[]:await sceneLibrary();const plan=currentPlan();if(!manual&&!plan)throw Error('请先生成导演单');const {job}=await api('split',{script,settings,manual,library,project:projectId,rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan});const fresh=validate(await poll(job,'正在拆解整部剧本'));for(const set of fresh.sets){const ref=p.sets.find(v=>v.name.trim()===set.name.trim()&&(v.assets.length||v.blocks?.length));if(ref){set.kind=ref.kind;set.blocks=[...clone(ref.blocks||[]),...(set.blocks||[]).filter(b=>!ref.blocks?.some(v=>v.name===b.name))];set.assets=clone(ref.assets);set.pieceScales=clone(ref.pieceScales||{});}}if(!manual){fresh.planDraft=clone(p.planDraft);bridgeCuts(fresh);conform(fresh);fresh.coverageReview=await coverage(fresh,thumbStage);}if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}loadProject(fresh);showPage('script');status('拆镜完成。点击镜头表中的任意镜头进入拍摄。');});
+  working(manual?'逐行建镜':'Codex 拆镜',async()=>{const library=manual?[]:await sceneLibrary();const plan=currentPlan();if(!manual&&!plan)throw Error('请先生成导演单');const {job}=await api('split',{script,settings,manual,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan});const fresh=validate(await poll(job,'正在拆解整部剧本'));for(const set of fresh.sets){const ref=p.sets.find(v=>v.name.trim()===set.name.trim()&&(v.assets.length||v.blocks?.length));if(ref){set.kind=ref.kind;set.blocks=[...clone(ref.blocks||[]),...(set.blocks||[]).filter(b=>!ref.blocks?.some(v=>v.name===b.name))];set.assets=clone(ref.assets);set.pieceScales=clone(ref.pieceScales||{});}}if(!manual){fresh.planDraft=clone(p.planDraft);bridgeCuts(fresh);conform(fresh);fresh.coverageReview=await coverage(fresh,thumbStage);}if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}loadProject(fresh);showPage('script');status('拆镜完成。点击镜头表中的任意镜头进入拍摄。');});
  }
  $('split').onclick=()=>split(false);$('manual').onclick=()=>split(true);
  $('assetFile').onchange=async()=>{
@@ -867,7 +978,12 @@ async function boot(){
   if(inEpisode&&requested<0&&restoredView){
    const i=p.shots.findIndex(s=>s.id===restoredView.shot);if(i>=0){idx=i;frame=Math.min(shot().frames-1,restoredView.frame||0);who=shot().focus;}
   }
-  if(inEpisode&&!draft)showPage('script');
+  if(inEpisode){
+   const remember=()=>localStorage.setItem('stagecut-view-'+episodeId,JSON.stringify({shot:shot().id,frame}));
+   window.addEventListener('pagehide',remember);
+   document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();});
+   if(!draft)showPage('script');
+  }
   redraw();if(requested>=0){activeCard();revealClip();}$('saved').textContent=draft?'已恢复工程':'示例工程';status('本机工作台已就绪');
   document.body.dataset.ready='true';stage.ready.then(draw).catch(e=>status(e.message));
  }catch(e){status('启动失败：'+e.message);console.error(e);}

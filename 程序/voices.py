@@ -1,6 +1,6 @@
 """离线语音引擎生成用于剪辑的中文参考对白。以帧对齐时间，并将压缩音频随可编辑工程带走。"""
 from array import array
-from voicefiles import prepare_line,writewav
+from voicefiles import dialogue_events,prepare_line,writewav,SPF
 import base64,hashlib,json,math,shutil,subprocess,tempfile,wave
 from pathlib import Path
 RATE=48000
@@ -28,8 +28,15 @@ def voice_shot(s,roles,cache,ffmpeg):
         if len(text)>2000:raise ValueError('单句超过 2000 字，请拆分对白。')
         if not text:continue
         line.update(speak(text,voice,wpm,cache,ffmpeg))
-        cursor+=round(24*max(0,min(30,line.get('pause',.1))))
-        line['frame']=cursor;cursor+=math.ceil(line['samples']*24/RATE)
+        if isinstance(line.get('timelineFrame'),int):
+            line.setdefault('frame',0)
+        else:
+            if not line.get('manualFrame'):
+                line['frame']=cursor+round(24*max(0,min(30,line.get('pause',.1))))
+            cursor=max(cursor,line.get('frame',0)+math.ceil(line['samples']*24/RATE))
+        full=math.ceil(line['samples']/SPF)
+        line['trimHead']=min(max(0,line.get('trimHead',0)),full-1)
+        line['trimTail']=min(max(0,line.get('trimTail',0)),full-1-line['trimHead'])
     if cursor:s['frames']=max(s['frames'],cursor+4)
     return s
 def audio_tracks(p,folder,names,ffmpeg):
@@ -43,6 +50,13 @@ def audio_tracks(p,folder,names,ffmpeg):
         return subprocess.check_output([ffmpeg,'-v','error',*args,'-f','s16le','-ac','1','-ar',str(RATE),'-'],timeout=120)
     def mux(video,audio,dest,codec):
         subprocess.run([ffmpeg,'-v','error','-y','-i',str(video),'-i',str(audio),'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a',codec,*(['-b:a','160k'] if codec=='aac' else []),'-movflags','+faststart',str(dest)],check=True,timeout=180)
+    events=dialogue_events(p)
+    for e in events:
+        with tempfile.NamedTemporaryFile(suffix='.audio') as src:
+            src.write(base64.b64decode(e['line']['clip'],validate=True));src.flush()
+            voice=array('h');voice.frombytes(wav_pcm(['-i',src.name]))
+        prepare_line(lines,e,voice)
+    cursor=0
     with wave.open(str(whole),'wb') as all_audio:
         all_audio.setparams((1,2,RATE,0,'NONE',''))
         for i,(shot,name) in enumerate(zip(p['shots'],names)):
@@ -52,15 +66,16 @@ def audio_tracks(p,folder,names,ffmpeg):
             if len(pcm)!=samples:raise ValueError('混音与画面长度不符')
             # 同帧重叠对白先叠加、再限幅；压低环境声只做一次，独立声轨与预览混音一致。
             dialogue=array('i',[0])*samples;mask=bytearray(samples)
-            for j,line in enumerate(shot.get('dialogue',[])):
-                if not line.get('clip'):raise ValueError('镜头 '+shot['id']+' 的对白尚未生成。')
-                with tempfile.NamedTemporaryFile(suffix='.audio') as src:
-                    src.write(base64.b64decode(line['clip'],validate=True));src.flush()
-                    voice=array('h');voice.frombytes(wav_pcm(['-i',src.name]))
-                at,part=prepare_line(lines,i,j,line,shot,voice)
-                if line.get('muted'):continue
+            for e in events:
+                first=max(cursor,e['start']);last=min(cursor+shot['frames'],e['end'])
+                if e['line'].get('muted') or first>=last:continue
+                with wave.open(str(lines/e['file']),'rb') as src:
+                    src.setpos((e['head']+first-e['start'])*SPF)
+                    part=array('h');part.frombytes(src.readframes((last-first)*SPF))
+                at=(first-cursor)*SPF
                 mask[at:at+len(part)]=bytes([1])*len(part)
                 for k,value in enumerate(part,at):dialogue[k]+=value
+            cursor+=shot['frames']
             if any(mask):pcm=array('h',(round(v*.68) if mask[k] else v for k,v in enumerate(pcm)))
             if effects.exists():writewav(effects/(Path(name).stem+'.wav'),pcm)
             if any(mask):pcm=array('h',(max(-32768,min(32767,v+dialogue[k])) for k,v in enumerate(pcm)))

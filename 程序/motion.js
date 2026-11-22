@@ -1,4 +1,4 @@
-import {span} from './voiceedit.js';
+import {span} from './audio-timeline.js';
 // 所有运动均在场景米制坐标中计算，播放与导出共享同一条轨迹。
 import {takeMotion} from './keytrack.js';
 import {physics,minimumFrames} from './performance.js';
@@ -117,7 +117,7 @@ export function conform(p){
  for(let pass=0;pass<Math.max(4,p.shots.length+1);pass++){
    let changed=false;
    for(const s of p.shots){
-     const need=Math.max(s.frames,...s.actions.map(a=>Math.max(motion(p,s,a).minFrames,minimumFrames(a,p.roles.find(r=>r.id===a.actor)))),...(s.dialogue||[]).map(l=>(l.frame||0)+span(l).frames+(l.throughCut?0:4)));
+     const need=Math.max(s.frames,...s.actions.map(a=>Math.max(motion(p,s,a).minFrames,minimumFrames(a,p.roles.find(r=>r.id===a.actor)))),...(s.dialogue||[]).filter(l=>!Number.isInteger(l.timelineFrame)).map(l=>(l.frame||0)+span(l).frames+(l.throughCut?0:4)));
      if(need>14400)throw Error(s.id+' 的路线超出 10 分钟单镜上限，请缩短路线或提高角色速度。');
      if(need>s.frames){s.frames=need;adjusted.add(s.id);changed=true;}
    }

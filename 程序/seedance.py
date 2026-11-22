@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 from directing import color_name
+from voicefiles import dialogue_events
 
 def position(mark):
     if not mark.get('visible'):
@@ -77,11 +78,19 @@ def prompt(project,shot,observed,speeds):
 
 def package(project,names,folder,ffmpeg,observations,speeds):
     ref=folder/'Seedance参考';ref.mkdir(exist_ok=True)
+    events=dialogue_events(project);start=0
     for shot,name in zip(project['shots'],names):
         stem=Path(name).stem
         # 同一条已验收视频流只换外层容器，预览、精剪与生成参考共用同一套帧。
         subprocess.run([ffmpeg,'-v','error','-y','-i',str(folder/'镜头'/name),'-map','0:v:0','-c','copy','-movflags','+faststart',str(ref/(stem+'.mp4'))],check=True)
-        (ref/(stem+'.txt')).write_text(prompt(project,shot,observations.get(shot['id'],[]),speeds.get(shot['id'],{})),encoding='utf8')
+        end=start+shot['frames'];heard=[]
+        for event in events:
+            line=event['line']
+            if line.get('muted') or event['start']>=end or event['end']<=start:continue
+            heard.append(dict(line,frame=max(0,event['start']-start),
+                              throughCut=line.get('throughCut') or event['start']<start or event['end']>end))
+        start=end
+        (ref/(stem+'.txt')).write_text(prompt(project,dict(shot,dialogue=heard),observations.get(shot['id'],[]),speeds.get(shot['id'],{})),encoding='utf8')
     (ref/'角色颜色对照.txt').write_text('\n'.join(color_name(r['color'])+'　'+r['color']+'　'+r['name'] for r in project['roles']),encoding='utf8')
     listing=folder/'拼接清单.tmp'
     # MOV 容器的毫秒时长会累积舍入误差。按镜头的真实帧数告诉 concat 何时切到下一段。
