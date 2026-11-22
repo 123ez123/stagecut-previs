@@ -75,7 +75,7 @@ class LocalProjectStore:
 
     def episode(self, project, episode):
         meta = self.meta(project)
-        if meta['trash'] or not any(e['id'] == episode for e in meta['episodes']):
+        if meta['trash'] or not any(e['id'] == episode and not e.get('trash') for e in meta['episodes']):
             raise ValueError('项目或分集不可用')
         return self.path(project) / (episode + '.json')
 
@@ -94,9 +94,9 @@ class LocalProjectStore:
             if d.get('revision') != current['revision']:
                 raise Conflict('另一窗口已保存新版，请另存当前工程后重新打开')
             data = validate(d['data'])
-            write(path, dict(revision=current['revision']+1, data=data))
             if not m['cover'] and d.get('cover'):
                 m['cover']=cover_image(d['cover'])
+            write(path, dict(revision=current['revision']+1, data=data))
             # 分集有自己的 revision。保存播放位置不使别的窗口正在编辑的项目设定或封面失效。
             m['updated']=time.time()
             write(self.path(key)/'项目设定.json',m)
@@ -120,8 +120,28 @@ class LocalProjectStore:
             eid = uid()
             episode_name = label(d['name'])
             data = validate(d['data']) if d.get('data') else None
+            if not m['cover'] and d.get('cover'):
+                m['cover']=cover_image(d['cover'])
             write(self.path(key)/(eid+'.json'), dict(revision=0, data=data))
             m['episodes'].append(dict(id=eid, name=episode_name))
+        elif op in ('renameEpisode','copyEpisode','trashEpisode'):
+            episode=next((e for e in m['episodes'] if e['id']==d.get('episode')),None)
+            if not episode or m['trash']: raise ValueError('分集不存在或项目已移入回收站')
+            if op=='trashEpisode':
+                episode['trash']=bool(d['value'])
+            else:
+                path=self.episode(key,episode['id'])
+                value=read(path)
+                title=label(d['name'])
+                if value['data'] is not None: value['data']['title']=title
+                if op=='renameEpisode':
+                    value['revision']+=1
+                    write(path,value)
+                    episode['name']=title
+                else:
+                    eid=uid()
+                    write(self.path(key)/(eid+'.json'),dict(data=value['data'],revision=0))
+                    m['episodes'].append(dict(id=eid,name=title))
         elif op == 'rules':
             for field in ('world','roles','style'):
                 m[field] = str(d.get(field,'')).strip()

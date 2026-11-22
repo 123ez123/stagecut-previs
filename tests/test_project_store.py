@@ -20,3 +20,13 @@ with tempfile.TemporaryDirectory() as path:
  except Conflict:pass
  assert a['rulesVersion']==2 and not st.meta(b['id'])['episodes']
  print('项目隔离、空项目、设定、复制、冲突、回收、恢复通过')
+ a=call('renameEpisode',a,episode=ep,name='雨夜')
+ assert call('read',a,episode=ep)['data']['title']=='雨夜'
+ a=call('copyEpisode',a,episode=ep,name='另一个剪法');other=a['episodes'][-1]['id']
+ a=call('trashEpisode',a,episode=ep,value=True)
+ try:call('read',a,episode=ep);raise AssertionError()
+ except ValueError:pass
+ assert call('read',a,episode=other)['data']['title']=='另一个剪法'
+ a=call('trashEpisode',a,episode=ep,value=False)
+ assert call('read',a,episode=ep)['data']['title']=='雨夜'
+ print('分集重命名、独立副本和移除恢复通过')

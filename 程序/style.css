@@ -308,3 +308,13 @@ html[data-theme="深海"] :is(button:not(.lime):not(.play),input:not([type=range
  #stagePage #voiceTrack{max-height:min(32px,var(--audio-height,76px))}
  #stagePage .timeline #rail{min-height:32px}
 }
+.episodeRow{position:relative}.episodeRow>a{padding-right:54px}.episodeRow>details{position:absolute;top:50%;right:12px;transform:translateY(-50%);z-index:1}.episodeRow>details[open]{z-index:4}.episodeRow summary{list-style:none;padding:3px 6px}.episodeRow summary::-webkit-details-marker{display:none}
+/* 小窗口选中对白时，一条可横移的参数栏保留完整取景高度；Tab 可依次带入每个字段。 */
+@media(max-width:900px),(max-height:660px){
+ #voiceEditPanel:not([hidden]){display:flex;flex-wrap:nowrap;align-items:center;gap:6px;height:32px;min-height:32px;padding:2px 6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+ #voiceEditPanel>*{flex:0 0 auto;white-space:nowrap}
+ #voiceEditPanel b{max-width:88px}
+ #voiceEditPanel label{height:23px}
+ #voiceEditPanel label input,#voiceEditPanel label select{display:inline-block!important;width:52px;max-width:110px;height:22px;padding:1px 3px;margin:0}
+ #voiceEditPanel label select{width:auto}
+}
