@@ -115,6 +115,23 @@ def requested_seconds(settings):
     else:return None
     return amount*(60 if unit=='分钟' else 1)
 
+def camera_marks(spec):
+    """把 AI 摄影机参数转成 Three.js 机位，分批拍摄和最终合并共用此校验。"""
+    marks=[];adjustments=[]
+    for key,label in (('startCamera','起幅'),('endCamera','落幅')):
+        mark=spec[key]
+        eye=[float(mark['eye'][axis]) for axis in 'xyz']
+        aim=[float(mark['aim'][axis]) for axis in 'xyz']
+        fov=float(mark['fov'])
+        if not all(map(math.isfinite,eye+aim+[fov])) or math.dist(eye,aim)<.01 or not 0<fov<180:
+            raise ValueError(f"{spec.get('directorId','')} {label}摄影机需要有效瞄点和大于 0 小于 180 度的视野")
+        # 透视相机能表示的角度可能超出编辑器滑杆。保留原数值用于追溯，输出可编辑的最近值。
+        usable=max(10,min(100,fov))
+        if fov!=usable:
+            adjustments.append(dict(position=label,requested=fov,applied=usable))
+        marks.append(dict(eye=eye,aim=aim,fov=usable))
+    return marks,adjustments
+
 def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outline_only=False,approved=None):
     update=progress or (lambda message:None)
     # 只有未完成的长任务留下断点；输入、场景图片或输出结构变化时自动使用另一份。
@@ -189,12 +206,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             finish_layout(project)
             for shot,spec in zip(project['shots'],raw['shots']):
                 if not shot.get('viewRig',{}).get('eyes'):
-                    marks=[]
-                    for key in ('startCamera','endCamera'):
-                        m=spec[key];eye=[float(m['eye'][i]) for i in 'xyz'];aim=[float(m['aim'][i]) for i in 'xyz']
-                        if not all(map(math.isfinite,eye+aim)) or math.dist(eye,aim)<.01 or not 10<=m['fov']<=100:
-                            raise ValueError('摄影机需有效瞄点及10至100度视野')
-                        marks.append(dict(eye=eye,aim=aim,fov=m['fov']))
+                    marks,adjustments=camera_marks(spec)
+                    if adjustments:shot['cameraFovAdjustments']=adjustments
                     shot['cameras']=marks if shot['move']!='固定' else [marks[0],dict(marks[0])]
                 frame_open_window(shot,next(scene for scene in project['sets'] if scene['id']==shot['scene']))
                 shot['directorCamera']=True
@@ -214,6 +227,9 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             def check(raw):
                 shots=raw['shots']
                 apply_cards(shots,group)
+                for spec in shots:
+                    # 主观镜由人物眼位驱动。其余机位须在保存本批断点之前完成同一组检查。
+                    if spec.get('viewChoice')!='眼睛所见':camera_marks(spec)
                 if len(shots)!=quota:raise ValueError('本批必须正好 '+str(quota)+' 镜')
                 ids={int(k) for sh in shots for k in [sh['beat'],*sh['alsoCovers']]}
                 if ids!=set(beat_ids):raise ValueError('本批必须恰好覆盖指定节拍 '+str(beat_ids))
