@@ -18,3 +18,17 @@
 #reviewList .reviewcard:focus{outline:2px solid var(--lime);outline-offset:2px}
 #reviewList .reviewEmpty{padding:20px 0;color:var(--muted)}
 #reviewPage .strip{flex-wrap:wrap}#reviewPage .strip .row{flex-wrap:wrap}
+#legend[hidden]{display:none!important}
+#legend details{width:100%}#legend summary{cursor:pointer;color:var(--muted);font-size:12px}
+.cameraCompareBar{display:flex;align-items:flex-start;gap:5px;flex-wrap:wrap;margin:6px 0}
+.cameraCompareBar>button,.cameraResetMenu>summary{font:inherit;font-size:12px;background:transparent;color:var(--muted);border:0;cursor:pointer;padding:4px 7px}
+.cameraCompareBar>button[aria-pressed=true]{color:var(--lime)}
+#inspector .cameraResetMenu{margin:0;padding:0;border:0}.cameraResetMenu[open] button{display:block;font-size:12px;margin:4px 0}
+@supports (appearance:base-select){
+ #takeSubject,#takeSubject::picker(select){appearance:base-select}
+ #takeSubject::picker(select){background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:6px}
+ #takeSubject option{padding:5px 9px}
+ #takeSubject option[data-role-color]::before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--role-dot);margin-right:5px}
+}
+/* 时间线左侧留给固定轨名，键盘定位波形时保证片段可见。 */
+#cutScroller{scroll-padding-inline-start:68px}

@@ -1,3 +1,6 @@
+import {rememberCameras,resetCamera,comparisonShot,restoreRenderedKey} from './camera-baseline.js';
+import {cameraKits,targetTrack,subjectValue,applyCameraKit,clearAimRigs} from './camera-kits.js';
+import {createTwinView} from './twin-view.js';
 import workspaceLayoutCSS from './workspace-layout.css';
 import boardCSS from './board-view.css';
 import inspectorCSS from './context-inspector.css';
@@ -27,7 +30,7 @@ import {bridgeCuts} from './continuity.js';
 import {coverage} from './coverage.js';
 import catalog from './catalog.json';
 import {floorplan} from './floorplan.js';
-import {eventState,perform} from './performance.js';
+import {eventState,perform,isSignalFixture,signalEventColor,signalState} from './performance.js';
 import {Stage,setPieces,poseKeys,propKey,propSize} from './stage.js';
 import {motion,conform} from './motion.js';
 import {inspect,validate} from './qa.js';
@@ -75,18 +78,19 @@ async function api(route,data){
 function snapshot(){history.push({p:clone(p),idx,frame});if(history.length>24)history.shift();future=[];}
 function restore(stack,dest){if(!stack.length||busy)return;pause();dest.push({p:clone(p),idx,frame});const prev=stack.pop();p=prev.p;idx=prev.idx;frame=prev.frame;who=shot().focus;modified(true,false);redraw();}
 function saveSoon(){clearTimeout(autoTimer);$('saved').textContent='有修改';const v=rev;autoTimer=setTimeout(()=>{const payload=clone(p);autosave=autosave.catch(()=>{}).then(()=>api('draft',payload)).then(result=>{if(v===rev)$('saved').textContent=result.copy?'已保存并行副本':'已自动保存';}).catch(e=>status('自动保存失败：'+e.message));},550);}
-function modified(markStale=true,retime=true){$('clearRows').replaceChildren();const stretched=retime?conform(p):[];if(stretched.length)status(stretched.join('、')+' 已延长到可走完路线的最短镜长。');rev++;issues=null;if(markStale&&p.visualReview)p.visualReview.stale=true;thumbs.clear();saveSoon();}
+function modified(markStale=true,retime=true){rememberCameras(p);$('clearRows').replaceChildren();const stretched=retime?conform(p):[];if(stretched.length)status(stretched.join('、')+' 已延长到可走完路线的最短镜长。');rev++;issues=null;if(markStale&&p.visualReview)p.visualReview.stale=true;thumbs.clear();saveSoon();}
 function edit(fn,{retime=true,visual=true}={}){
  if(busy)return;pause();snapshot();
  try{fn();modified(visual,retime);}catch(e){const old=history.pop();p=old.p;idx=old.idx;frame=old.frame;status(e.message);}
  redraw();
 }
-function showPage(name){page=name;pause();for(const n of ['script','stage','review'])$(n+'Page').hidden=n!==name;document.querySelectorAll('[data-page]').forEach(b=>{b.classList.toggle('on',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});if(name==='script'){if(!$('scriptInput').dataset.dirty){$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings??'';}breakdown();}if(name==='review')review();if(name==='stage')draw();}
+function showPage(name){if(name!=='stage'&&mode==='orbit')setMode('navigate');page=name;pause();for(const n of ['script','stage','review'])$(n+'Page').hidden=n!==name;document.querySelectorAll('[data-page]').forEach(b=>{b.classList.toggle('on',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});if(name==='script'){if(!$('scriptInput').dataset.dirty){$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings??'';}breakdown();}if(name==='review')review();if(name==='stage')draw();}
 function dialog(title,html,locked=false){$('dlgTitle').textContent=title;$('dlgBody').innerHTML=html;$('dismiss').hidden=locked;if(!$('dialog').open)$('dialog').showModal();}
 function closeDialog(){$('dialog').close();}
 function download(file,data){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function draw(){
- const s=shot();stage.at(p,s,s.frames<=1?0:frame/(s.frames-1));const total=sum();
+ const s=shot();const display=compareId===s.id?comparisonShot(p,s,p.cameraBaselines[s.id]):{project:p,shot:s};
+ stage.at(display.project,display.shot,s.frames<=1?0:frame/(s.frames-1));const total=sum();
  $('time').textContent=clock(before(idx)+frame)+' / '+clock(total);$('seek').max=total-1;$('seek').value=before(idx)+frame;$('sequenceNeedle').style.left=(64+(before(idx)+frame)*pixelsPerFrame)+'px';const card=$('rail').querySelector('.clip.active');if(card)card.style.setProperty('--playpos',(frame/Math.max(1,s.frames-1)*100)+'%');
  if(mapOn)drawMap?.();
  $('shotCode').textContent=s.id;$('shotTitle').textContent=s.name;$('shotMeta').textContent=set().name+'  ·  '+s.lens+'  ·  '+s.move;
@@ -153,7 +157,10 @@ function shotIndex(){
  rows.scrollTop=scroll;indexSelection();
 }
 function activeCard(){indexSelection();clipTools();[...$('rail').querySelectorAll('.clip')].forEach((c,i)=>c.classList.toggle('active',i===idx));}
+let twinView;
 function setMode(v){mode=v;stage.userOrbit=v==='orbit';stage.orbit.enabled=v==='orbit';
+ if(v==='orbit' && $('compactSettings').offsetWidth && $('stagePage').classList.contains('mobileEditing'))$('compactSettings').click();
+ twinView?.show(v==='orbit'&&page==='stage',key);
  const editing=['orbit','aim','detail'].includes(v);
  $('screen').classList.toggle('camEditing',editing);
  $('camState').hidden=!editing;
@@ -162,10 +169,14 @@ function setMode(v){mode=v;stage.userOrbit=v==='orbit';stage.orbit.enabled=v==='
  $('camState').textContent=(v==='detail'?'点选部件 · 快速特写':v==='aim'?'点选主体':'调整机位')+' · '+(key?'终点':'起点');}
 function thumbKey(s){return s.id+':'+rev;}
 let pixelsPerFrame=2.4;
+function timelineScale(){
+ const fit=Math.max(.01,($('cutScroller').clientWidth-64)/sum());
+ return Math.max(fit,Number($('timelineZoom').value)||fit);
+}
 function rail(){
  const r=$('rail'),scroller=$('cutScroller'),scroll=scroller.scrollLeft;r.replaceChildren();
- const total=sum(),fit=Math.max(.01,(scroller.clientWidth-64)/total);
- pixelsPerFrame=Math.max(fit,Number($('timelineZoom').value)||fit);
+ const total=sum();
+ pixelsPerFrame=timelineScale();
  $('sequenceSheet').style.setProperty('--film-width',(total*pixelsPerFrame)+'px');
  let cutFrame=0;
  const gap=i=>{
@@ -302,6 +313,7 @@ function renameFixture(scene,b,name){
   for(const e of sh.events||[])if(e.target===b.name)e.target=name;
   if(sh.prop?.restOn===b.name)sh.prop.restOn=name;
   if(sh.entryDamage)sh.entryDamage=sh.entryDamage.map(v=>v===b.name?name:v);
+  if(sh.entrySignals&&Object.hasOwn(sh.entrySignals,b.name)&&b.name!==name){sh.entrySignals[name]=sh.entrySignals[b.name];delete sh.entrySignals[b.name];}
  }
  b.name=name;
 }
@@ -337,20 +349,52 @@ function globalSizes(host){
  host.innerHTML=globalHeader()+(item?select('对象','sizeObject',items.map((v,i)=>opt(String(i),v.name,String(objectIndex))).join(''))+field('全片尺寸倍率','sizeValue',item.value,'number','step=".1" min=".02" max="30"')+'<p class="hint">1 为原大。所有引用这个对象的镜头一起更新。</p>':'<p class="hint">'+(objectGroup==='prop'?'在「调度 → 道具与交接」给镜头加道具。':objectGroup==='block'?'在「场景」里添加一块墙、柱或箱子。':'在「场景」里添加图片或 GLB 模型。')+'</p>');
  wireGroup();bind('sizeObject',v=>{objectIndex=Number(v);inspector();});bind('sizeValue',v=>edit(()=>item.set(fixedSize(v))));
 }
+let compareId=null;
+function cameraRestoreControls(s,host){
+ const record=p.cameraBaselines?.[s.id];if(!record)return;
+ const bar=document.createElement('div');bar.className='cameraCompareBar';
+ const compare=document.createElement('button');compare.type='button';compare.id='compareCamera';compare.textContent='看原机位';compare.title='按住看'+record.origin+'的同一帧，松手返回';
+ const menu=document.createElement('details');menu.className='cameraResetMenu';
+ const summary=document.createElement('summary');summary.textContent='机位复位';summary.title='仅复位当前镜头';
+ menu.append(summary);
+ for(const end of [true,false]){
+  const b=document.createElement('button');b.type='button';b.id=end?'resetCameraKey':'resetShotCamera';
+  b.textContent=end?'复位'+(key?'尾帧':'首帧'):'复位本镜机位';b.title=record.origin+' · '+s.id;
+  b.onclick=async()=>{
+   const selected=key;
+   if(end){thumbStage.prepare(p,s);try{await thumbStage.ready;}catch(err){status(err.message);return;}}
+   if(shot()!==s||selected!==key||busy)return;
+   edit(()=>{if(end)restoreRenderedKey(p,s,record,selected,thumbStage);else resetCamera(s,record);who=s.focus;},{retime:false});
+   status(s.id+' · 已'+b.textContent+'，可撤销');
+  };
+  menu.append(b);
+ }
+ function release(){if(compareId!==s.id)return;compareId=null;compare.setAttribute('aria-pressed','false');draw();}
+ function hold(){if(compareId||busy||shot()!==s)return;pause();compareId=s.id;compare.setAttribute('aria-pressed','true');draw();}
+ compare.setAttribute('aria-pressed','false');
+ compare.onpointerdown=e=>{if(e.button!==0)return;compare.setPointerCapture(e.pointerId);hold();};
+ compare.onpointerup=compare.onpointercancel=compare.onlostpointercapture=compare.onblur=release;
+ compare.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();hold();}};
+ compare.onkeyup=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();release();}};
+ bar.append(compare,menu);(host.querySelector('.cameraActions')||$('orbit').parentNode).after(bar);
+}
 function legend(){
- const host=$('legend');host.innerHTML=shot().actions.map(a=>{const r=p.roles.find(v=>v.id===a.actor);return '<button type="button" data-actor="'+esc(r.id)+'"><i style="background:'+esc(r.color)+'"></i>'+esc(r.name)+'</button>';}).join('');
- host.querySelectorAll('button').forEach(b=>b.onclick=()=>{clearVoiceSelection();who=b.dataset.actor;tab='actor';inspector();});
+ const host=$('legend');
+ if(tab!=='actor'){host.hidden=true;return;}
+ host.hidden=false;const expanded=!!host.querySelector('details[open]');
+ host.innerHTML='<details'+(expanded?' open':'')+'><summary>本镜角色</summary>'+shot().actions.map(a=>{const r=p.roles.find(v=>v.id===a.actor);return '<button type="button" data-actor="'+esc(r.id)+'"><i style="background:'+esc(r.color)+'"></i>'+esc(r.name)+'</button>';}).join('')+'</details>';
+ host.querySelectorAll('button').forEach(b=>b.onclick=()=>{clearVoiceSelection();who=b.dataset.actor;inspector();});
 }
 function setMap(on){
  mapOn=on;$('mapCanvas').hidden=!on;$('mapToggle').textContent=on?'返回取景':'俯视摆位';$('mapToggle').setAttribute('aria-pressed',String(on));if(on){pause();setMode('navigate');drawMap?.();}
 }
 async function fitPreset(s,lens,move){
  const scale=['双人','过肩'].includes(lens)?'中景':lens==='细节'?'特写':lens;
- const draft={...s,lens,move,scale};draft.cameras=await api('reframe',{shot:draft,roles:p.roles});
+ const draft={...s,lens,move,scale};clearAimRigs(draft);draft.cameras=await api('reframe',{shot:draft,roles:p.roles});
  const off=new Stage(document.createElement('div'),{offscreen:true});
  try{off.resize(320,180);await coverage({...p,shots:[draft]},off);}
  finally{off.dispose();}
- if(shot()===s)edit(()=>Object.assign(s,{lens,move,scale,cameras:draft.cameras}));
+ if(shot()===s)edit(()=>{clearAimRigs(s);delete s.cameraParts;Object.assign(s,{lens,move,scale,cameras:draft.cameras});},{retime:false});
 }
 function rampLabel(s,pct){
  const travel=(s.frames-1)/24*(1-(s.camHoldIn||0)-(s.camHoldOut||0));
@@ -392,7 +436,8 @@ function quickPanel(s,host){
  const screenplay=(s.dialogue||[]).map(l=>l.speaker+'｜'+l.text).join('\n');
  host.innerHTML='<div class="quickhead"><b>'+esc(s.tempo||'平稳')+'</b><span>'+esc(s.scale||s.lens)+' · '+esc(s.support||'平稳')+'</span></div><h3>'+esc(s.intent||s.name)+'</h3>'+
  '<div class="shotActions">'+button('playShot','▶ 单镜回放')+button('quickMap',mapOn?'返回取景':'俯视摆位')+'</div>'+
- '<section class="quickSection"><div class="sectionLine"><h4>构图</h4></div><div class="preset">'+preset.map((v,i)=>'<button data-preset="'+v+'" aria-pressed="'+(v===s.lens)+'" title="'+['交代空间','两人同框','看动作','看反应','过肩看人','看道具'][i]+'">'+(v==='细节'?'特写':v)+'</button>').join('')+'</div></section>'+
+ '<section class="quickSection"><div class="sectionLine"><h4>构图</h4></div><div class="preset">'+preset.map((v,i)=>'<button data-preset="'+v+'" aria-pressed="'+(v===s.lens)+'" title="应用整镜 · '+['交代空间','两人同框','看动作','看反应','过肩看人','看道具'][i]+'">'+(v==='细节'?'特写':v)+'</button>').join('')+'</div></section>'+
+ '<section class="quickSection"><div class="sectionLine"><h4>拍法</h4><small>整镜</small></div><div class="preset">'+cameraKits.map(([id,label])=>'<button data-camera-kit="'+id+'" title="整镜应用'+label+'">'+label+'</button>').join('')+'</div></section>'+
  '<section class="quickSection"><div class="sectionLine"><h4>机位</h4><div class="keyPair">'+button('startKey','起点')+button('endKey','终点')+'</div></div>'+
  '<div class="cameraActions">'+button('orbit','拖机位')+'</div><details class="motionExtra"><summary>运镜与速度</summary>'+cameraMotionPanel(s)+'<div class="duo">'+select('稳定方式','support',['平稳','轻手持','追拍手持'].map(v=>opt(v,v,s.support||'平稳')).join(''))+field('镜长 · 秒','quickDuration',(s.frames/24).toFixed(2),'number','step=".1" min=".25"')+'</div>'+
  '</details></section>'+
@@ -411,6 +456,10 @@ function quickPanel(s,host){
  $('playShot').onclick=()=>{setMap(false);pause();frame=0;draw();play(true);};
  $('quickMap').onclick=()=>{setMap(!mapOn);inspector();};
  host.querySelectorAll('[data-preset]').forEach(b=>b.onclick=async()=>{const lens=b.dataset.preset;try{await fitPreset(s,lens,s.move);}catch(e){status(e.message);}});
+ host.querySelectorAll('[data-camera-kit]').forEach(b=>b.onclick=()=>{
+  const selected=$('takeSubject').value;
+  edit(()=>applyCameraKit(stage,p,s,b.dataset.cameraKit,selected),{retime:false});
+ });
  bind('support',v=>edit(()=>s.support=v));bind('quickDuration',v=>edit(()=>s.frames=Math.max(6,Math.min(14400,Math.round((+v||.25)*24)))));
  bind('cutNote',v=>edit(()=>s.cut=v));bind('perfNote',v=>edit(()=>s.performance=v));$('quickAI').onclick=()=>oneDialog('revise',idx);$('quickOut').onclick=()=>exportFilm(true);
  function readLines(){const originalLines=[...(s.dialogue||[])];const raw=$('lineText').value,wait=Math.max(0,Math.min(30,+$('linePause').value||0));let lines=[];
@@ -427,7 +476,7 @@ function quickPanel(s,host){
 }
 function interactionPanel(s,host){
  const blocks=set().blocks||[];if(!blocks.length)return;
- const events=s.events||[],types=['靠近','取物','放下','滑动','损坏'];
+ const events=s.events||[],types=['靠近','取物','放下','滑动','损坏','亮红灯','亮绿灯'];
  const options=events.map((e,i)=>opt(String(i),e.kind+' · '+e.target,String(0))).join('')+opt('new','＋ 新互动',events.length?'':'new');
  host.insertAdjacentHTML('beforeend','<details><summary>本镜与布景互动</summary>'+select('互动','eventIndex',options)+
   select('动作','eventType',types.map(t=>opt(t,t,types[0])).join(''))+select('作用对象','eventTarget',blocks.map(b=>opt(b.name,b.name,blocks[0].name)).join(''))+
@@ -437,37 +486,51 @@ function interactionPanel(s,host){
  };$('eventIndex').onchange=update;update();
  $('eventSave').onclick=()=>{const mode=$('eventIndex').value,kind=$('eventType').value,target=$('eventTarget').value,at=Math.max(0,Math.min(1,Number($('eventTime').value)/100||0));
   if(['取物','放下','滑动'].includes(kind)&&!s.prop)return status('先在「道具与交接」中选择手持物。');
-  edit(()=>{s.events??=[];const e={target,kind,at};if(mode==='new')s.events.push(e);else s.events[Number(mode)]=e;s.events.sort((a,b)=>a.at-b.at);});
+  edit(()=>{s.events??=[];if(signalEventColor(kind))blocks.find(b=>b.name===target).signal=true;const e={target,kind,at};if(mode==='new')s.events.push(e);else s.events[Number(mode)]=e;s.events.sort((a,b)=>a.at-b.at);});
  };
  $('eventRemove').onclick=()=>{const i=Number($('eventIndex').value);if(Number.isInteger(i))edit(()=>s.events.splice(i,1));};
 }
 function pointCamera(s,hit,closer,subjectId=null,partName=null){
  if(!hit)return;
- const fixed=JSON.stringify(s.cameras[0])===JSON.stringify(s.cameras[1]) && s.move==='固定';
+ const opposite=1-key;
  // 捕捉渲染后的实际机位，再解除旧跟拍补偿，保证从主观或车把机位切来时位置准确。
  const active=stage.cameraData(),cam={...clone(s.cameras[key]),fov:active.fov,eye:active.eye.slice(),aim:hit.aim.slice()};
+ delete cam.aimTrim;
  if(closer){
   const dir=cam.eye.map((v,i)=>v-hit.surface[i]),len=Math.hypot(...dir)||1;
   const distance=hit.radius*1.15/Math.sin(cam.fov*Math.PI/360);
   const wheel=partName?.split(':').at(-1);
   cam.eye=(wheel&&wheelCloseupEye(stage,subjectId,wheel,hit,cam.fov))||cam.aim.map((v,i)=>v+dir[i]/len*distance);
  }
+ // 旧镜头可能是肩载或头盔机位；解除旧绑定前冻结对端的实际画面。
+ let other;
+ if(s.lookLock||s.viewRig||s.trackingId||s.trackFixture||s.cameraFollow||s.cameraLook){
+  stage.at(p,s,opposite,false);
+  other={...clone(s.cameras[opposite]),...stage.cameraData(),roll:(stage.currentRoll||0)*180/Math.PI};
+  stage.at(p,s,key,false);
+  cam.roll=(stage.currentRoll||0)*180/Math.PI;
+ }
  edit(()=>{
-  if(partName||s.cameraParts){s.cameraParts??=[null,null];s.cameraParts[key]=partName;if(fixed)s.cameraParts[1-key]=partName;}
-  if(subjectId){s.focus=subjectId;who=subjectId;}delete s.lookLock;delete s.viewRig;delete s.trackingId;delete s.trackFixture;s.cameras[key]=cam;if(fixed)s.cameras[1-key]=clone(cam);setMode('navigate');},{retime:false});
+  if(other){delete other.aimTrim;s.cameras[opposite]=other;}
+  if(partName||s.cameraParts){s.cameraParts??=[null,null];s.cameraParts[key]=partName;}
+  if(subjectId){s.focus=subjectId;who=subjectId;}clearAimRigs(s);s.cameras[key]=cam;setMode('navigate');},{retime:false});
 }
 function cameraTools(host,s){
  const cam=s.cameras[key],panel=document.createElement('section');panel.className='quickSection lensTools';
  const names=s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,s.focus)).join('');
+ const targets=selected=>opt('','无',selected)+s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,selected)).join('');
+ const watching=subjectValue(s.cameraLook)||s.lookLock||'',following=subjectValue(s.cameraFollow)||s.trackingId||'';
  panel.innerHTML=(tab==='quick'?'':select('拍谁','takeSubject',names))+
+  '<div class="turnControl">'+field((key?'尾帧':'首帧')+'横滚 °','rollKey',+(cam.roll||0).toFixed(1),'number','step="1" min="-180" max="180"')+button('rollZero','回正')+'</div>'+
+  select('看着谁 · 整镜','lookSubject',targets(watching))+select('跟谁走 · 整镜','followSubject',targets(following))+
   '<div class="lensPresets">'+[24,35,50,85].map(mm=>'<button data-mm="'+mm+'" title="'+mm+' 毫米">'+mm+'</button>').join('')+'<small>mm</small></div>'+
-  '<div class="lensButtons">'+button('aimHere','对准主体')+button('pickDetail','部件特写')+button('lockTarget',s.lookLock?'解除注视':'锁定注视')+button('seeEnds','起落幅')+button('reactionCut','切到反应')+'</div>';
+  '<div class="lensButtons">'+button('aimHere','对准主体')+button('pickDetail','部件特写')+button('lockTarget',watching?'解除注视':'锁定注视')+button('seeEnds','起落幅')+button('reactionCut','切到反应')+'</div>';
  const target=host.querySelector('.cameraActions')||$('orbit').parentNode;target.after(panel);
  if(tab==='quick'){
   // 常用的机位操作贴近起止点。光学数值和检查工具仍能从折叠区进入。
   const actions=target,extra=document.createElement('details');extra.className='lensExtra';
   extra.innerHTML='<summary>焦距与注视</summary>';
-  actions.append($('aimHere'),$('pickDetail'));
+  actions.append($('aimHere'),$('pickDetail'));actions.after(panel.querySelector('.turnControl'));
   extra.append(...panel.children);panel.replaceChildren(extra);
  }
  for(const [id,title] of [['orbit','拖动摄影机，滚轮向前后移动'],['aimHere','在预览里点主体，保持机位原地转向'],['pickDetail','点选道具或轮胎，移近拍特写']]){
@@ -479,6 +542,7 @@ function cameraTools(host,s){
   for(const part of wheelTargets(stage,s,p)){
    const item=new Option(part.label,'part:'+part.actor+':'+part.name);item.dataset.actor=part.actor;item.dataset.part=part.name;
    take.add(item);if(s.cameraParts?.[key]===item.value)take.value=item.value;
+   for(const [id,selected] of [['lookSubject',watching],['followSubject',following]])$(id).add(new Option(part.label,item.value,false,selected===item.value));
   }
  };
  Promise.resolve().then(()=>stage.ready).then(installWheels).catch(()=>{});
@@ -492,7 +556,31 @@ function cameraTools(host,s){
  });
  $('aimHere').onclick=() => {pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='aim'?'navigate':'aim');};
  $('pickDetail').onclick=()=>{pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='detail'?'navigate':'detail');};
- $('lockTarget').onclick=()=>edit(()=>{s.lookLock=s.lookLock?null:s.focus;},{retime:false});
+ function setTracking(kind,value){
+  edit(()=>{
+   const follow=kind==='cameraFollow';
+   const binding=targetTrack(stage,p,s,value,follow);
+   if(value&&!binding)throw Error('没有找到本镜的跟踪目标');
+   if(follow){
+    delete s.trackingId;delete s.trackFixture;
+    if(binding){
+     const [start,end]=binding.points;
+     s.cameras[1].eye=s.cameras[0].eye.map((x,i)=>x+end[i]-start[i]);
+     if(!s.cameraLook&&!s.lookLock)s.cameras[1].aim=s.cameras[0].aim.map((x,i)=>x+end[i]-start[i]);
+    }else if(s.cameraFollow)s.cameras[1].eye=[...s.cameras[0].eye];
+   }else{
+    delete s.lookLock;
+    if(binding)for(let i=0;i<2;i++){s.cameras[i].aim=[...binding.points[i]];delete s.cameras[i].aimTrim;}
+   }
+   if(binding)s[kind]=binding;else delete s[kind];
+  },{retime:false});
+ }
+ bind('lookSubject',v=>setTracking('cameraLook',v));
+ bind('followSubject',v=>setTracking('cameraFollow',v));
+ bind('rollKey',v=>{if(v.trim()!==''&&Number.isFinite(+v))edit(()=>{cam.roll=Math.max(-180,Math.min(180,+v));},{retime:false});});
+ $('rollZero').title='将当前关键帧的横滚归零';
+ $('rollZero').onclick=()=>edit(()=>{cam.roll=0;},{retime:false});
+ $('lockTarget').onclick=()=>setTracking('cameraLook',watching?'':$('takeSubject').value);
  $('seeEnds').onclick=async()=>{const off=new Stage(document.createElement('div'),{offscreen:true});
   try{off.resize(384,216);off.prepare(p,s);await off.ready;const imgs=[0,1].map(t=>{off.at(p,s,t);return off.r.domElement.toDataURL('image/jpeg',.85);});
   dialog('起幅与落幅','<div class="endFrames">'+imgs.map((src,i)=>'<figure><img src="'+src+'"><figcaption>'+(i?'落幅':'起幅')+'</figcaption></figure>').join('')+'</div>');}finally{off.dispose();}};
@@ -514,15 +602,19 @@ function reactionDialog(s){
  $('applyReaction').onclick=async()=>{
   const speakerIndex=idx,listener=$('reactionListener').value;const apply=$('applyReaction');apply.disabled=true;
   try{const [first,second]=splitReaction(p,speakerIndex,cut,listener);
+   // 原机位也在同一帧截断，保留前半段的源时间窗口，避免把整条旧运镜压缩到半镜里。
+   const old=p.cameraBaselines[s.id],original=comparisonShot(p,s,old);
+   const firstOriginal=splitReaction(original.project,speakerIndex,cut,listener)[0];
+   const baselineProject={shots:[firstOriginal]};rememberCameras(baselineProject,old.origin);
    second.cameras=await api('reframe',{shot:second,roles:p.roles});second.lookLock=listener;
    if(shot()!==s||!$('dialog').open)return;
-   closeDialog();edit(()=>{p.shots.splice(speakerIndex,1,first,second);selectAfterEdit(speakerIndex+1);},{retime:false});
+   closeDialog();edit(()=>{p.cameraBaselines[first.id]=baselineProject.cameraBaselines[first.id];p.shots.splice(speakerIndex,1,first,second);selectAfterEdit(speakerIndex+1);},{retime:false});
    revealClip();status('已切到'+p.roles.find(r=>r.id===listener).name+'的反应，原对白继续播放');
   }catch(e){apply.disabled=false;status(e.message);}
  };
 }
 function inspector(){
- legend();
+ compareId=null;legend();
  const s=shot(),host=$('inspector');
  const context=s.id+'|'+tab,same=host.dataset.context===context;
  const expanded=same?[...host.querySelectorAll('details[open]')].map(d=>d.querySelector(':scope > summary')?.textContent):[];
@@ -590,7 +682,13 @@ function inspector(){
  }
  if(tab==='quick'||tab==='shot'){
   bindCameraMotion(s);
-  cameraTools(host,s);
+  cameraTools(host,s);cameraRestoreControls(s,host);
+  const subject=$('takeSubject');
+  for(const option of subject?.options||[]){
+   const r=p.roles.find(r=>r.id===option.value);
+   if(r&&/^#[0-9a-f]{6}$/i.test(r.color)){option.style.setProperty('--role-dot',r.color);option.dataset.roleColor='';}
+  }
+
   $('orbit').onclick=()=>{pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='orbit'?'navigate':'orbit');inspector();};
   $('orbit').classList.toggle('on',mode==='orbit');
  }
@@ -809,6 +907,7 @@ async function exportFilm(single=false){
  if(single===true){const selected=project.shots[idx];
    for(const a of selected.actions){const m=motion(p,shot(),shot().actions.find(v=>v.actor===a.actor));a.entryMps=m.entry;a.exitMps=m.exit;}
    selected.entryDamage=(set().blocks||[]).filter(b=>eventState(p,shot(),b.name,-1,'损坏')).map(b=>b.name);
+   selected.entrySignals=Object.fromEntries((set().blocks||[]).filter(isSignalFixture).map(b=>[b.name,signalState(p,shot(),b.name,-1)]));
    selected.dialogue=dialogueWindow(p,before(idx),before(idx)+selected.frames);project.shots=[selected];project.title+=' · '+project.shots[0].id;delete project.visualReview;}
  const observations={},speeds={},sound=acousticTimeline(p);
  const total=project.shots.reduce((v,s)=>v+s.frames,0);
@@ -971,7 +1070,13 @@ function wire(){
  $('audioHeight').oninput=e=>$('stagePage').style.setProperty('--audio-height',e.target.value+'px');
  $('timelineZoom').onchange=()=>{rail();draw();revealClip();};
  let knownWidth=0;
- const resizeRail=new ResizeObserver(([entry])=>{const width=Math.round(entry.contentRect.width);if(width&&width!==knownWidth){knownWidth=width;rail();draw();}});
+ const resizeRail=new ResizeObserver(([entry])=>{
+  const width=Math.round(entry.contentRect.width);
+  if(!width||width===knownWidth)return;
+  knownWidth=width;
+  // 分栏或滚动条变宽时，只在每帧像素数变化后重排，保留指针下面的镜头按钮。
+  if(p&&timelineScale()!==pixelsPerFrame){rail();draw();}else scheduleThumbs();
+ });
  resizeRail.observe($('cutScroller'));
  $('autoRepair').onclick=()=>working('自动返修并复查',repairReviewedShots);
  $('reviewExport').onclick=async()=>{
@@ -996,7 +1101,7 @@ function wire(){
   working('导演拆镜',async()=>{const library=await sceneLibrary();const {job}=await api('outline',{script,settings,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion});const outline=await poll(job,'核对剧情、视点与剪点');snapshot();p.planDraft={script,settings,outline,rulesVersion:projectMeta?.rulesVersion};rev++;saveSoon();breakdown();status('导演单已保存，可逐镜修改或开始排演。');});};
  function split(manual){
   const script=$('scriptInput').value.trim(),settings=projectSettings($('rulesInput').value.trim());if(!script)return status('请输入剧本。');
-  working(manual?'逐行建镜':'Codex 拆镜',async()=>{const library=manual?[]:await sceneLibrary();const plan=currentPlan();if(!manual&&!plan)throw Error('请先生成导演单');const {job}=await api('split',{script,settings,manual,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan});const fresh=validate(await poll(job,'正在拆解整部剧本'));for(const set of fresh.sets){const ref=p.sets.find(v=>v.name.trim()===set.name.trim()&&(v.assets.length||v.blocks?.length));if(ref){set.kind=ref.kind;set.blocks=[...clone(ref.blocks||[]),...(set.blocks||[]).filter(b=>!ref.blocks?.some(v=>v.name===b.name))];set.assets=clone(ref.assets);set.pieceScales=clone(ref.pieceScales||{});}}if(!manual){fresh.planDraft=clone(p.planDraft);bridgeCuts(fresh);conform(fresh,{recordInitial:true});fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true});}if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}loadProject(fresh);showPage('script');status('拆镜完成。点击镜头表中的任意镜头进入拍摄。');});
+  working(manual?'逐行建镜':'Codex 拆镜',async()=>{const library=manual?[]:await sceneLibrary();const plan=currentPlan();if(!manual&&!plan)throw Error('请先生成导演单');const {job}=await api('split',{script,settings,manual,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan});const fresh=validate(await poll(job,'正在拆解整部剧本'));for(const set of fresh.sets){const ref=p.sets.find(v=>v.name.trim()===set.name.trim()&&(v.assets.length||v.blocks?.length));if(ref){set.kind=ref.kind;set.blocks=[...clone(ref.blocks||[]),...(set.blocks||[]).filter(b=>!ref.blocks?.some(v=>v.name===b.name))];set.assets=clone(ref.assets);set.pieceScales=clone(ref.pieceScales||{});}}if(!manual){fresh.planDraft=clone(p.planDraft);bridgeCuts(fresh);conform(fresh,{recordInitial:true});fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true});}if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}loadProject(fresh,'生成时');showPage('script');status('拆镜完成。点击镜头表中的任意镜头进入拍摄。');});
  }
  $('split').onclick=()=>split(false);$('manual').onclick=()=>split(true);
  $('assetFile').onchange=async()=>{
@@ -1024,7 +1129,10 @@ function wire(){
   const s=shot(),base=orbitStart.key;
   // 跟拍和主观视角已叠加车身、头部的位移。只记录手拖的增量，以免下一次播放又叠加一遍。
   const delta=field=>base[field].map((v,i)=>v+c[field][i]-orbitStart.view[field][i]);
-  manualCameraMove(s);s.cameras[key]={...base,eye:delta('eye'),aim:delta('aim'),fov:c.fov};saveSoon();
+  manualCameraMove(s);const updated={...base,eye:delta('eye'),aim:delta('aim'),fov:c.fov};
+  // 老工程锁定注视后，平移取景中心的增量需保存在约束之后，松手时才不会弹回。
+  if(s.lookLock)updated.aimTrim=c.aim.map((n,i)=>(base.aimTrim?.[i]||0)+n-orbitStart.view.aim[i]);
+  s.cameras[key]=updated;saveSoon();
  };
  function move(e){
    if(gesture?.mode!=='actor')return;const g=gesture,a=actor(),arr=a[key?'end':'start'],cam=shot().cameras[key],angle=Math.atan2(cam.eye[0]-cam.aim[0],cam.eye[2]-cam.aim[2]);
@@ -1041,7 +1149,8 @@ function wire(){
   if(page==='stage'&&['Comma','Period'].includes(e.code)){e.preventDefault();pause();locate(before(idx)+frame+(e.code==='Comma'?-1:1));}if(page==='stage'&&e.code==='Space'){e.preventDefault();play();}if(page==='stage'&&e.key==='ArrowRight')choose(idx+1);if(page==='stage'&&e.key==='ArrowLeft')choose(idx-1);
  });
 }
-function upgradeLook(data){
+function upgradeLook(data,baselineOrigin='本次调整前'){
+ rememberCameras(data,baselineOrigin);
  for(const scene of data.sets)scene.assets??=[];
  const corrected=conform(data,{recordInitial:true});if(corrected.length&&data.visualReview)data.visualReview.stale=true;
  if(data.renderStyle!=='cutmix-4'){
@@ -1050,7 +1159,7 @@ function upgradeLook(data){
  }
  return data;
 }
-function loadProject(data){returnShotId=null;$('backToFinding').hidden=true;$('findShot').value='';$('clearRows').replaceChildren();data=upgradeLook(data);pause();if(p)snapshot();p=data;idx=frame=key=0;tab='quick';who=p.shots[0].focus;issues=null;delete $('scriptInput').dataset.dirty;$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings??'';setMode('navigate');modified(false);redraw();}
+function loadProject(data,baselineOrigin){returnShotId=null;$('backToFinding').hidden=true;$('findShot').value='';$('clearRows').replaceChildren();data=upgradeLook(data,baselineOrigin);pause();if(p)snapshot();p=data;idx=frame=key=0;tab='quick';who=p.shots[0].focus;issues=null;delete $('scriptInput').dataset.dirty;$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings??'';setMode('navigate');modified(false);redraw();}
 async function boot(){
  try{changeTheme(localStorage.getItem('stagecut-theme'));
   token=(await api('info')).token;
@@ -1077,6 +1186,9 @@ async function boot(){
      window.addEventListener('message',ready);popup.location.href=origin+'/minimax';
     }catch(e){popup.close();status(e.message);}
   };
+  twinView=createTwinView({screen:$('screen'),read:()=>({project:p,shot:shot(),busy}),selectKey:i=>$(i?'endKey':'startKey')?.click(),exit:()=>{setMode('navigate');inspector();},onError:status});
+  window.addEventListener('pagehide',()=>twinView.close());
+  window.addEventListener('pageshow',e=>{if(e.persisted&&mode==='orbit')setMode(mode);});
   wire();
   // 只让编辑器监视器跟随窗口，取景和导出都保持相同的 16:9 边界。
   const monitorObserver=new ResizeObserver(([entry])=>{

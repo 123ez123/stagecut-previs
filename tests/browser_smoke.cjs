@@ -120,7 +120,8 @@ async function startBrowser(executable) {
   async function click(selector){
     const literal=JSON.stringify(selector);
     await until('!!document.querySelector('+literal+')','查找 '+selector);
-    const center=await evaluate(`(()=>{const e=document.querySelector(${literal});e.scrollIntoView({block:'nearest',inline:'nearest'});
+    const center=await evaluate(`(async()=>{const e=document.querySelector(${literal});e.scrollIntoView({block:'nearest',inline:'nearest'});
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
       const b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
       if(!b.width||!b.height||!e.contains(document.elementFromPoint(x,y)))throw Error('控件被遮住：'+${literal});return {x,y};})()`);
     for(const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
@@ -164,6 +165,33 @@ async function run(){
   await click('#dropClip');await click('#confirmDrop');assert.equal(await evaluate('stagecut.project.shots.length'),6);
   await click('#undo');assert.equal(await evaluate('stagecut.project.shots.length'),7);
   console.log('通过：主题切换、内置样片、50 毫米焦距、删除确认与撤销。');
+
+  // 右窗应在编辑首尾帧和按住原机位对照期间继续走自己的时钟。
+  await click('[data-tab="quick"]');await click('#orbit');
+  await until("Number(document.querySelector('.loopScreen')?.dataset.frame)>0",'本镜开始独立循环');
+  assert(await evaluate("Math.abs(document.getElementById('screen').clientWidth-document.querySelector('.loopScreen').clientWidth)<3"));
+  await click('.duetControls button:nth-child(2)');
+  const editorFrame=await evaluate("document.getElementById('seek').value");
+  await evaluate("document.getElementById('compareCamera').focus()");
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await until("document.getElementById('compareCamera').getAttribute('aria-pressed')==='true'",'按住原机位');
+  const rightFrame=await evaluate("document.querySelector('.loopScreen').dataset.frame");
+  await until("document.querySelector('.loopScreen').dataset.frame!=="+JSON.stringify(rightFrame),'对照时右侧继续循环');
+  assert.equal(await evaluate("document.getElementById('seek').value"),editorFrame);
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await until("document.getElementById('compareCamera').getAttribute('aria-pressed')==='false'",'释放原机位');
+  await click('.duetControls button:last-child');
+  assert(await evaluate("!document.querySelector('.loopScreen')&&document.getElementById('screen').closest('.viewerWell')!==null"));
+  console.log('通过：等宽双画面、编辑尾帧、按住原机位对照时独立循环、结束后恢复单画面。');
+  await click('[data-camera-kit="low"]');await click('#endKey');await click('#orbit');
+  const eye=await evaluate("(()=>{const c=document.querySelector('#screen canvas:not([hidden])').getBoundingClientRect();return {x:c.x+c.width/2,y:c.y+c.height/2}})()");
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,...eye});
+  for(let j=1;j<=4;j++)await send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:eye.x+8*j,y:eye.y-10*j});
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,x:eye.x+32,y:eye.y-40});
+  assert(await evaluate("(()=>{const c=stagecut.project.shots[stagecut.current].cameras[1];return Number.isFinite(c.orbitFloor)&&c.eye[1]>=c.orbitFloor-.001})()"));
+  await click('.duetControls button:last-child');await click('#undo');await click('#undo');
+  console.log('通过：低机位旋转的镜头高度保留地表间隙，撤销恢复。');
+
 
   // 在两种排镜视图间往返，验证播放帧、真实插入位置、音轨显隐共用同一份状态。
   const original=await evaluate('stagecut.project.shots.map(s=>s.id)');

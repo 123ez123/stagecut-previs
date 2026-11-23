@@ -79,7 +79,7 @@ export function validate(p){
    for(const k of ['holdIn','holdOut'])if(a[k]!==undefined&&(!number(a[k])||a[k]<0||a[k]>=1))fail('人物停留比例 '+s.id);
    if((a.holdIn||0)+(a.holdOut||0)>.95)fail('运动时段太短 '+s.id);
   }
-  for(const d of s.dialogue||[])if(typeof d.text!=='string'||typeof d.speaker!=='string'||(d.clip!==undefined&&(typeof d.clip!=='string'||!Number.isInteger(d.frame)||d.frame<0||!positive(d.samples))))fail('对白 '+s.id);
+  for(const d of s.dialogue||[])if(typeof d.text!=='string'||typeof d.speaker!=='string'||(d.timelineFrame!==undefined&&!Number.isSafeInteger(d.timelineFrame))||(d.clip!==undefined&&(typeof d.clip!=='string'||!Number.isSafeInteger(d.frame)||!positive(d.samples))))fail('对白 '+s.id);
   if(s.cameraPath!=null&&!['直线','曲线','绕主体'].includes(s.cameraPath))fail('机位路线 '+s.id);
   if(s.camRisePct!=null||s.camFallPct!=null){
    const ramps=[s.camRisePct??defaultRampPercent,s.camFallPct??defaultRampPercent];

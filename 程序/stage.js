@@ -1,9 +1,10 @@
+import {applyTracking,cameraRoll} from './camera-kits.js';
 import {pickSceneTarget} from './framing-target.js';
 import {stageSection,stageActor} from './reaction.js';
 import {cameraEye,cameraProgress} from './camera-path.js';
 import * as T from 'three';
 import {createField,fieldFrame} from './energyfield.js';
-import {perform,eventState} from './performance.js';
+import {perform,eventState,isSignalFixture,signalState} from './performance.js';
 import {poseAt} from './posebeats.js';
 import {keySample} from './keytrack.js';
 import {buildCoast,coastFrame} from './coast.js';
@@ -110,7 +111,27 @@ function architecture(set){
    base.userData.fixture=item.id;base.userData.label=item.name;
    const w=item.w,h=item.h,d=item.d,c=/^#[a-f0-9]{6}$/i.test(item.color||'')?item.color:'#98a59d';
    const solid=group(base),broken=group(base);broken.visible=false;base.userData.parts={solid,broken};
-   if(['桌子','椅子'].includes(item.kind)){
+   if(isSignalFixture(item)){
+    // 双面信号头从赛道两侧都可辨认。暗灯保留形状，亮灯独立于场景曝光。
+    const wide=w>h*1.3,headW=wide?w:Math.min(w,h*.78),headH=wide?h:Math.min(h,Math.max(headW*1.6,h*.38));
+    const bodyY=h-headH/2,r=Math.min(wide?headW*.20:headW*.35,wide?headH*.36:headH*.18);
+    if(h>headH)box(solid,'#455159',0,(h-headH)/2,0,headW*.16,h-headH,d*.39);
+    box(solid,'#24323b',0,bodyY,0,headW,headH,d*.62);
+    const lamps=base.userData.lamps={};
+    for(const [state,color,sign] of [['red','#ff302d',1],['green','#14ff72',-1]]){
+     const x=wide?-sign*headW*.24:0,y=wide?bodyY:bodyY+sign*headH*.235;
+     const lit=lamps[state]=group(solid);
+     const key='signal-'+state;
+     if(!materialCache.has(key))materialCache.set(key,new T.MeshBasicMaterial({color,toneMapped:false}));
+     for(const face of [-1,1]){
+      ball(solid,'#364047',x,y,face*d*.31,r,r,d*.13);
+      const lamp=ball(lit,color,x,y,face*d*.36,r*.93,r*.93,d*.12);
+      lamp.material=materialCache.get(key);
+      // 细侧灯给侧拍与过肩机位同样的红绿提示。
+      if(!wide){const edge=box(lit,color,face*headW*.5,y,0,.012,r*.80,d*.36);edge.material=lamp.material;}
+     }
+    }
+   }else if(['桌子','椅子'].includes(item.kind)){
      const top=item.kind==='椅子'?h*.54:h;
      box(solid,c,0,top*.95,0,w,top*.10,d);
      for(const k of [-1,1])for(const j of [-1,1])box(solid,c,k*w*.42,top*.45,j*d*.40,w*.07,top*.9,d*.10);
@@ -223,8 +244,16 @@ export class Stage{
   this.propVariants['信封']=[box(this.prop,'#eee0a7',0,0,0,.22,.14,.018)];
   this.propVariants['光点']=[ball(this.prop,'#ffe082',0,0,0,.08)];
   if(!opts.offscreen){
-   this.orbit=new OrbitControls(this.cam,this.r.domElement);this.orbit.enabled=false;this.orbit.minDistance=.3;this.orbit.maxDistance=40;this.orbit.enableDamping=false;
-   this.orbit.addEventListener('change',()=>{if(this.userOrbit){this.r.render(this.world,this.cam);this.onOrbit?.(this.cameraData());}});
+   this.orbit=new OrbitControls(this.cam,this.r.domElement);this.orbit.enabled=false;this.orbit.minDistance=this.cam.near*2;this.orbit.maxDistance=this.cam.far;this.orbit.enableDamping=false;
+   this.orbit.addEventListener('change',()=>{
+    if(!this.userOrbit)return;
+    // 低机位绕主体旋转时可能瞬间钻入地板，先限制眼点高度，再存入这一端机位。
+    if(Number.isFinite(this.orbitFloor)&&this.cam.position.y<this.orbitFloor){
+     this.cam.position.y=this.orbitFloor;this.cam.lookAt(this.orbit.target);
+    }
+    if(this.currentRoll)this.cam.rotateZ(this.currentRoll);
+    this.r.render(this.world,this.cam);this.onOrbit?.(this.cameraData());
+   });
   }
   this.resize(960,540);
  }
@@ -235,7 +264,7 @@ export class Stage{
  pickFrame(clientX,clientY){
   return pickSceneTarget(this,clientX,clientY);
  }
- cameraData(){return {eye:this.cam.position.toArray(),aim:this.orbit.target.toArray(),fov:this.cam.fov};}
+ cameraData(){return {eye:this.cam.position.toArray(),aim:(this.orbit?.target||this.cameraAim).toArray(),fov:this.cam.fov};}
  prepare(p,shot){
   const set=p.sets.find(v=>v.id===shot.scene);const signature=set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor])+'|'+set.kind+'|'+JSON.stringify(set.blocks||[])+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
   if(signature!==this.sceneSignature){
@@ -284,6 +313,10 @@ export class Stage{
       fixture.userData.animated=true;
     }else if(fixture.userData.animated){
       fixture.position.copy(fixture.userData.origin);fixture.rotation.set(0,fixture.userData.yaw,0);fixture.userData.animated=false;
+    }
+    if(fixture.userData.lamps){
+     const color=signalState(p,shot,fixture.userData.label,t);
+     fixture.userData.lamps.red.visible=color==='red';fixture.userData.lamps.green.visible=color==='green';
     }
     const damaged=eventState(p,shot,fixture.userData.label,t,'损坏');parts.solid.visible=!damaged;parts.broken.visible=damaged;
   }
@@ -440,6 +473,8 @@ export class Stage{
   if(shot.takeWindows)({p,shot,t}=stageSection(p,shot,t,'camera'));
   const [a,b]=shot.cameras;
   const u=cameraProgress(shot,t);
+  this.orbitFloor=u===0?a.orbitFloor:u===1?b.orbitFloor:
+   Number.isFinite(a.orbitFloor)&&Number.isFinite(b.orbitFloor)?mix(a.orbitFloor,b.orbitFloor,u):undefined;
   cameraEye(shot,u,this.cam.position);
   const aim=V(...a.aim).lerp(V(...b.aim),u);
   if(shot.support==='轻手持'||shot.support==='追拍手持'){
@@ -485,10 +520,16 @@ export class Stage{
    }
   }
   const locked=this.actorTarget(shot.lookLock);if(locked)aim.fromArray(locked);
+  applyTracking(this,shot,u,this.cam.position,aim);
+  // 旧镜可能使用强制注视。端点微调在约束之后混合，可还原这一帧的真实构图。
+  if(a.aimTrim||b.aimTrim)aim.add(V(...(a.aimTrim||[0,0,0])).lerp(V(...(b.aimTrim||[0,0,0])),u));
+  this.cameraAim=aim;
   this.cam.fov=mix(a.fov,b.fov,u);this.cam.lookAt(aim);
-  if(rig?.roll&&subject)this.cam.rotateZ(subject.body.rotation.z*rig.roll);
-  if(rig?.fixedRoll)this.cam.rotateZ(rig.fixedRoll);this.cam.updateProjectionMatrix();this.cam.updateMatrixWorld();
   if(this.orbit){const was=this.userOrbit;this.userOrbit=false;this.orbit.target.copy(aim);if(was)this.orbit.update();this.userOrbit=was;}
+  // 轨道控件会重新扶正画面；在它之后施加横滚，导出与编辑时使用同一方向。
+  this.currentRoll=cameraRoll(a,b,u,(rig?.fixedRoll||0)+(rig?.roll&&subject?subject.body.rotation.z*rig.roll:0));
+  if(this.currentRoll)this.cam.rotateZ(this.currentRoll);
+  this.cam.updateProjectionMatrix();this.cam.updateMatrixWorld();
   if(render){this.r.render(this.world,this.cam);this.filmSample=shot.shutter?timeline:null;}
  }
  fixtureView(p,shot){

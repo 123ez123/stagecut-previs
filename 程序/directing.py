@@ -21,7 +21,7 @@ def schemas(obj,seq,enum,S,N):
     fixture=obj(dict(scene=S,name=S,kind=enum(list(CAT['fixtures'])),source=S,x=N,z=N,yaw=N,sizeMeters=seq(N)))
     cast=obj(dict(name=S,profile=enum(list(CAT['profiles'])),colorName=enum(list(CAT['colors']))))
     plan=obj(dict(beats=seq(beat),fixtures=seq(fixture),cast=seq(cast)))
-    event=obj(dict(target=S,kind=enum(['取物','放下','滑动','损坏','靠近']),at=N))
+    event=obj(dict(target=S,kind=enum(['取物','放下','滑动','损坏','靠近','亮红灯','亮绿灯']),at=N))
     line=obj(dict(speaker=S,text=S,pause=N))
     shot=dict(perspective=emotion, rhythm=obj(dict(phase=enum(['建立','等待','抢拍','揭示','余韵']),signal=S,carry=S)),beat=N,alsoCovers=seq(N),viewChoice=enum(['眼睛所见','依附人物','客观交代']),viewSubject=S,scale=enum(['远景','全景','中景','近景','特写']),angle=enum(['平视','俯视','低机位']),cut=S,performance=S,
               support=enum(['平稳','轻手持','追拍手持']),settleSeconds=N,event=seq(event),dialogue=seq(line),reactionDelay=N)
@@ -120,6 +120,9 @@ def apply_outline(project,plan,raw,script):
         fixtures=next(v for v in project['sets'] if v['id']==s['scene']).get('blocks',[])
         known={v['name'] for v in fixtures}
         for event in s['events']:
+            if event['kind'] in ('亮红灯','亮绿灯'):
+                for block in fixtures:
+                    if block['name']==event['target']:block['signal']=True
             if event['target'] not in known:raise ValueError('镜头的互动对象未布置：'+event['target']+'。可用 '+str(known))
     if covered!=set(range(len(plan['beats']))):raise ValueError('有剧本节拍没有进入镜头')
     lines=[line['text'] for s in project['shots'] for line in s['dialogue']]

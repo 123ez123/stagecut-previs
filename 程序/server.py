@@ -158,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:return self.reply({'projects':store.listing(),'legacy':[p.name for p in SAVE.glob('*.json') if '自动恢复' in p.name]})
         if path=='/api/mm-info':return self.reply(dict(model=mm.MODEL,emotions=mm.EMOTIONS,envKey=bool(os.getenv('MINIMAX_API_KEY'))))
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':1,'dialogueTracks':1})
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':1,'dialogueTracks':1,'cameraDesk':2})
         if path.startswith('/api/task/'):return self.reply(tasks.get(path.rsplit('/',1)[-1],{'state':'error','message':'任务已失效'}))
         if path.removeprefix('/api/') in DRAFTS and path.startswith('/api/'):
             f=draft_file(path.split('/')[-1],self.headers.get('X-Draft-Copy',''))

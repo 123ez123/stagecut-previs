@@ -7,8 +7,8 @@ import {cameraEye,cameraProgress} from './camera-path.js';
 
 const clone=structuredClone;
 const mix=(x,y,u)=>x+(y-x)*u;
-const cameraFields=['cameras','camHoldIn','camHoldOut','camRisePct','camFallPct','camEase','camEaseChosen','cameraPath','cameraBend','move','support','trackingId','trackFixture','viewRig','lookLock','shutter'];
-const environmentFields=['events','prop','fixtureKeys','fixtureVisibility','coastCue','fieldCue','lightExit','entryDamage'];
+const cameraFields=['cameras','camHoldIn','camHoldOut','camRisePct','camFallPct','camEase','camEaseChosen','cameraPath','cameraBend','move','support','trackingId','trackFixture','viewRig','lookLock','shutter','cameraLook','cameraFollow','cameraParts'];
+const environmentFields=['events','prop','fixtureKeys','fixtureVisibility','coastCue','fieldCue','lightExit','entryDamage','entrySignals'];
 function pick(obj,fields){return Object.fromEntries(fields.filter(k=>Object.hasOwn(obj,k)).map(k=>[k,obj[k]]));}
 function signature(obj){return JSON.stringify(obj);}
 function atSource(record,u){return mix(record.start,record.end,u)/Math.max(1,record.frames-1);}
@@ -69,13 +69,20 @@ function cutActor(p,s,a,start,count){
 }
 function cameraAt(s,t){
  const u=cameraProgress(s,t),[a,b]=s.cameras;
- return {eye:cameraEye(s,u,new Vector3()).toArray(),aim:a.aim.map((n,i)=>mix(n,b.aim[i],u)),fov:mix(a.fov,b.fov,u)};
+ return {eye:cameraEye(s,u,new Vector3()).toArray(),aim:a.aim.map((n,i)=>mix(n,b.aim[i],u)),fov:mix(a.fov,b.fov,u),...((Number.isFinite(a.roll)||Number.isFinite(b.roll))?{roll:mix(a.roll||0,b.roll||0,u)}:{}),...((a.aimTrim||b.aimTrim)?{aimTrim:[0,1,2].map(i=>mix(a.aimTrim?.[i]||0,b.aimTrim?.[i]||0,u))}:{})};
 }
 function fragment(p,s,from,count){
  const out=clone(s);out.frames=count;out.actions=s.actions.map(a=>cutActor(p,s,a,from,count));
  const end=from+count-1,cam=trim(section(s,'camera'),from,end,s.frames),env=trim(section(s,'scene'),from,end,s.frames);
  const source={...s,...cam.source};
  out.cameras=[cameraAt(source,atSource(cam,0)),cameraAt(source,atSource(cam,1))];
+ for(const field of ['cameraFollow','cameraLook']){
+  const track=source[field];if(!track?.points)continue;
+  out[field]={...clone(track),points:[0,1].map(end=>{
+   const u=cameraProgress(source,atSource(cam,end));
+   return track.points[0].map((v,i)=>mix(v,track.points[1][i],u));
+  })};
+ }
  const first=from/Math.max(1,s.frames-1),last=end/Math.max(1,s.frames-1);
  for(const k of ['events','soundCues'])out[k]=(s[k]||[]).filter(e=>e.at>=first&&e.at<=last).map(e=>({...e,at:(e.at-first)/Math.max(1e-6,last-first)}));
  out.takeWindows={camera:{...cam,source:clone(cam.source),baseline:signature(pick(out,cameraFields))},scene:{...env,source:clone(env.source),baseline:signature(pick(out,environmentFields))}};
@@ -86,11 +93,18 @@ export function splitReaction(p,index,at,listener){
  if(!r || !s.actions.some(a=>a.actor===listener))throw Error('请选择本镜在场的听者');
  if(!Number.isInteger(at)||at<1||at>=s.frames)throw Error('请把播放头放在本镜内的剪点');
  const first=fragment(p,s,0,at),second=fragment(p,s,at,s.frames-at);
- const offset=p.shots.slice(0,index).reduce((n,v)=>n+v.frames,0);
- first.dialogue=(s.dialogue||[]).map(line=>({...line,timelineFrame:line.timelineFrame??offset+(line.frame||0)}));
- second.dialogue=[];second.id='S-'+crypto.randomUUID().slice(0,8);second.focus=listener;
+ first.dialogue=[];second.dialogue=[];
+ // 开口后切到反应镜，同一句继续属于前镜。剪点后才开口的对白随新镜头移动。
+ for(const original of s.dialogue||[]){
+  const line={...original};
+  if(Number.isInteger(line.timelineFrame)){first.dialogue.push(line);continue;}
+  line.manualFrame=true;
+  if((line.frame||0)>=at){line.frame-=at;second.dialogue.push(line);}
+  else{first.dialogue.push(line);}
+ }
+ second.id='S-'+crypto.randomUUID().slice(0,8);second.focus=listener;
  second.name=r.name+'的反应';second.intent='看'+r.name+'听到这一句时的反应';second.move='固定';second.support='平稳';second.lens=second.scale='近景';
- for(const k of ['viewRig','trackingId','trackFixture','fixtureFocus','requiredOnScreen','cameraBend','camHoldIn','camHoldOut','shutter','directorCard'])delete second[k];
+ for(const k of ['cameraFollow','cameraLook','cameraParts','viewRig','trackingId','trackFixture','fixtureFocus','requiredOnScreen','cameraBend','camHoldIn','camHoldOut','shutter','directorCard'])delete second[k];
  second.cameraPath='直线';delete second.takeWindows.camera;
  return [first,second];
 }
