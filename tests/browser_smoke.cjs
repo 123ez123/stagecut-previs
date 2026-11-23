@@ -224,6 +224,16 @@ async function run(){
   assert.equal(await evaluate('document.documentElement.dataset.theme'),'云白');
   await click('#examples');await click('[data-example="8"]');
   await until("stagecut.project.title==='过闸' && document.querySelectorAll('#rail .clip').length===7",'内置样片');
+  await click('[data-tab="speed"]');
+  assert(await evaluate("!!document.querySelector('#speedSubject') && !!document.querySelector('#cameraSeconds') && !!document.querySelector('#camEase')"));
+  const originalShot=await evaluate("stagecut.project.shots[stagecut.current]");
+  const newEase=originalShot.camEase==='渐快'?'渐慢':'渐快';
+  await evaluate("const ease=document.getElementById('camEase');ease.value="+JSON.stringify(newEase)+";ease.dispatchEvent(new Event('change',{bubbles:true}));");
+  const updatedShot=await evaluate("stagecut.project.shots[stagecut.current]");
+  assert.equal(updatedShot.camEase,newEase);assert.equal(updatedShot.frames,originalShot.frames);
+  assert.deepEqual(updatedShot.cameras,originalShot.cameras);assert.deepEqual(updatedShot.dialogue,originalShot.dialogue);
+  await click('#undo');assert.deepEqual(await evaluate("stagecut.project.shots[stagecut.current]"),originalShot);
+  console.log('通过：速度页调整运镜曲线，首尾机位、镜长和台词剪点保留，撤销可恢复。');
   await click('[data-tab="shot"]');await click('[data-mm="50"]');
   assert(Math.abs(await evaluate("Number(document.getElementById('focal').value)")-50)<.1);
   await click('#dropClip');await until("document.activeElement.id==='cancelDrop'");
