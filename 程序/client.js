@@ -1,3 +1,4 @@
+import {runMeter,taskMarkup,pollTask} from './task-progress.js';
 import {outlineProgress,outlineSignature,watchOutline} from './outline-progress.js';
 import {renderSpeedInspector} from './speed-inspector.js';
 import {isSignalTransfer} from './signal-transfer.js';
@@ -68,6 +69,7 @@ function bindHex(id,target,current){
 const select=(name,id,html)=>'<label>'+name+'<select id="'+id+'">'+html+'</select></label>';
 const button=(id,text)=>'<button id="'+id+'">'+text+'</button>';
 let draftRevision=null, projectMeta=null, restoredView=null, outlinePatch=null;
+let durableRehearsal=false, recoverRehearsal=null;
 function samePlan(a,b){return a===b||JSON.stringify(a??null)===JSON.stringify(b??null);}
 function acceptOutlinePatch(previous,plan){
  if(!samePlan(p.planDraft,previous))return;
@@ -153,7 +155,7 @@ function showPage(name,writeHistory=true){
    $('rulesInput').value=p.settingsDraft??p.settings??'';
   }
   breakdown();
-  if(document.body.dataset.ready)void findOutline();
+  if(document.body.dataset.ready)void recoverJobs();
  }else if(name==='review')review();else draw();
 }
 function dialog(title,html,locked=false){$('dlgTitle').textContent=title;$('dlgBody').innerHTML=html;$('dismiss').hidden=locked;if(!$('dialog').open)$('dialog').showModal();}
@@ -333,6 +335,11 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
   plan?'剧本或设定已有更新，重新生成导演单后即可排演。':
   hasScript?(p.script?.trim()===$('scriptInput').value.trim()&&!awaitingRehearsal()?'点已排演镜头进入拍摄，也可从剧本生成导演单。':'剧本已就绪，可生成导演单。'):'粘贴场次、动作和对白后生成导演单。';
 }
+async function recoverJobs(){
+ if(busy)return;
+ if(durableRehearsal&&inEpisode&&recoverRehearsal&&await recoverRehearsal())return;
+ if(page==='script')await findOutline();
+}
 function directorSheet(){
  const active=currentPlan(),plan=active||p.planDraft?.outline,host=$('planSheet');
  updateDirectorActions(active,plan);
@@ -407,8 +414,9 @@ function refitRoleVoice(role){
   const staged=[];let fallback=false;
   for(const {s,lines} of shots){
    const dialogue=lines.map(l=>({...l,replaceLocalVoice:true,manualFrame:true}));
+   taskStep('正在提交 '+s.id+' 的对白',{completed:staged.length,total:count,unit:'句'});
    const {job}=await api('voice',{shot:{id:s.id,frames:s.frames,tempo:s.tempo,dialogue},roles:referenceCast(),title:p.title,script:p.script});
-   const result=await poll(job,'正在替换 '+s.id);
+   const result=await poll(job,'正在替换 '+s.id,{completed:staged.length,total:count,unit:'句',offset:staged.length});
    lines.forEach((line,i)=>{
     const revised=result.dialogue[i];
     if(revised.voiceProvider==='espeak'&&role.referenceVoice!=='espeak')fallback=true;
@@ -418,7 +426,7 @@ function refitRoleVoice(role){
   }
   // 等全部成功才一次性换音。中途出错可以重试，撤销一次即可回到原配音。
   snapshot();for(const [line,revised] of staged)Object.assign(line,revised);
-  modified(false,false);redraw();status('已替换 '+count+' 句'+(fallback?' · 本机使用 eSpeak 备用音色':''));
+  modified(false,false);redraw();await saveTaskEdits();status('已替换 '+count+' 句'+(fallback?' · 本机使用 eSpeak 备用音色':''));
  });
 }
 function cartoonPerformance(host,a){
@@ -652,7 +660,7 @@ function compositionPanel(s,host){
  }
  $('draftVoice').onclick=()=>{const lines=readLines();if(!lines)return;edit(()=>{let at=0;for(const l of lines){l.frame??=at;at=l.frame+Math.max(6,Math.round(l.text.length*4));}s.dialogue=lines;},{visual:false,retime:false});};
  $('makeVoice').onclick=()=>{const lines=readLines();if(!lines)return;
- working('合成参考对白',async()=>{const {job}=await api('voice',{shot:{...s,dialogue:lines},roles:referenceCast(),title:p.title,script:p.script});const result=await poll(job,'合成参考对白');snapshot();s.dialogue=result.dialogue;s.frames=result.frames;modified();redraw();});};
+ working('合成参考对白',async()=>{const {job}=await api('voice',{shot:{...s,dialogue:lines},roles:referenceCast(),title:p.title,script:p.script});const result=await poll(job,'合成参考对白');snapshot();s.dialogue=result.dialogue;s.frames=result.frames;modified();redraw();await saveTaskEdits();status('参考对白已保存。');});};
 }
 function interactionPanel(s,host){
  const blocks=set().blocks||[];if(!blocks.length)return;
@@ -932,7 +940,7 @@ function inspector(){
    $('applyRule').onclick=()=>{const rule=r.rule.trim();if(!rule)return status('先写下这个角色的设定。');working('应用全片角色设定',async()=>{
     const {job}=await api('global',{project:{roles:p.roles,shots:p.shots},role:r.id,rule});const result=await poll(job,'正在核对角色出场镜头');
     snapshot();Object.assign(r,{height:result.height,float:result.floating,lift:result.lift});for(const u of result.updates){const a=p.shots.find(s=>s.id===u.id).actions.find(a=>a.actor===r.id);a.action=u.action;a.speed=u.speed;a.start[2]=u.startYaw;a.end[2]=u.endYaw;}
-    r.ruleNotes=result.notes;modified();redraw();status('已更新 '+result.updates.length+' 个出场镜头。'+result.notes);});};
+    r.ruleNotes=result.notes;modified();redraw();await saveTaskEdits();status('已更新 '+result.updates.length+' 个出场镜头。'+result.notes);});};
    $('addRole').onclick=()=>{dialog('新建全局角色',field('角色名','newName','')+button('addNew','创建'));$('addNew').onclick=()=>{const name=$('newName').value.trim();if(!name||p.roles.some(r=>r.name===name))return status('请输入不重复的角色名。');closeDialog();edit(()=>{who=crypto.randomUUID();p.roles.push({id:who,name,height:1.68,float:false,lift:.5,color:Object.values(catalog.colors).find(c=>!p.roles.some(r=>r.color===c))||('#'+Math.floor(Math.random()*0xffffff).toString(16).padStart(6,'0')),rule:''});});};};
  }else if(tab==='set'){
    const scene=set(),assets=scene.assets||[];if(!assets.some(a=>a.id===selectedAsset))selectedAsset=assets[0]?.id;
@@ -1026,6 +1034,9 @@ function showOutlineLookup(input,error){
  const box=document.createElement('div');box.className='outlineProgress';box.dataset.lookup='true';
  const title=document.createElement('strong');title.setAttribute('role',error?'alert':'status');
  title.textContent=error?'暂时无法确认原拆镜任务':'正在查询原拆镜任务…';box.append(title);
+ if(!error){
+  const bar=document.createElement('progress');bar.setAttribute('aria-label','正在查询原拆镜任务');box.append(bar);
+ }
  if(error){
   const note=document.createElement('p');note.textContent='可以继续查看剧本和已有导演单。连接恢复后，请重新查询原任务。';
   const retry=document.createElement('button');retry.id='retryOutline';retry.type='button';retry.textContent='重新查询原任务';
@@ -1181,16 +1192,23 @@ async function runOutline(input,mode='watch'){
  }
 }
 
-async function poll(job,label){
- let n=0;for(;;){const state=await api('task/'+job);if(state.state==='done')return state.value;if(state.state==='error')throw Error(state.message);
-  const info=$('taskTime');if(info)info.textContent=(state.message||label)+' · '+n+' 秒';await sleep(1000);n++;}
+let activeTaskMeter=null;
+function taskStep(text,progress={}){activeTaskMeter?.update(text,progress);}
+async function saveTaskEdits(){
+ taskStep('正在保存本次修改…');
+ await saveNow();
 }
-function progress(title,msg){dialog(title,'<p id="taskTime">'+esc(msg)+'</p><progress></progress>',true);}
+function poll(job,label,base){return pollTask(api,job,label,activeTaskMeter,base);}
+function startProgress(title,msg,extra=''){
+ dialog(title,taskMarkup+extra,true);
+ activeTaskMeter=runMeter($('dlgBody'));taskStep(msg);
+}
+function stopProgress(){activeTaskMeter?.stop();activeTaskMeter=null;}
 async function working(title,fn){
- if(busy)return;pause();busy=true;thumbToken++;progress(title,'正在处理…');
+ if(busy)return;pause();busy=true;thumbToken++;startProgress(title,'正在准备'+title+'…');
  try{await fn();closeDialog();}
- catch(e){dialog('操作未完成','<p>'+esc(e.message)+'</p>');status(e.message);}
- finally{busy=false;scheduleThumbs();}
+ catch(e){dialog('操作未完成','<p role="alert">'+esc(e.message)+'</p>');status(e.message);}
+ finally{stopProgress();busy=false;scheduleThumbs();}
 }
 function connectCandidate(project,index){
  // 只回写本镜。相邻镜的站位、道具和机位作为接点证据，导演先前的编辑继续保留。
@@ -1241,7 +1259,7 @@ function oneDialog(kind,i){
  dialog(name,'<p class="hint">前镜 · '+esc(label(ctx.prev))+'<br>后镜 · '+esc(label(ctx.next))+'</p><label>这一镜需要怎么拍？<textarea id="instruction" rows="3" placeholder="例如，插入浮光的反应近景，接住上一镜视线，再切回信使。"></textarea></label><div class="row"><button id="askOne" class="lime">用 AI '+(kind==='insert'?'插入':'修改')+'</button>'+(kind==='insert'?button('blankOne','手动插入承接镜'):'')+'</div>');
  $('askOne').onclick=()=>{const instruction=$('instruction').value.trim();if(!instruction){$('instruction').focus();return;}
   working(name,async()=>{const {job}=await api('revise',{project:aiProject(),...directorContext(ctx),instruction,photo:await contextImage(ctx)});const candidate=await poll(job,'正在核对前后镜与全局设定');
-   const test=clone(p);test.shots.splice(i,kind==='revise'?1:0,candidate);connectCandidate(test,i);if(kind==='revise')installRevised(p.shots[i],test,i,'单镜返修');else{conform(test,{onlyShot:test.shots[i],bindDirectorWindows:true});validate(test);}snapshot();p=test;idx=i;frame=0;key=0;who=shot().focus;modified(true,false);redraw();status('已更新 '+candidate.id+'，相邻镜头保持原有修改。');});};
+   const test=clone(p);test.shots.splice(i,kind==='revise'?1:0,candidate);connectCandidate(test,i);if(kind==='revise')installRevised(p.shots[i],test,i,'单镜返修');else{conform(test,{onlyShot:test.shots[i],bindDirectorWindows:true});validate(test);}snapshot();p=test;idx=i;frame=0;key=0;who=shot().focus;modified(true,false);redraw();await saveTaskEdits();status('已更新 '+candidate.id+'，相邻镜头保持原有修改。');});};
  if($('blankOne'))$('blankOne').onclick=()=>{closeDialog();insertContinuation(i);};
 }
 function insertContinuation(i){
@@ -1287,14 +1305,18 @@ async function reviewSignature(project){
  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
 }
+function clearanceProgress(id,frame,completed,total){
+ taskStep('逐帧检查穿模',{completed,total,unit:'帧',detail:id+' · 第 '+(frame+1)+' 帧'});
+}
 async function verifyProduction(full=false,scope=p.shots){
  const signature=await reviewSignature(p);
  const sameVisual=p.visualReview?.signature===signature;
  const signed=p.reviewSignoffsFor===signature?p.reviewSignoffs:{};
  if(full&&lastClearance?.signature!==signature){
-  const data=await scanClearance(p,thumbStage,p.shots,(id,frame)=>{const el=$('taskTime');if(el)el.textContent=id+' · 查看第 '+(frame+1)+' 帧';});
+  const data=await scanClearance(p,thumbStage,p.shots,clearanceProgress);
   lastClearance={signature,data};
  }
+ taskStep('正在汇总机位、动作与剪点检查…');
  issues=inspect(p,thumbStage);
  const c=lastClearance?.signature===signature&&scope===p.shots?lastClearance.data:null;
  const report=buildProductionReport({...p,visualReview:sameVisual?p.visualReview:null,reviewSignoffs:signed},issues,c,metricAudit,scope);
@@ -1391,6 +1413,7 @@ function keyFramesForReview(s){
  return (at!=null?[at-.15,at-.02,at+.08,at+.19]:[.15,.34,.68,.87]).map(t=>Math.round(Math.max(0,Math.min(1,t))*(s.frames-1)));
 }
 async function auditVisual(){
+ taskStep('正在采样镜头画面',{completed:0,total:p.shots.length,unit:'镜'});
  const packets=[];const off=new Stage(document.createElement('div'),{offscreen:true});off.resize(280,158);
  try{for(let begin=0;begin<p.shots.length;begin+=4){
    const batch=p.shots.slice(begin,begin+4),sheet=document.createElement('canvas');sheet.width=1400;sheet.height=batch.length*183;const g=sheet.getContext('2d');g.fillStyle='#182020';g.fillRect(0,0,sheet.width,sheet.height);
@@ -1408,15 +1431,18 @@ async function auditVisual(){
     }
    }
    packets.push({detail:detail.toDataURL('image/jpeg',.85),image:sheet.toDataURL('image/jpeg',.82),shots:batch.map(s=>({id:s.id,name:s.name,emotion:s.emotion,intent:s.intent,entry:s.entry,exit:s.exit,source:s.source,lens:s.lens,camera:s.move,frames:s.frames,prop:s.prop,director:s.directorCard?.previs,metric:metricAudit(p,s),pose:s.actions.map(a=>({actor:a.actor,yaw:[a.start[2],a.end[2]],lean:a.lean,look:a.look,reactionDelay:a.reactionDelay,poseCues:a.poseCues})),cast:s.actions.map(a=>{const r=p.roles.find(v=>v.id===a.actor);const plan=motion(p,s,a);return {name:r.name,rule:r.rule,floating:r.float,height:r.height,action:a.action,routeMeters:plan.distance,peakMps:plan.peak,movingSeconds:plan.time};})}))});
-   $('taskTime').textContent='采样 '+Math.min(begin+4,p.shots.length)+' / '+p.shots.length+' 镜';await sleep(0);
+   taskStep('正在采样镜头画面',{completed:begin+batch.length,total:p.shots.length,unit:'镜'});await sleep(0);
  }}finally{off.dispose();}
- const {job}=await api('visual',{packets});const rows=await poll(job,'AI 正在核对各镜实际画面');snapshot();p.visualReview={rows,stale:false,version:reviewVersion,signature:await reviewSignature(p)};productionReport=null;rev++;saveSoon();issues=inspect(p,thumbStage);review();status('画面审核完成，返修项可直接送入单镜修改。');
+ taskStep('正在提交取样画面供 AI 复核…');const {job}=await api('visual',{packets});const rows=await poll(job,'AI 正在核对各镜实际画面');snapshot();p.visualReview={rows,stale:false,version:reviewVersion,signature:await reviewSignature(p)};productionReport=null;rev++;await saveTaskEdits();issues=inspect(p,thumbStage);review();status('画面审核完成，返修项可直接送入单镜修改。');
 }
 async function repairReviewedShots(){
    if(p.visualReview?.version!==reviewVersion||p.visualReview?.signature!==await reviewSignature(p)||p.visualReview.stale||p.visualReview.rows.length!==p.shots.length)await auditVisual();
    for(let round=1;round<=3;round++){
     const severe=p.visualReview.rows.filter(row=>row.result==='返修');if(!severe.length){status('本轮画面审片没有标为返修的镜头；建议和人工记录可在列表中查看。');return;}
-    for(const row of severe){const i=p.shots.findIndex(s=>s.id===row.id);if(i<0)continue;
+    for(const [index,row] of severe.entries()){const i=p.shots.findIndex(s=>s.id===row.id);if(i<0)continue;
+      const progress={completed:index,total:severe.length,unit:'镜'};
+      const label='第 '+round+' 轮返修 · '+row.id;
+      taskStep(label,progress);
       const ctx=contextAround('revise',i);let candidate=null,aiBlocking=false;
       // 已确认主体出画时先按站位重建本镜机位，只动摄影机。取景仍异常才要求 AI 重新调度。
       const frameProblems=list=>list.filter(n=>n.id===row.id&&['构图','遮挡','道具构图'].includes(n.level)).length;
@@ -1427,7 +1453,7 @@ async function repairReviewedShots(){
         if(frameProblems(inspect(test,thumbStage))<previousCount){candidate=s;candidate.repairNote='参考角色站位重建机位；已对照前后镜画面审片意见。';}
       }
       if(!candidate){aiBlocking=true;const {job}=await api('revise',{project:aiProject(),...directorContext(ctx),instruction:row.fix,photo:await contextImage(ctx)});
-        candidate=await poll(job,'第 '+round+' 轮返修 '+row.id);}
+        candidate=await poll(job,label,progress);}
       const test=clone(p);test.shots[i]=candidate;connectCandidate(test,i);installRevised(p.shots[i],test,i,'审片返修 · '+round,aiBlocking);snapshot();p=test;modified(true,false);
     }
     redraw();await auditVisual();
@@ -1444,25 +1470,30 @@ async function exportFilm(single=false){
  for(const s of project.shots){if(isSignalTransfer(p,s))s.communicationSignal=true;else delete s.communicationSignal;}
  const observations={},speeds={},sound=acousticTimeline(p);
  const total=project.shots.reduce((v,s)=>v+s.frames,0);
- dialog('导出调度参考','<p id="exportInfo">准备渲染…</p><progress id="progress" max="'+total+'" value="0"></progress><p class="hint">每镜生成干净 MP4 和中文提示词，同时保留达芬奇 XML 与 MOV。</p><button id="cancelExport">取消本次导出</button>',true);
+ startProgress('导出调度参考','正在准备渲染…','<p class="hint">每镜生成干净 MP4 和中文提示词，同时保留达芬奇 XML 与 MOV。</p><button id="cancelExport">取消本次导出</button>');
  $('cancelExport').onclick=()=>{abortExport=true;$('cancelExport').disabled=true;};
  try{
   // 单镜输出仍使用整片的前后速度条件；单镜工程把接缝速度存成数值。
   project.productionReview=await verifyProduction(false,single===true?[p.shots[idx]]:p.shots);
+  taskStep('正在建立导出任务…');
   const job=await api('begin',project);id=job.id;rend=new Stage(document.createElement('div'),{offscreen:true});rend.resize(1280,720);
   for(let i=0;i<project.shots.length;i++){
    const s=project.shots[i],audio=sound[single===true?idx:i];
+   const shotLabel='第 '+(i+1)+' / '+project.shots.length+' 镜 · '+s.name;
+   taskStep('正在写入本镜音轨',{completed:0,total:s.frames,unit:'帧',detail:shotLabel});
    for(let at=0;at<s.frames;at+=96){
     if(abortExport)throw Error('已取消本次导出。');
     const wave=renderBed(audio,at,Math.min(96,s.frames-at)),pcm=Int16Array.from(wave,v=>Math.round(v*32767));
     const resp=await fetch('/api/bed/'+id+'/'+i+'/'+at,{method:'POST',headers:{'X-Studio-Token':token},body:pcm.buffer});if(!resp.ok)throw Error((await resp.json()).error);
+    taskStep('正在写入本镜音轨',{completed:Math.min(s.frames,at+96),total:s.frames,unit:'帧',detail:shotLabel});
    }
    speeds[s.id]=Object.fromEntries(s.actions.map(a=>{const m=motion(project,s,a);return [a.actor,{distance:m.distance,time:m.time,peak:m.peak,begin:m.begin,entry:m.entry,label:m.label}];}));rend.prepare(project,s);await rend.ready;
    if(job.cached?.[i]&&!abortExport&&(await api('reuse',{id,index:i})).reused){
     // 即使复用像素，仍按当前工程重算屏幕位置、对白和交接词。
     observations[s.id]=[0,Math.floor(s.frames/2),s.frames-1].map(f=>{rend.at(project,s,f/Math.max(1,s.frames-1),false);return Object.fromEntries(s.actions.map(a=>[a.actor,rend.project(a.actor,.72)]));});
-    done+=s.frames;$('progress').value=done;$('exportInfo').textContent='复用已渲染镜头 '+(i+1)+' / '+project.shots.length;await sleep(0);continue;
+    done+=s.frames;taskStep('已复用本镜画面',{completed:done,total,unit:'帧',detail:shotLabel});await sleep(0);continue;
    }
+   taskStep('正在渲染画面',{completed:done,total,unit:'帧',detail:shotLabel});
    for(let start=0;start<s.frames;start+=8){
     if(abortExport)throw Error('已取消本次导出。');
     const parts=[];const count=Math.min(8,s.frames-start);
@@ -1473,14 +1504,16 @@ async function exportFilm(single=false){
       }
       const blob=await rend.jpg();const header=new DataView(new ArrayBuffer(4));header.setUint32(0,blob.size);parts.push(header.buffer,blob);}
     const res=await fetch('/api/frames/'+id+'/'+i+'/'+start,{method:'POST',headers:{'X-Studio-Token':token},body:new Blob(parts)});if(!res.ok)throw Error((await res.json()).error);
-    done+=count;$('progress').value=done;$('exportInfo').textContent='镜头 '+(i+1)+' / '+project.shots.length+'　'+s.name+'　'+Math.round(done/total*100)+'%';await sleep(0);
+    done+=count;taskStep('正在渲染画面',{completed:done,total,unit:'帧',detail:shotLabel});await sleep(0);
    }
   }
   if(abortExport)throw Error('已取消本次导出。');
+  $('cancelExport').disabled=true;
+  taskStep('正在合成预览视频并写入时间线…',{detail:'已渲染 '+total+' 帧画面'});
   const res=await api('finish',{id,observations,speeds});id=null;lastOut=res.path;
   dialog('参考包已导出',(res.preview?'<video id="finalPlayback" controls playsinline preload="metadata" style="width:100%;max-height:54vh;background:#111" src="'+esc(res.preview)+'"></video>':'')+'<p>'+project.shots.length+' 段视频 · '+total+ ' 帧 · 24 fps</p><p>'+esc(project.productionReview.accepted?'六项复核通过':'工作预览 · '+project.productionReview.open+' 项待复核')+'</p><p class="hint">'+esc(res.path)+'</p><p>用「Seedance参考」里的 MP4 和同名提示词，也可配合定妆图、场景图。全片可播放「全片预览.mp4」。</p><p>在达芬奇「文件 → 导入 → 时间线」选择时间线.xml。</p><div class="row">'+button('reveal','在访达中显示')+'</div>');$('reveal').onclick=()=>api('reveal',{path:res.path});status('导出完成。');
  }catch(e){if(id)await api('abort',{id}).catch(()=>{});dialog('导出结束','<p>'+esc(e.message)+'</p>');status(e.message);}
- finally{rend?.dispose();busy=false;scheduleThumbs();}
+ finally{stopProgress();rend?.dispose();busy=false;scheduleThumbs();}
 }
 async function sceneLibrary(){
  const refs=[];for(const set of p.sets.filter(s=>s.assets.length||s.blocks?.length)){
@@ -1652,7 +1685,7 @@ function wire(){
  };
  $('visual').onclick=()=>working('AI 看画面审片',auditVisual);
  $('clearance').onclick=()=>working('正在逐帧查穿模',async()=>{
-  const q=await scanClearance(p,thumbStage,p.shots,(id,f)=>{const n=$('taskTime');if(n)n.textContent=id+' · 第 '+(f+1)+' 帧';});
+  const q=await scanClearance(p,thumbStage,p.shots,clearanceProgress);
   const box=$('clearRows');box.innerHTML='<h3>穿模复核</h3><p class="hint">'+q.frames+' 帧 · '+q.rows.length+' 段疑似相交。检查人物头身、地面、模型表面及机位。'+esc(q.uncovered.join('、'))+(q.uncovered.length?'需画面复查。':'')+'</p>';
   if(Object.keys(q.sandContacts).length){const info=document.createElement('p');info.className='hint';info.textContent='剧情入沙深度 · '+Object.entries(q.sandContacts).map(([name,m])=>name+' '+Math.round(m*100)+' 厘米').join(' / ');box.append(info);}
   for(const row of q.rows){const b=document.createElement('button');b.textContent=row.id+' · '+(row.start+1)+'–'+(row.end+1)+' 帧 · '+row.label;b.onclick=()=>{choose(p.shots.findIndex(s=>s.id===row.id),true);frame=row.start;draw();};box.append(b);}
@@ -1665,14 +1698,28 @@ function wire(){
  });
  for(const id of ['scriptInput','rulesInput'])$(id).oninput=()=>{$('scriptInput').dataset.dirty='yes';p.scriptDraft=$('scriptInput').value;p.settingsDraft=$('rulesInput').value;detachChangedOutline();rev++;saveSoon();directorSheet();};
  $('planShots').onclick=()=>runOutline(inputForOutline());
- function split(manual){
+ function split(manual,existingJob=null){
   const script=$('scriptInput').value.trim(),settings=projectSettings($('rulesInput').value.trim());if(!script)return status('请输入剧本。');
-  working(manual?'逐行建镜':'按导演单排演',async()=>{
-   const library=manual?[]:await sceneLibrary(),plan=currentPlan();
+  return working(manual?'逐行建镜':'按导演单排演',async()=>{
+   const persistent=durableRehearsal&&inEpisode&&!manual,plan=currentPlan();
    if(!manual&&!plan)throw Error('请先生成导演单');
-   const {job}=await api('split',{script,settings,manual,library,project:projectId,
-    localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan});
+   let job=existingJob;
+   if(!job){
+    if(persistent)await saveNow();
+    const library=manual?[]:await sceneLibrary();
+    ({job}=await api('split',{script,settings,manual,library,project:projectId,episode:persistent?episodeId:undefined,
+     localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan}));
+   }
+   // 模型已接单、剧本已保存，此时离开作品也不会取消排演；重新进入会接回同一任务。
+   let background;
+   if(persistent){
+    background=document.createElement('a');background.className='taskBackground';
+    background.href='/?project='+encodeURIComponent(projectId);
+    background.textContent='返回项目，后台继续排演';
+    $('dlgBody').append(background);
+   }
    const fresh=validate(await poll(job,manual?'正在逐行建镜':'正在按导演单安排人物和机位'));
+   background?.remove();
    for(const set of fresh.sets){
     const ref=p.sets.find(v=>v.name.trim()===set.name.trim()&&(v.assets.length||v.blocks?.length));
     if(ref){
@@ -1682,17 +1729,46 @@ function wire(){
     }
    }
    if(!manual){
-    $('taskTime').textContent='已排演 '+fresh.shots.length+' 镜，正在检查取景与镜头衔接…';
+    taskStep('正在检查取景与镜头衔接',{completed:0,total:fresh.shots.length,unit:'镜'});
     fresh.planDraft=clone(p.planDraft);bridgeCuts(fresh);conform(fresh,{recordInitial:true,bindDirectorWindows:true});
-    fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true});
+    fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true,onProgress:(completed,total,id)=>taskStep('正在检查取景与镜头衔接',{completed,total,unit:'镜',detail:'当前镜头 '+id})});
    }
    if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}
-   $('taskTime').textContent='正在保存排演后的镜头…';
-   loadProject(fresh,'生成时');await saveNow();showPage('script');
+   taskStep('正在保存排演后的镜头…');
+   if(persistent){
+    // 模型交回的镜头和浏览器实算的取景检查一起提交。后台对照启动时的作品，防止覆盖其他窗口的编辑。
+    fresh.rehearsalJob=job;
+    let saved;
+    const payload={job,project:projectId,episode:episodeId,data:fresh};
+    // 回执可能在工程已经写好后丢失。只按原任务号核对保存结果，避免重新向 AI 提交排演。
+    for(let attempt=1;!saved;attempt++){
+     try{saved=await api('rehearsal-commit',payload,AbortSignal.timeout(20000));}
+     catch(e){
+      if(!(e instanceof TypeError||e.name==='TimeoutError'))throw e;
+      if(attempt>=4)throw Error('暂时无法确认工程是否已保存。排演结果已存入后台记录，重新打开本作品即可接回。');
+      taskStep('排演已完成，正在重新确认保存结果',{detail:'等待本机工作台回应 · 第 '+attempt+' 次重连'});
+      await new Promise(resolve=>setTimeout(resolve,attempt*1000));
+     }
+    }
+    draftRevision=saved.revision;
+    loadProject(saved.data||fresh,'生成时');clearTimeout(autoTimer);$('saved').textContent='已自动保存';
+   }else{loadProject(fresh,'生成时');await saveNow();}
+   showPage('script');
    const pending=fresh.shots.flatMap(v=>v.dialogue||[]).filter(l=>l.voicePending);
    status('已保存 '+fresh.shots.length+' 个排演镜头。'+(pending.length?pending.length+' 句对白待配。'+pending[0].voicePending:'点「排镜头」查看画面。'));
   });
  }
+ recoverRehearsal=async()=>{
+  if(busy||!currentPlan()||$('dialog').open)return false;
+  const generation=rev;
+  try{
+   const found=await api('rehearsal-current',{project:projectId,episode:episodeId},AbortSignal.timeout(8000));
+   if(!found.job||busy||generation!==rev||$('dialog').open)return false;
+   if(found.state==='error'){status('上次排演未完成。'+found.message);return false;}
+   if(found.job===p.rehearsalJob)return false;
+   await split(false,found.job);return true;
+  }catch{status('暂时无法查询上次排演。重新打开作品后会再查，导演单仍可查看。');return false;}
+ };
  $('split').onclick=()=>split(false);$('manual').onclick=()=>split(true);
  $('assetFile').onchange=async()=>{
   const f=$('assetFile').files[0];$('assetFile').value='';if(!f)return;
@@ -1752,7 +1828,7 @@ function upgradeLook(data,baselineOrigin='本次调整前'){
 function loadProject(data,baselineOrigin){returnShotId=null;$('backToFinding').hidden=true;$('findShot').value='';$('clearRows').replaceChildren();data=upgradeLook(data,baselineOrigin);pause();if(p)snapshot();p=data;idx=frame=key=0;tab='quick';who=p.shots[0].focus;issues=null;delete $('scriptInput').dataset.dirty;$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings??'';setMode('navigate');modified(false);redraw();}
 async function boot(){
  try{changeTheme(localStorage.getItem('stagecut-theme'));
-  const info=await api('info');token=info.token;reviewBuild=info.reviewBuild||'';
+  const info=await api('info');token=info.token;reviewBuild=info.reviewBuild||'';durableRehearsal=info.taskProgress>=1;
   const openSettings=createConnectionSettings(api,()=>{
    if(libraryHome)window.open('/minimax','_blank','noopener');
    else $('miniVoice').click();
@@ -1812,7 +1888,7 @@ async function boot(){
   showPage(pageFromUrl(),false);
   window.addEventListener('popstate',()=>showPage(pageFromUrl(),false));
   redraw();if(requested>=0){activeCard();revealClip();}$('saved').textContent=draft?'已恢复工程':'示例工程';status('本机工作台已就绪');
-  document.body.dataset.ready='true';if(requestedSettings)openSettings();else if(page==='script')void findOutline();stage.ready.then(draw).catch(e=>status(e.message));
+  document.body.dataset.ready='true';if(requestedSettings)openSettings();else void recoverJobs();stage.ready.then(draw).catch(e=>status(e.message));
  }catch(e){status('启动失败：'+e.message);console.error(e);}
 }
 // 提供只读检查快照，供交付时核对时间线和取样画面。

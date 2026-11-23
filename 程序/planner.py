@@ -3,6 +3,8 @@ from directing import frame_open_window
 from rider_binding import bind_riders
 from previs_rules import DIMENSIONS,DIRECTION,plan_schema,validate_plan
 from director_sheet import METHOD,NOTES, sheet_schema, complete_legacy_cards, build_cards, check_cards, shoot_groups, apply_cards, review_cards
+from task_progress import RehearsalProgress
+from functools import partial
 from director_sheet import preview_text
 from directing import evidence_text, resolve_source, resolve_events, schemas, validate_outline, apply_outline, shot_fields, camera_stage, finish_layout
 import hashlib, json, math, os, re, shutil, subprocess, tempfile, threading
@@ -146,6 +148,14 @@ def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeou
                 notify('retrying',f'第 {attempt+1} 次回复未通过校验，准备第 {attempt+2} 次请求')
                 prompt+='\n上一稿未通过数据检查：'+message+'。请修正后返回完整结果。上一稿：'+reply
 
+def stage_request(report,phase,text,**counts):
+    if not report:return ask_codex
+    def forward(event):
+        report(dict(phase=phase,text=text,**counts,**event))
+    forward(dict(state='working',detail='正在准备本次请求'))
+    return partial(ask_codex,progress_event=forward)
+
+
 def test_connection(changes):
     config=ai.draft(changes)
     ask_codex('连接检查。请在 status 字段填写 ok。',obj({'status':enum(['ok'])}),lambda x:x,
@@ -263,7 +273,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         config=ai.active()
         signature=json.dumps([script,settings,library,SCHEMA,'director-metered-2',config['provider'],config['baseUrl'],config['model']],ensure_ascii=False,sort_keys=True)
         cache=Path(checkpoint)/hashlib.sha256(signature.encode()).hexdigest()
-    def checkpointed(name,request,struct,check,images,*,ask=ask_codex):
+    def checkpointed(name,request,struct,check,images,*,ask=ask_codex,on_restore=None):
         if cache is None:return ask(request,struct,check,images)
         cache.mkdir(parents=True,exist_ok=True)
         f=cache/(name+'.json')
@@ -272,6 +282,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             except (ValueError,KeyError,TypeError,IndexError):pass
             else:
                 if ask is ask_outline:publish(dict(state='cached',detail='已读取并校验上次完成的这一步'))
+                if on_restore:on_restore(dict(state='cached',detail='已读取并校验本组断点'))
                 return data
         data=ask(request,struct,check,images)
         cache.mkdir(parents=True,exist_ok=True)
@@ -387,14 +398,25 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         requested=target_shots(settings)
         card_groups=shoot_groups(cards,outline['beats'])
         batches=[(sorted({int(n) for c in group for n in [c['beat'],*c['alsoCovers']]}),len(group)) for group in card_groups] if len(card_groups)>1 else []
+        def report_rehearsal(event):
+            if progress_event:progress_event(event)
+            else:update(event['text'])
+        shooting=RehearsalProgress(card_groups, report_rehearsal)
+        def group_ask(index):
+            def ask(request,schema,check,images):
+                if progress_event:
+                    return ask_codex(request,schema,check,images,progress_event=lambda event:shooting.report(index,event))
+                return ask_codex(request,schema,check,images)
+            return ask
         if not batches:
-            update('正在按导演节拍拍摄镜头')
-            out=ask_codex(prompt+'\n导演单：'+json.dumps(cards,ensure_ascii=False),SCHEMA,compile_directed,paths)
+            shooting.report(0)
+            out=group_ask(0)(prompt+'\n导演单：'+json.dumps(cards,ensure_ascii=False),SCHEMA,compile_directed,paths)
+            shooting.report(0,finished=True)
             if cache:shutil.rmtree(cache,ignore_errors=True)
             return out
-        done=0;counter=threading.Lock()
-        update('开始分批拍摄，共 '+str(len(batches))+' 批')
-        def shoot(beat_ids,quota,tail,group):
+        stop_chains=threading.Event()
+        def shoot(index,beat_ids,quota,tail,group):
+            shooting.report(index)
             rules='这一轮只拍节拍 '+str(beat_ids)+'，恰好 '+str(quota)+' 镜。只交该批，镜头不是整个剧本。相邻批可能接续同一节拍。首次出现时按全局设定给角色基础身高。上一批最后两镜：'+json.dumps(tail,ensure_ascii=False)
             def check(raw):
                 shots=raw['shots']
@@ -416,12 +438,16 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                     fixtures={f['name'] for f in outline['fixtures'] if f['scene']==sh['scene']}
                     resolve_events(sh,fixtures)
                 return raw
-            nonlocal done
             request=prompt+'\n'+rules+'\n本批导演单：'+json.dumps(group,ensure_ascii=False)
             key=hashlib.sha256(request.encode()).hexdigest()[:24]
-            item=checkpointed(key,request,SCHEMA,check,paths)
-            with counter:
-                done+=1;update(f'已完成 {done} / {len(batches)} 批镜头')
+            try:
+                item=checkpointed(key,request,SCHEMA,check,paths,ask=group_ask(index),
+                                  on_restore=lambda event:shooting.report(index,event))
+            except Exception:
+                stop_chains.set()
+                shooting.report(index,dict(state='failed',detail='本组排演失败，等待运行中的其他组返回'))
+                raise
+            shooting.report(index,finished=True)
             return item
         # 同场的前后批次按顺序拍；空间独立的场次可同时工作，最后按剧本序号合并。
         from concurrent.futures import ThreadPoolExecutor
@@ -433,12 +459,15 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         def run_chain(chain):
             out=[];tail=[]
             for index,ids,quota in chain:
-                batch=shoot(ids,quota,tail,card_groups[index])
+                # 已经失败时不再发下一批；正在运行的独立批次可将已完成的结果保存为断点。
+                if stop_chains.is_set():break
+                batch=shoot(index,ids,quota,tail,card_groups[index])
                 out.append((index,batch));tail=batch['shots'][-2:]
             return out
         with ThreadPoolExecutor(min(3,len(chains))) as pool:
             futures=[pool.submit(copy_context().run,run_chain,chain) for chain in chains]
             ordered=sorted(pair for future in futures for pair in future.result())
+        report_rehearsal(dict(phase='assemble',state='validating',text='正在合并场次、校验整部排演',detail='逐镜核对导演镜号、机位、人物与道具衔接'))
         combined=dict(title=ordered[0][1]['title'],roles=[],shots=[]);known=set()
         for _,batch in ordered:
             for role in batch['roles']:
@@ -598,7 +627,7 @@ def revised_card(project,neighbors,current,raw,out,instruction,names):
             if proof:a['motionException']=proof
     return card
 
-def revise_one(project,prev,current,nxt,instruction,photo=None):
+def revise_one(project,prev,current,nxt,instruction,photo=None,*,progress=None):
     roles=project['roles'];sets=project['sets'];scene_id=(current or prev or nxt)['scene']
     set_name=next(s['name'] for s in sets if s['id']==scene_id)
     names={r['id']:r['name'] for r in roles}
@@ -690,18 +719,20 @@ def revise_one(project,prev,current,nxt,instruction,photo=None):
         card=revised_card(project,(prev,nxt),current,s,out,instruction,names)
         out.update(directorCard=card,beat=card['beat'],intent=card['purpose'])
         return out
+    request=stage_request(progress,'revise','正在修改镜头与相邻剪点')
     if photo:
         import base64
         with tempfile.TemporaryDirectory(prefix='cut-context-') as temp:
             path=Path(temp)/'cut.jpg';path.write_bytes(base64.b64decode(photo.split(',',1)[1],validate=True))
-            return ask_codex(prompt+' 图从左到右为前镜末帧、本镜中帧、后镜首帧；空格表示该镜不存在。请结合真实画面处理构图和剪点。',schema,convert,[path])
-    return ask_codex(prompt,schema,convert)
+            return request(prompt+' 图从左到右为前镜末帧、本镜中帧、后镜首帧；空格表示该镜不存在。请结合真实画面处理构图和剪点。',schema,convert,[path])
+    return request(prompt,schema,convert)
 
-def visual_review(packets):
+def visual_review(packets,progress=None):
     import base64
     verdict=obj(dict(status=enum(['通过','待复看','返修']),evidence=S))
     check=obj(dict(id=S,result=enum(['通过','建议','返修']),evidence=S,fix=S,checks=obj({k:verdict for k in DIMENSIONS})))
     rows=[]
+    total=sum(len(packet['shots']) for packet in packets)
     with tempfile.TemporaryDirectory(prefix='stagecut-review-') as temp:
         for index,packet in enumerate(packets):
             path=Path(temp)/f'sheet-{index}.jpg';path.write_bytes(base64.b64decode(packet['image'].split(',',1)[1],validate=True))
@@ -722,10 +753,14 @@ def visual_review(packets):
             if packet.get('detail'):
                 extra=Path(temp)/f'action-{index}.jpg';extra.write_bytes(base64.b64decode(packet['detail'].split(',',1)[1],validate=True))
                 images.append(extra);prompt+=' 第二张图每行对应同一镜号，给出动作窗口的四个实际帧号，优先用它判断压线、持物和反应。'
-            rows.extend(ask_codex(prompt,obj(dict(rows=seq(check))),convert,images))
+            label=f'画面审片 · 第 {index+1}/{len(packets)} 组'
+            request=stage_request(progress,'visual',label,completed=len(rows),total=total,unit='镜')
+            rows.extend(request(prompt,obj(dict(rows=seq(check))),convert,images))
+            if progress:progress(dict(phase='visual',text=label,state='working',detail='本组逐镜证据已核验',
+                                      completed=len(rows),total=total,unit='镜'))
     return rows
 
-def global_rule(project,role_id,rule):
+def global_rule(project,role_id,rule,progress=None):
     r=next(r for r in project['roles'] if r['id']==role_id)
     entries=[{'id':s['id'],'source':s['source'],'action':a} for s in project['shots'] for a in s['actions'] if a['actor']==role_id]
     schema=obj(dict(height=N,floating={'type':'boolean'},lift=N,updates=seq(obj(dict(id=S,action=enum(MOVES),speed=N,startYaw=N,endYaw=N))),notes=S))
@@ -735,7 +770,8 @@ def global_rule(project,role_id,rule):
         ans['height']=clamp(ans['height'],.025,30);ans['lift']=clamp(ans['lift'],.1,3)
         for u in ans['updates']:u['speed']=clamp(u['speed'],.2,4)
         return ans
-    return ask_codex(prompt,schema,convert)
+    request=stage_request(progress,'global','正在核对角色出场的 '+str(len(entries))+' 个镜头')
+    return request(prompt,schema,convert)
 
 def reframe(shot,roles):
     actions=[]

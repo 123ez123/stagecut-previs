@@ -1,5 +1,6 @@
 from project_store import LocalProjectStore, Conflict
 from outline_store import OutlineStore
+from rehearsal_store import RehearsalStore
 from voicefiles import append_tracks
 """只监听本机的工作台服务：持久化工程、调度拆镜任务、逐帧编码和 XML 交接。"""
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
@@ -22,6 +23,7 @@ REVIEW_BUILD=hashlib.sha256(STYLE.encode()+b''.join((ROOT/name).read_bytes() for
     ('qa.js','shot-continuity.js','production-review.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
 store=LocalProjectStore(SAVE/'项目库')
 outline_store=OutlineStore(SAVE/'.拆镜任务',store)
+rehearsals=RehearsalStore(SAVE/'.排演任务',store)
 def safe(name):return re.sub(r'[^\w\u4e00-\u9fff.-]+','-',name).strip('.-')[:55] or '工程'
 def unique():return uuid.uuid4().hex[:12]
 def valid(p):
@@ -46,7 +48,15 @@ def load_task(key):
     record=tasks.get(key)
     if record is not None:return record
     record=outline_store.fetch(key)
-    if record is None:return {}
+    if record is None:
+        record=rehearsals.fetch(key)
+        if record is None:return {}
+        if record['state']=='working':
+            # 进程意外退出后，只恢复已写盘的状态；显式重试时才会再次调用模型。
+            record.update(state='error',message='后台已重启，本次排演中断。重新排演会复用已校验的批次。')
+            rehearsals.remember(key,record)
+        tasks[key]=record
+        return record
     if record['state']=='working':
         # 活着的本进程任务一定已经出现在 tasks；磁盘中的孤立 working 属于上次启动。
         record.update(state='error',reason='interrupted',
@@ -63,10 +73,14 @@ def public_task(record,since=None):
     progress=record.get('progress')
     if progress and record['state']=='working' and since==str(progress['seq']):
         return {'state':'working','startedAt':record['startedAt'],'unchanged':True}
-    return {k:v for k,v in record.items() if k not in ('source','assets')}
+    return {k:v for k,v in record.items() if k not in ('source','assets','rehearsal')}
 
-def task(fn,report=False,model_job=False,outline=None,assets=None,source=None):
+def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,rehearsal=None):
     with lock:
+        if rehearsal:
+            current=rehearsals.current(rehearsal['project'],rehearsal['episode'],load_task)
+            if current.get('state') in ('working','done'):
+                return {'job':current['job'],'startedAt':load_task(current['job'])['startedAt']}
         old_key=outline_jobs.get(outline) or (outline_store.latest(outline) if source else None)
         previous=load_task(old_key)
         if outline and previous.get('state')=='working' and previous['assets']==assets:
@@ -80,6 +94,9 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None):
                 record['source']=source
                 outline_store.register(key,record)
             outline_jobs[outline]=key
+        if rehearsal:
+            record['rehearsal']=rehearsal
+            rehearsals.register(key,record)
         tasks[key]=record
     def work():
         def update(message):
@@ -94,6 +111,7 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None):
                 else:
                     record['message']=message
                 if source:outline_store.remember(key,record)
+                if rehearsal:rehearsals.remember(key,record)
         try:
             if model_job:
                 with ai.session():value=fn(update) if report else fn()
@@ -104,7 +122,9 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None):
                     record.update(state='saving',value=value)
                     outline_store.remember(key,record)
                     outline_store.finish(key,record)
-                else:record.update(state='done',value=value)
+                else:
+                    record.update(state='done',value=value)
+                    if rehearsal:rehearsals.remember(key,record)
         except Exception as e:
             with lock:
                 record=tasks[key]
@@ -112,6 +132,9 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None):
                     record.update(state='error',reason='save_failed',canRetrySave=True,
                                   message='导演单已生成，拆镜记录写盘失败。请检查磁盘后重试保存。')
                 else:record.update(state='error',message=str(e))
+                if rehearsal:
+                    try:rehearsals.remember(key,record)
+                    except OSError:record['message']+=' 当前排演记录无法写入磁盘。'
                 if source:
                     try:outline_store.remember(key,record)
                     except OSError:record['message']+=' 当前任务记录也无法写入磁盘。'
@@ -124,16 +147,38 @@ def tool(name):
         p=next((str(x) for x in [Path('/opt/homebrew/bin')/name,Path('/opt/homebrew/opt/ffmpeg-full/bin')/name] if x.exists()),None)
     if not p:raise ValueError('缺少本地工具 '+name)
     return p
-def with_voices(p):
-    context={'title':p.get('title',''),'script':p.get('script','')}
-    for shot in p['shots']:voice_shot(shot,p['roles'],SAVE/'.参考音缓存',tool('ffmpeg'),context,defer=True)
+def reference_voices(shots,roles,context,update=None,*,defer=False):
+    counts=[sum(bool(line['text'].strip()) for line in shot.get('dialogue',[])) for shot in shots]
+    total=sum(counts)
+    if not total:
+        if update:update(dict(phase='voice',state='ready',text='已检查对白，本次没有需要处理的台词'))
+        return
+    ffmpeg=tool('ffmpeg')
+    offset=0
+    for shot,count in zip(shots,counts):
+        if not count:continue
+        def progress(index,size,speaker,stage=''):
+            # 计数包括复用缓存和标为待配的台词，只有已实际检查的句子算完成。
+            detail=(shot.get('id','')+' · 正在处理'+speaker+'的台词') if speaker else '已检查本镜的所有对白'
+            if stage:detail=shot.get('id','')+' · '+speaker+' · '+stage
+            update(dict(phase='voice',state='working',text=f'处理参考对白 · {offset+index}/{total} 句',
+                        detail=detail,completed=offset+index,total=total,unit='句'))
+        voice_shot(shot,roles,SAVE/'.参考音缓存',ffmpeg,context,defer=defer,progress=progress if update else None)
+        offset+=count
+
+def with_voices(p,update=None):
+    reference_voices(p['shots'],p['roles'],{'title':p.get('title',''),'script':p.get('script','')},update,defer=True)
     return p
 
-def revise_request(d):
+def voice_request(d,update):
+    reference_voices([d['shot']],d['roles'],{'title':d.get('title',''),'script':d.get('script','')},update)
+    return d['shot']
+
+def revise_request(d,update=None):
     # 镜头的台词文本和时间可供导演参考，压缩音频不放进模型输入。
     for key in ('prev','current','next'):
         for line in (d.get(key) or {}).get('dialogue',[]):line.pop('clip',None)
-    out=revise_one(d['project'],d.get('prev'),d.get('current'),d.get('next'),d['instruction'],d.get('photo'))
+    out=revise_one(d['project'],d.get('prev'),d.get('current'),d.get('next'),d['instruction'],d.get('photo'),progress=update)
     out['tempo']=(d.get('current') or d.get('prev') or d.get('next') or {}).get('tempo','平稳')
     # 已配好的同角色同台词只传源索引。声音留在本机浏览器，返修时保留原文件、入点和轨道。
     original=(d.get('current') or {}).get('dialogue',[])
@@ -144,7 +189,8 @@ def revise_request(d):
                 line.update({k:v for k,v in old.items() if k not in ('hasVoice','clip')})
                 line['reuseVoiceIndex']=i;used.add(i);break
     context={'title':d['project'].get('title',''),'script':d['project'].get('script','')}
-    return voice_shot(out,d['project']['roles'],SAVE/'.参考音缓存',tool('ffmpeg'),context,defer=True)
+    reference_voices([out],d['project']['roles'],context,update,defer=True)
+    return out
 
 def child(node,name,value=None):
     k=ET.SubElement(node,name)
@@ -306,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
             try:return self.reply(mm.public_settings())
             except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2})
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':1})
         if path.startswith('/api/task/'):
             since=parse_qs(urlparse(self.path).query).get('since',[None])[0]
             try:
@@ -357,6 +403,10 @@ class Handler(BaseHTTPRequestHandler):
                         copy=unique();dest=draft_file(action,copy)
                     atomic(dest,valid(d))
                     return self.reply({'ok':True,'copy':copy},headers={'X-Draft-Revision':revision(dest)})
+            elif action=='rehearsal-current':
+                with lock:result=rehearsals.current(d['project'],d['episode'],load_task)
+            elif action=='rehearsal-commit':
+                with lock:result=rehearsals.commit(d,load_task,valid)
             elif action=='outline-retry-save':
                 with lock:
                     key=d.get('job');record=load_task(key)
@@ -380,26 +430,31 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(found)
                 def make(update):
                     if d.get('manual'):return manual(d['script'],d.get('settings',''))
-                    project=split_ai(d['script'],d.get('settings',''),d.get('library',[]),update,SAVE/'.拆镜断点',outline_only=action=='outline',approved=d.get('outline'),progress_event=update if action=='outline' else None)
+                    project=split_ai(d['script'],d.get('settings',''),d.get('library',[]),update,SAVE/'.拆镜断点',outline_only=action=='outline',approved=d.get('outline'),progress_event=update)
                     if action=='outline':return project
-                    update('正在按镜合成参考对白')
-                    return with_voices(project)
+                    return with_voices(project,update)
                 # 场景参考改变后，用户主动生成时应开启新任务。恢复查询只依赖作品与已保存的文字。
                 assets=hashlib.sha256(json.dumps(d.get('library',[]),sort_keys=True,ensure_ascii=False).encode()).hexdigest() if scope else None
                 with lock:
                     source=outline_store.context(scope,d) if scope else None
-                    result=task(make,report=True,model_job=not d.get('manual'),outline=scope,assets=assets,source=source)
-            elif action=='revise':result=task(lambda:revise_request(d),model_job=True)
+                    rehearsal=rehearsals.source(d) if action=='split' and d.get('episode') and not d.get('manual') else None
+                    result=task(make,report=True,model_job=not d.get('manual'),outline=scope,assets=assets,source=source,rehearsal=rehearsal)
+            elif action=='revise':result=task(lambda update:revise_request(d,update),report=True,model_job=True)
             elif action=='mm-cast':
                 speaker=str(d.get('speaker','')).strip()
                 if not speaker:raise ValueError('请填写角色名。')
-                result=task(lambda:mm.casting(str(d.get('title',''))[:160],speaker[:80],str(d.get('note',''))[:500],str(d.get('script',''))[:10000]))
+                def cast(update):
+                    text='正在为'+speaker[:80]+'选择参考音色'
+                    update(dict(phase='cast',state='working',text=text,detail='读取角色年龄与声线设定'))
+                    return mm.casting(str(d.get('title',''))[:160],speaker[:80],str(d.get('note',''))[:500],str(d.get('script',''))[:10000],
+                                      activity=lambda event:update(dict(phase='cast',text=text,**event)))
+                result=task(cast,report=True,model_job=True)
             elif action=='mm-settings':result=mm.save_settings(d)
             elif action=='mm-voice':
                 result=mm.synth(d,tool('ffmpeg'))
-            elif action=='voice':result=task(lambda:voice_shot(d['shot'],d['roles'],SAVE/'.参考音缓存',tool('ffmpeg'),{'title':d.get('title',''),'script':d.get('script','')}))
-            elif action=='visual':result=task(lambda:visual_review(d['packets']),model_job=True)
-            elif action=='global':result=task(lambda:global_rule(d['project'],d['role'],d['rule']))
+            elif action=='voice':result=task(lambda update:voice_request(d,update),report=True)
+            elif action=='visual':result=task(lambda update:visual_review(d['packets'],update),report=True,model_job=True)
+            elif action=='global':result=task(lambda update:global_rule(d['project'],d['role'],d['rule'],update),report=True,model_job=True)
             elif action=='reframe':result=reframe(d['shot'],d['roles'])
             elif action=='begin':
                 r=Render(d);renders[r.key]=r;result={'id':r.key,'cached':[f.is_file() for f in r.cache]}

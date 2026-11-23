@@ -2,10 +2,16 @@ import {detailFixture,fixtureReading,fitFreshFixture} from './framing-target.js'
 import {reverseTravel} from './cut_axis.js';
 import {crossesAxis} from './qa.js';
 // 只在新拍一稿时试机位，导演手调的镜头不会在下次打开时重新取景。
-export async function coverage(p,stage,{firstRehearsal=false}={}){
+export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
  const report=[];
  for(let i=0;i<p.shots.length;i++){
-  const s=p.shots[i];stage.prepare(p,s);await stage.ready;
+  const s=p.shots[i];
+  if(onProgress){
+   onProgress(i,p.shots.length,s.id);
+   // 已就绪的三维资源会立即返回，显式让出一次界面刷新，避免多镜校验期间进度停在首镜。
+   await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  stage.prepare(p,s);await stage.ready;
   const fixture=detailFixture(p,s);
   const subject=s.viewRig?.gazeActor||s.focus,original=structuredClone(s.cameras),main=p.roles.find(r=>r.id===subject);
   const interaction=s.prop&&(s.events||[]).find(e=>['取物','放下','滑动'].includes(e.kind));
@@ -95,5 +101,6 @@ export async function coverage(p,stage,{firstRehearsal=false}={}){
   s.cameras=best;report.push({id:s.id,before,after:score()});
   if(i%4===0)await new Promise(resolve=>setTimeout(resolve,0));
  }
+ if(onProgress&&p.shots.length)onProgress(p.shots.length,p.shots.length,p.shots.at(-1).id);
  return report;
 }

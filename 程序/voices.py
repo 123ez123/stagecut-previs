@@ -60,12 +60,18 @@ def speak(text,voice,wpm,cache,ffmpeg,native=None):
         except (OSError,ValueError,subprocess.SubprocessError):pass
     return render('espeak',voice)
 
-def minimax_line(text,role,line,context,cache,ffmpeg):
+def minimax_line(text,role,line,context,cache,ffmpeg,activity=None):
     cfg=mm.public_settings()
     if not cfg['configured']:raise mm.ConnectionUnavailable('对白待配。请在「设置 → 配音」填写 MiniMax API Key，再补配本镜缺失对白。')
     voice=role.get('referenceVoice')
     if voice not in mm.VOICES:
-        voice=mm.casting(context.get('title',''),line['speaker'],role.get('rule',''),context.get('script',''))['voice']
+        # 同一次排演的设定和剧本固定；同一角色的多句对白只做一次选角，避免逐句等待模型和声线漂移。
+        cast=context.setdefault('castVoices',{})
+        key=(line['speaker'],role.get('rule',''))
+        if key not in cast:
+            opts={'activity':lambda e:activity('正在选角 · '+e['detail'])} if activity else {}
+            cast[key]=mm.casting(context.get('title',''),key[0],key[1],context.get('script',''),**opts)['voice']
+        voice=cast[key]
     raw_emotion=line.get('emotion','auto')
     emotion=raw_emotion if isinstance(raw_emotion,str) and raw_emotion in mm.EMOTIONS else 'auto'
     request=dict(text=text,region=cfg['region'],voice=voice,emotion=emotion)
@@ -78,6 +84,7 @@ def minimax_line(text,role,line,context,cache,ffmpeg):
             saved=json.loads(dest.read_text(encoding='utf8'))
             if saved.get('clip') and saved.get('samples',0)>0:return saved
         except (ValueError,OSError,AttributeError):pass
+    if activity:activity('正在等待 MiniMax 返回配音')
     made=mm.synth(request,ffmpeg)
     with tempfile.NamedTemporaryFile('w',dir=cache,delete=False,encoding='utf8') as f:
         tmp=Path(f.name)
@@ -86,13 +93,14 @@ def minimax_line(text,role,line,context,cache,ffmpeg):
         finally:tmp.unlink(missing_ok=True)
     return made
 
-def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False):
+def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False,progress=None):
     cursor=0;required=0
     context=context if context is not None else {}
-    for line in s.get('dialogue',[]):
+    lines=[l for l in s.get('dialogue',[]) if l['text'].strip()]
+    for index,line in enumerate(lines):
+        if progress:progress(index,len(lines),line['speaker'])
         role=next((r for r in roles if r['name']==line['speaker']),{})
         text=line['text'].strip()
-        if not text:continue
         existing=bool(line.get('clip') and line.get('samples',0)>0)
         replace=line.pop('replaceLocalVoice',False)
         reuse=line.get('reuseVoiceIndex') is not None and defer and line.get('samples',0)>0
@@ -107,7 +115,8 @@ def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False):
                     made=speak(text,voice,wpm,cache,ffmpeg,native)
                 else:
                     if defer and context.get('voiceError'):raise mm.ConnectionUnavailable(context['voiceError'])
-                    made=minimax_line(text,role,line,context,cache,ffmpeg)
+                    made=minimax_line(text,role,line,context,cache,ffmpeg,
+                                      (lambda detail:progress(index,len(lines),line['speaker'],detail)) if progress else None)
             except (ValueError,OSError,subprocess.SubprocessError,RuntimeError) as exc:
                 if not defer:raise
                 if not local and isinstance(exc,mm.ConnectionUnavailable):context['voiceError']=str(exc)
@@ -126,6 +135,7 @@ def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False):
             if not line.get('manualFrame') and not line.get('throughCut'):
                 required=max(required,cursor+4)
     if required:s['frames']=max(s['frames'],required)
+    if progress:progress(len(lines),len(lines),'')
     return s
 def audio_tracks(p,folder,names,ffmpeg):
     """播放器与导出共用同一套场次音效，按真实帧号混入原始对白。"""

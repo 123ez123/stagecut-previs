@@ -28,3 +28,5 @@ html[data-theme="云白"] #aiSettingsDialog .bad{color:#a22820}
 #aiSettingsDialog{overscroll-behavior:contain}
 #aiSettingsDialog :is(input,select,button):focus-visible,.connectionLauncher:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 #aiSettingsDialog :is(button,select){touch-action:manipulation}
+
+.connectionFeedback{flex:1;min-width:0}.connectionFeedback progress{display:block;width:100%;height:6px;margin-top:5px;accent-color:var(--accent,#e5bd83)}.connectionFeedback progress[hidden]{display:none}

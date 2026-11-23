@@ -17,7 +17,7 @@ export function createConnectionSettings(api, openVoice) {
   </fieldset>
   <div class="connectionVoice"><div><h3>对白配音</h3><p>默认使用 MiniMax</p></div><button id="aiVoiceSettings" type="button" title="在新窗口配置 MiniMax 密钥并试音">配音设置与试音 ↗</button></div>
   <p class="connectionHint" id="aiScopeNote">连接设置用于本机全部项目。测试会发起模型请求，可能产生少量费用。</p>
-  <div class="connectionFooter"><p id="aiSettingsStatus" role="status" aria-live="polite"></p><button type="button" id="aiRetry" hidden>重新读取</button><button type="submit" id="aiSave" class="lime">保存设置</button></div>
+  <div class="connectionFooter"><div class="connectionFeedback"><p id="aiSettingsStatus" role="status" aria-live="polite"></p><progress id="aiSettingsProgress" aria-labelledby="aiSettingsStatus" hidden></progress></div><button type="button" id="aiRetry" hidden>重新读取</button><button type="submit" id="aiSave" class="lime">保存设置</button></div>
   <div id="aiLeave" class="connectionLeave" hidden><span>有尚未保存的设置</span><button type="button" id="aiKeep">继续编辑</button><button type="button" id="aiDiscard">放弃修改</button></div>
  </form>`;
  document.body.append(dialog);
@@ -26,7 +26,12 @@ export function createConnectionSettings(api, openVoice) {
  const status=$('aiSettingsStatus'),save=$('aiSave'),test=$('aiTest'),clear=$('aiClearKey');
  let initial=null,waiting=false,saving=false,removeKey=false,version=0;
  function message(text='',error=false){status.textContent=text;status.classList.toggle('bad',error);}
- function lock(value){waiting=value;fields.disabled=value||!initial;save.disabled=fields.disabled;test.disabled=fields.disabled;}
+ function connectionError(error){
+  if(error.name==='TimeoutError')return '等待工作台回复超时，可以重新读取设置或重试连接。';
+  if(error instanceof TypeError)return '连接工作台失败，请检查本机服务后再试。';
+  return error.message;
+ }
+ function lock(value){waiting=value;$('aiSettingsProgress').hidden=!value;fields.disabled=value||!initial;save.disabled=fields.disabled;test.disabled=fields.disabled;}
  function payload(){
   if(provider.value==='codex')return {provider:'codex'};
   const data={provider:provider.value,baseUrl:url.value.trim(),model:model.value.trim()};
@@ -58,20 +63,20 @@ export function createConnectionSettings(api, openVoice) {
  }
  async function read(){
   const current=++version;initial=null;lock(true);$('aiRetry').hidden=true;message('读取设置…');
-  try{const data=await api('ai-settings');if(current!==version)return;populate(data);message();}
-  catch(e){if(current!==version)return;message(e.message,true);$('aiRetry').hidden=false;}
+  try{const data=await api('ai-settings',undefined,AbortSignal.timeout(10000));if(current!==version)return;populate(data);message();}
+  catch(e){if(current!==version)return;message(connectionError(e),true);$('aiRetry').hidden=false;}
   finally{if(current===version)lock(false);}
  }
  async function submit(isTest){
   if(waiting||!initial||!$('aiSettingsForm').reportValidity())return;
   const data=payload(),current=version;saving=!isTest;$('aiClose').disabled=saving;lock(true);$('aiLeave').hidden=true;
-  message(isTest?'正在发送测试请求…':'正在保存…');
+  message(isTest?(provider.value==='codex'?'测试连接 · 等待本机 Codex 回复':'测试连接 · 等待模型接口回复'):'正在将连接设置保存到本机…');
   try{
-   const answer=await api(isTest?'ai-test':'ai-settings',data);
+   const answer=await api(isTest?'ai-test':'ai-settings',data,AbortSignal.timeout(isTest?195000:10000));
    if(current!==version)return;
    if(isTest)message(answer.message||'连接测试成功。');
    else{populate(answer);message('已保存，下次 AI 任务将使用此连接。');}
-  }catch(e){if(current===version)message(e.message,true);}
+  }catch(e){if(current===version)message(connectionError(e),true);}
   finally{if(current===version){saving=false;$('aiClose').disabled=false;lock(false);}}
  }
  dialog.addEventListener('input',()=>{if(key.value)removeKey=false;sync();message();$('aiLeave').hidden=true;});

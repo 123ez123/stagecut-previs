@@ -23,12 +23,12 @@ async function gatedProvider(){
     let content=''; for await(const chunk of req)content+=chunk;
     const data=JSON.parse(content);
     const fields=JSON.parse(data.messages[0].content.split('\n').slice(1).join('\n')).properties;
-    const item={};
+    const item={fields,prompt:data.messages[1].content};
     requests.push(item);
     const code=await new Promise(resolve=>item.finish=resolve);
     if(res.destroyed)return;
     if(code===503){res.writeHead(503);res.end();return;}
-    const reply=code==='invalid'?{}:fields.beats?first:fields.cards?{cards:[card]}:audit;
+    const reply=typeof code==='object'?code:code==='invalid'?{}:fields.beats?first:fields.cards?{cards:[card]}:audit;
     res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(reply)},finish_reason:'stop'}]}));
   });
@@ -167,3 +167,6 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await provider.close();
   }
 };
+
+module.exports.gatedProvider=gatedProvider;
+module.exports.examples={beat,card,first,audit};

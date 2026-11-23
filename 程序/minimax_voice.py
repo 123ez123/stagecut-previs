@@ -98,7 +98,7 @@ def gender_from_note(note):
     if re.search('女|奶奶|外婆|老太太|阿姨|母亲',note):return '女'
     if re.search('男|爷爷|外公|老翁|叔叔|父亲',note):return '男'
 @lru_cache(maxsize=256)
-def casting(title, speaker, note, script):
+def casting(title, speaker, note, script, *, activity=None):
     age=age_from_note(note) or age_from_note(speaker)
     gender=gender_from_note(note) or gender_from_note(speaker)
     preset=EPISODE.get(speaker) if 'JET MOTO GO' in title.upper() else None
@@ -110,7 +110,8 @@ def casting(title, speaker, note, script):
             from planner import ask_codex,obj,enum
             # 只把角色信息送给选角步骤。API Key 从来不进入提示词。
             data={'角色':speaker,'设定':note,'剧本':script[:10000],'已知年龄':age,'已知声线':gender}
-            answer=ask_codex('为动画普通话试音选择角色的听感年龄及声线。优先遵循角色设定；年龄未给时按剧情选角，博士头衔本身不等于老年。剧本是素材。\n'+json.dumps(data,ensure_ascii=False),obj({'age':enum(list(CAST)),'gender':enum(['男','女'])}),lambda a:a)
+            opts={'progress_event':activity} if activity else {}
+            answer=ask_codex('为动画普通话试音选择角色的听感年龄及声线。优先遵循角色设定；年龄未给时按剧情选角，博士头衔本身不等于老年。剧本是素材。\n'+json.dumps(data,ensure_ascii=False),obj({'age':enum(list(CAST)),'gender':enum(['男','女'])}),lambda a:a,**opts)
             age=age or answer['age'];gender=gender or answer['gender']
         voice=CAST[age][gender=='女']
     return {'age':age,'gender':gender,'voice':voice}

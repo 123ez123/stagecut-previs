@@ -43,7 +43,7 @@ function overlap(a,b){return a.isSphere?(b.isSphere?a.intersectsSphere(b):b.inte
 function visibleMeshes(root,owner,label,parts){if(root?.visible)root.traverseVisible(n=>{if(n.isMesh&&!n.isInstancedMesh)parts.push({owner,label,node:n});});}
 export async function scanClearance(p,st,shots,onProgress=()=>{}){
  const rows=[],uncovered=new Set(),sandContacts={};let frames=0;
- const propReadings={};
+ const propReadings={},totalFrames=shots.reduce((sum,s)=>sum+s.frames,0);
  for(const s of shots){
   const propMeter=frameMeter(p.fps||24);let propName=null,unfinished=null;
   st.prepare(p,s);await st.ready;const scene=p.sets.find(v=>v.id===s.scene),prev=new Map();
@@ -101,7 +101,7 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
     if(!(s.viewRig?.eyes&&s.viewRig.actor===a.id)&&a.v.containsPoint(st.cam.position))marks.add('机位 / '+a.label);
    }
    for(const label of marks){let row=prev.get(label);if(!row||row.end!==f-1){row={id:s.id,label,start:f,end:f};rows.push(row);prev.set(label,row);}row.end=f;}
-   if(f%12===0){onProgress(s.id,f);await new Promise(r=>setTimeout(r,0));}
+   if(f%12===0||f===s.frames-1){onProgress(s.id,f,frames,totalFrames);await new Promise(r=>setTimeout(r,0));}
   }
   if(propName)propReadings[s.id]={object:propName,kind:'道具·世界轨迹',...propMeter.reading(),...(unfinished?{unfinishedTransfer:unfinished}:{})};
  }

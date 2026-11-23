@@ -1,9 +1,6 @@
+import {setProgress,taskDuration as duration} from './task-progress.js';
 const steps=[['beats','剧情节拍'],['cards','逐镜导演卡'],['review','剪点复核'],['save','保存导演单']];
 
-function duration(seconds){
- const t=Math.max(0,Math.floor(seconds));
- return t<60?t+' 秒':Math.floor(t/60)+' 分 '+String(t%60).padStart(2,'0')+' 秒';
-}
 function setText(element,text){if(element.textContent!==text)element.textContent=text;}
 
 export async function outlineSignature(script,settings,rulesVersion){
@@ -13,7 +10,7 @@ export async function outlineSignature(script,settings,rulesVersion){
 
 // 计时独立于轮询。模型沉默时只更新时间，绝不凭经过的秒数填写镜头数或推进阶段。
 export function outlineProgress(container,startedAt,framingNames={}){
- container.innerHTML='<div class="outlineProgress"><div class="outlineTop"><strong data-field="text" role="status"></strong><button type="button" data-field="hide" aria-controls="outlineDetail" aria-expanded="true">收起详情</button></div><ol aria-label="拆镜步骤">'+steps.map(([,label],i)=>'<li><span aria-hidden="true">'+(i+1)+'</span>'+label+'</li>').join('')+'</ol>'+
+ container.innerHTML='<div class="outlineProgress"><div class="outlineTop"><strong id="outlineStageText" data-field="text" role="status"></strong><button type="button" data-field="hide" aria-controls="outlineDetail" aria-expanded="true">收起详情</button></div><progress aria-labelledby="outlineStageText"></progress><ol aria-label="拆镜步骤">'+steps.map(([,label],i)=>'<li><span aria-hidden="true">'+(i+1)+'</span>'+label+'</li>').join('')+'</ol>'+
  '<div id="outlineDetail"><div role="status" aria-live="polite" aria-atomic="true"><p data-field="detail"></p><p data-field="counts"></p></div>'+
  '<details class="outlineDraft" open hidden><summary>已生成草稿<span data-field="sample"></span></summary><ol data-field="draft"></ol></details>'+
  '<div class="outlineClock"><span data-field="age"></span><span data-field="since"></span></div><p data-field="contact"></p>'+
@@ -25,7 +22,7 @@ export function outlineProgress(container,startedAt,framingNames={}){
  }
  el.hide.onclick=()=>expand(details.hidden);
  const markers=Array.from(container.querySelectorAll('ol[aria-label="拆镜步骤"] li'));
- let began=startedAt,lastUpdate=0,lastKey='',phase='',connection='',waiting=false,draftKey='';
+ let began=startedAt,lastUpdate=0,lastKey='',phase='',connection='',waiting=false,draftKey='',stageText='';
  function preview(p){
   if(!Array.isArray(p.previewBeats)&&!Array.isArray(p.previewCards))return;
   const beats=p.previewBeats||[],cards=p.previewCards||[];
@@ -68,8 +65,15 @@ export function outlineProgress(container,startedAt,framingNames={}){
   if(p.completedCards>0)counts.push('已编写 '+p.completedCards+' 镜');
   if(p.phase==='review'&&Number.isFinite(p.reviewedCards))counts.push('已复核 '+p.reviewedCards+' 镜');
   if(p.attempt>1)counts.push('第 '+p.attempt+(p.maxAttempts?' / '+p.maxAttempts:'')+' 次请求');
+  const bar=container.querySelector('progress');
+  // 剪点复核有已审镜数；编卡只有通过一整组后才计入进度。
+  if(p.phase==='review'&&p.completedCards>0)setProgress(bar,p.reviewedCards,p.completedCards,'镜');
+  else if(p.phase==='cards'&&p.groups>0&&p.group>0){
+   const ended=p.detail==='本组镜头卡已通过校验';
+   setProgress(bar,ended?p.group:p.group-1,p.groups,'组');
+  }else setProgress(bar,null,null);
   preview(p);
-  write('text',p.text||'正在读取进度…');write('detail',p.detail||'');write('counts',counts.join('　·　'));
+  stageText=p.text||'正在读取进度…';write('text',connection?'正在重新连接工作台…':stageText);write('detail',p.detail||'');write('counts',counts.join('　·　'));
   const key=[p.phase,p.text,p.detail,p.group,p.completedCards,p.seq].join('|');
   if(p.updatedAt>0)lastUpdate=Number(p.updatedAt);
   else if(key!==lastKey)lastUpdate=Date.now()/1000;
@@ -77,12 +81,12 @@ export function outlineProgress(container,startedAt,framingNames={}){
   clock();
  }
  const timer=setInterval(clock,1000);
- return {update,connection(message){connection=message;clock();},
+ return {update,connection(message){connection=message;write('text',message?'正在重新连接工作台…':stageText);clock();},
   expand(){expand(true);},
   fail(title){
    waiting=false;connection='';clock();
    const step=el.text.textContent;
-   write('text',title);write('detail',step?'上次进展　'+step:'');
+   container.querySelector('progress').hidden=true;write('text',title);write('detail',step?'上次进展　'+step:'');
   },
   stop(){clearInterval(timer);}};
 }
