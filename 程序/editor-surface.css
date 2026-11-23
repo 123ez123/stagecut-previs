@@ -32,3 +32,21 @@
 }
 /* 时间线左侧留给固定轨名，键盘定位波形时保证片段可见。 */
 #cutScroller{scroll-padding-inline-start:68px}
+
+/* 常用机位操作在面板上半区，次要动作随选中对象出现。 */
+#shotSettings #tabs button.on::after{content:attr(aria-label);font-size:11px;line-height:1}
+#shotSettings #tabs button.on{display:inline-flex;align-items:center;justify-content:center;gap:5px}
+#inspector .quickhead{margin-bottom:3px;font-variant-numeric:tabular-nums}
+#inspector .quickhead+h3{display:inline;vertical-align:middle}
+#inspector .quickPlayback{display:inline-block;margin:0 0 6px 8px;vertical-align:middle}
+#inspector .quickPlayback button{background:transparent;border:0;color:var(--muted);font-size:11px;padding:4px 6px}
+#inspector .quickPlayback button::before{content:'▶';font-size:9px;margin-right:3px}
+#inspector label:has(>#takeSubject){margin-block:5px 3px}
+#inspector .quickSection:has(.cameraActions){margin-top:6px;padding-top:6px}
+#inspector .quickSection .cameraActions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin-block:5px}
+#inspector .cameraActions button{width:100%;padding:4px 2px;font-size:12px}
+#inspector .cameraActions #orbit{color:var(--ink);border-color:color-mix(in srgb,var(--gold) 68%,var(--border));background:color-mix(in srgb,var(--gold) 13%,var(--surface))}
+#inspector .cameraActions #orbit[aria-pressed=true]{box-shadow:inset 0 -2px var(--gold)}
+#inspector :is(.cameraCompareBar,.turnControl){margin-block:3px}
+#time,#timelineInfo,#shotCode{font-variant-numeric:tabular-nums}
+#stagePage :is(button,summary,input,select,textarea,[tabindex="0"]):focus-visible{outline:2px solid var(--lime);outline-offset:-2px}

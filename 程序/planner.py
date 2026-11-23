@@ -5,6 +5,8 @@ from previs_rules import DIMENSIONS,DIRECTION,plan_schema,validate_plan
 from director_sheet import METHOD,NOTES, sheet_schema, complete_legacy_cards, build_cards, check_cards, shoot_groups, apply_cards, review_cards
 from directing import evidence_text, resolve_source, resolve_events, schemas, validate_outline, apply_outline, shot_fields, camera_stage, finish_layout
 import hashlib, json, math, os, re, shutil, subprocess, tempfile, threading
+from contextvars import copy_context
+import ai_connection as ai
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
@@ -46,29 +48,44 @@ MOVING_PROP_RULE='同一件移动道具只建立一次。推车若由人物调�
 PROMPT+=' '+MOVING_PROP_RULE+' 拍摄时逐帧核对起动、抵达和停稳时刻；不要把移动秒数减半再用静止填满。'
 PROMPT+=' 以24帧/秒写 poseCues，平静无反应填空数组。先定受刺激的画面帧signal，再写等待delay、起势attack、保持hold、回收release，各为帧数。惯性和主观反应可分成两条：先因车速改变而失去平衡，再主动稳住。yaw身体转向、lean前倾、bank侧倾、look转头、pitch抬头均为相对基础姿态的额外角度；避免同基础关键帧重复。跨剪点延续可用负的signal。'
 PROMPT+=' 只有剧本或项目风格明确要求时才用卡通特效。瞬移用 teleport={frame}，frame 为从0开始计数的本镜切换帧，同一镜 start/end 分别摆出发和到达位置，勿以跑步、跳跃或转镜替代。挤压伸展用 elastic={frame,amount,attack,release}，frame 为压得最扁的一帧，amount 为高度压低比例0.05~0.65（常用0.32），attack 和 release 是蓄力和回弹的帧数。其他镜或角色这两项填 null。'
-def cli_path():
-    paths=[shutil.which('codex'),'/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex']
-    return next((p for p in paths if p and Path(p).is_file()),None)
-def ask_codex(prompt, schema_obj, convert, images=()):
-    # 每一步都是应用内部的结构化读稿。限制输入范围，避免子进程为一张卡另行搜集无关资料。
+def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeout=1200):
+    # 拆镜、单镜返修、全局设定和看图审片走同一入口，各自保留已有的业务验收。
+    config = connection if connection is not None else ai.active()
     prompt='只使用这条消息中提供的剧本、资料和图片，直接返回符合 schema 的 JSON。此调用不需要搜索、终端、外部技能、图片生成或用户确认。\n'+prompt
-    exe=cli_path()
-    if not exe:raise ValueError('未找到本机 Codex 命令。请检查 Codex 安装或使用逐行拆镜。')
     with tempfile.TemporaryDirectory(prefix='storyboard-ai-') as temp:
-        base=Path(temp);schema=base/'schema.json';dest=base/'result.json'
-        schema.write_text(json.dumps(schema_obj,ensure_ascii=False))
-        cmd=[exe,'exec','--ignore-user-config','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--color','never','-C',temp,'--output-schema',str(schema),'-o',str(dest),'-']
-        for img in images:cmd[-1:-1]=['-i',str(img)]
+        if config['provider']=='codex':
+            base=Path(temp);schema=base/'schema.json';dest=base/'result.json'
+            schema.write_text(json.dumps(schema_obj,ensure_ascii=False))
+            exe=ai.cli_path()
+            if not exe:raise ValueError('未找到本机 Codex，请在设置中选择可用的 AI 连接。')
+            cmd=[exe,'exec','--ignore-user-config','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--color','never','-C',temp,'--output-schema',str(schema),'-o',str(dest),'-']
+            for img in images:cmd[-1:-1]=['-i',str(img)]
         for attempt in range(3):
-            dest.unlink(missing_ok=True)
-            result=subprocess.run(cmd,input=prompt,text=True,capture_output=True,timeout=1200)
-            if result.returncode or not dest.is_file():
-                errors=[line for line in result.stderr.splitlines() if re.search(r'error|failed|limit|unauthorized|rejected|quota',line,re.I)]
-                raise RuntimeError('Codex 拆镜失败。'+(' '.join(errors[-2:])[:250] or '请检查本机 Codex 登录及网络。'))
-            try:return convert(json.loads(dest.read_text()))
+            if config['provider']=='compatible':
+                reply=ai.chat(config,prompt,schema_obj,images,timeout)
+            else:
+                dest.unlink(missing_ok=True)
+                try:result=subprocess.run(cmd,input=prompt,text=True,capture_output=True,timeout=timeout)
+                except subprocess.TimeoutExpired:raise RuntimeError('本地 Codex 响应超时，请稍后再试。') from None
+                if result.returncode or not dest.is_file():
+                    raise RuntimeError('本地 Codex 调用失败，请检查本机登录、网络及额度。')
+                reply=dest.read_text()
+            try:
+                output=json.loads(reply)
+                ai.validate(output,schema_obj)
+                return convert(output)
             except (ValueError,KeyError,TypeError,IndexError) as error:
-                if attempt==2:raise
-                prompt+='\n上一稿未通过数据检查：'+str(error)+'。请修正后返回完整结果。上一稿：'+dest.read_text()
+                message=str(error)
+                if config.get('apiKey'):message=message.replace(config['apiKey'],'[已隐藏]')
+                if attempt==2:raise ValueError('模型输出未通过检查：'+message[:320]) from None
+                prompt+='\n上一稿未通过数据检查：'+message+'。请修正后返回完整结果。上一稿：'+reply
+
+def test_connection(changes):
+    config=ai.draft(changes)
+    ask_codex('连接检查。请在 status 字段填写 ok。',obj({'status':enum(['ok'])}),lambda x:x,
+              connection=config,timeout=60)
+    return {'ok':True,'provider':config['provider'],'message':'文字连接测试通过，已收到结构化回复。'}
+
 def target_shots(settings):
     # 「4或5镜」是范围；只有明确给出较大的单一数量时才预分配配额。
     if re.search(r'\d+\s*(?:或|至|到|[-–~])\s*\d+',settings):return None
@@ -145,7 +162,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
     # 只有未完成的长任务留下断点；输入、场景图片或输出结构变化时自动使用另一份。
     cache=None
     if checkpoint and ((target_shots(settings) or 0)>12 or len(script)>1200):
-        signature=json.dumps([script,settings,library,SCHEMA,'director-metered-2'],ensure_ascii=False,sort_keys=True)
+        config=ai.active()
+        signature=json.dumps([script,settings,library,SCHEMA,'director-metered-2',config['provider'],config['baseUrl'],config['model']],ensure_ascii=False,sort_keys=True)
         cache=Path(checkpoint)/hashlib.sha256(signature.encode()).hexdigest()
     def checkpointed(name,request,struct,check,images):
         if cache is None:return ask_codex(request,struct,check,images)
@@ -282,7 +300,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                 out.append((index,batch));tail=batch['shots'][-2:]
             return out
         with ThreadPoolExecutor(min(3,len(chains))) as pool:
-            ordered=sorted(pair for group in pool.map(run_chain,chains) for pair in group)
+            futures=[pool.submit(copy_context().run,run_chain,chain) for chain in chains]
+            ordered=sorted(pair for future in futures for pair in future.result())
         combined=dict(title=ordered[0][1]['title'],roles=[],shots=[]);known=set()
         for _,batch in ordered:
             for role in batch['roles']:

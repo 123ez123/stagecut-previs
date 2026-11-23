@@ -1,7 +1,8 @@
-"""离线语音引擎生成用于剪辑的中文参考对白。以帧对齐时间，并将压缩音频随可编辑工程带走。"""
+"""生成可编辑的参考对白。默认 MiniMax，明确选择本机音色时使用离线引擎。"""
 from array import array
 from voicefiles import dialogue_events,prepare_line,writewav,SPF
-import base64,hashlib,json,math,re,shutil,subprocess,sys,tempfile,wave
+import minimax_voice as mm
+import base64,hashlib,json,math,os,re,shutil,subprocess,sys,tempfile,wave
 from functools import lru_cache
 from pathlib import Path
 RATE=48000
@@ -59,17 +60,60 @@ def speak(text,voice,wpm,cache,ffmpeg,native=None):
         except (OSError,ValueError,subprocess.SubprocessError):pass
     return render('espeak',voice)
 
-def voice_shot(s,roles,cache,ffmpeg):
+def minimax_line(text,role,line,context,cache,ffmpeg):
+    cfg=mm.public_settings()
+    if not cfg['configured']:raise mm.ConnectionUnavailable('对白待配。请在「设置 → 配音」填写 MiniMax API Key，再补配本镜缺失对白。')
+    voice=role.get('referenceVoice')
+    if voice not in mm.VOICES:
+        voice=mm.casting(context.get('title',''),line['speaker'],role.get('rule',''),context.get('script',''))['voice']
+    raw_emotion=line.get('emotion','auto')
+    emotion=raw_emotion if isinstance(raw_emotion,str) and raw_emotion in mm.EMOTIONS else 'auto'
+    request=dict(text=text,region=cfg['region'],voice=voice,emotion=emotion)
+    # 使用稳定的内容缓存；中途关窗或返修重试，已合成的同音色同台词可直接重用。
+    cache.mkdir(parents=True,exist_ok=True)
+    fingerprint=hashlib.sha256(json.dumps([mm.MODEL,request],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    dest=cache/('minimax-'+fingerprint+'.json')
+    if dest.is_file():
+        try:
+            saved=json.loads(dest.read_text(encoding='utf8'))
+            if saved.get('clip') and saved.get('samples',0)>0:return saved
+        except (ValueError,OSError,AttributeError):pass
+    made=mm.synth(request,ffmpeg)
+    with tempfile.NamedTemporaryFile('w',dir=cache,delete=False,encoding='utf8') as f:
+        tmp=Path(f.name)
+        try:
+            json.dump(made,f);f.flush();os.replace(tmp,dest)
+        finally:tmp.unlink(missing_ok=True)
+    return made
+
+def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False):
     cursor=0;required=0
+    context=context if context is not None else {}
     for line in s.get('dialogue',[]):
-        native,voice=preferred_voice(roles,line['speaker'])
-        wpm={'舒缓':155,'平稳':183,'紧张':215}.get(s.get('tempo'),180)
+        role=next((r for r in roles if r['name']==line['speaker']),{})
         text=line['text'].strip()
-        if len(text)>2000:raise ValueError('单句超过 2000 字，请拆分对白。')
         if not text:continue
         existing=bool(line.get('clip') and line.get('samples',0)>0)
         replace=line.pop('replaceLocalVoice',False)
-        if replace or not existing:line.update(speak(text,voice,wpm,cache,ffmpeg,native))
+        reuse=line.get('reuseVoiceIndex') is not None and defer and line.get('samples',0)>0
+        if replace or not (existing or reuse):
+            explicit=role.get('referenceVoice','auto')
+            local=explicit in NATIVE_NAMES or explicit in ('espeak','local-auto')
+            try:
+                if len(text)>2000:raise ValueError('单句超过 2000 字，请拆分对白。')
+                if local:
+                    native,voice=preferred_voice(roles,line['speaker'])
+                    wpm={'舒缓':155,'平稳':183,'紧张':215}.get(s.get('tempo'),180)
+                    made=speak(text,voice,wpm,cache,ffmpeg,native)
+                else:
+                    if defer and context.get('voiceError'):raise mm.ConnectionUnavailable(context['voiceError'])
+                    made=minimax_line(text,role,line,context,cache,ffmpeg)
+            except (ValueError,OSError,subprocess.SubprocessError,RuntimeError) as exc:
+                if not defer:raise
+                if not local and isinstance(exc,mm.ConnectionUnavailable):context['voiceError']=str(exc)
+                line['voicePending']=str(exc)
+                continue
+            line.update(made);line.pop('voicePending',None)
         full=math.ceil(line['samples']/SPF)
         line['trimHead']=min(max(0,line.get('trimHead',0)),full-1)
         line['trimTail']=min(max(0,line.get('trimTail',0)),full-1-line['trimHead'])

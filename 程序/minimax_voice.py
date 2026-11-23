@@ -4,6 +4,9 @@ import json
 import os
 import re
 import subprocess
+import tempfile
+import threading
+from pathlib import Path
 from functools import lru_cache
 
 MODEL = 'speech-2.8-hd'
@@ -25,6 +28,65 @@ EPISODE = {
     '工作人员B':('成年','男','Chinese (Mandarin)_Gentleman'),'赛事解说':('成年','男','Chinese (Mandarin)_Male_Announcer'),
     '赛道广播':('成年','女','Chinese (Mandarin)_News_Anchor')
 }
+class ConnectionUnavailable(ValueError):
+    """当前语音账户或网络不可用。批量排演可暂缓余下的在线对白。"""
+
+_settings_lock=threading.RLock()
+
+def _settings_path():
+    return Path(os.environ.get('STAGECUT_SETTINGS_DIR') or Path.home()/'.config'/'stagecut')/'minimax.json'
+
+def _settings():
+    try:
+        stored=json.loads(_settings_path().read_text(encoding='utf8'))
+    except FileNotFoundError:
+        return {'region':'cn','key':''}
+    except (ValueError,OSError):
+        raise ValueError('MiniMax 本机配置无法读取，请检查设置文件。') from None
+    if not isinstance(stored,dict) or stored.get('region') not in ENDPOINTS:
+        raise ValueError('MiniMax 本机配置格式不正确。')
+    return stored
+
+def _env_region():
+    return os.environ.get('MINIMAX_REGION','cn')
+
+def _token(stored,region):
+    # 国际站和大陆站分别签发密钥；切换站点不能把原密钥发送到另一站。
+    if region==stored['region'] and stored.get('key'):
+        return stored['key']
+    return os.environ.get('MINIMAX_API_KEY','').strip() if region==_env_region() else ''
+
+def public_settings():
+    with _settings_lock:
+        stored=_settings()
+        if not _settings_path().exists() and _env_region() in ENDPOINTS:
+            stored['region']=_env_region()
+        region=stored['region']
+        token=_token(stored,region)
+        return dict(model=MODEL,emotions=EMOTIONS,envKey=bool(os.environ.get('MINIMAX_API_KEY') and _env_region()==region),
+                    configured=bool(token),region=region,source='saved' if stored.get('key') else 'environment' if token else 'none')
+
+def save_settings(data):
+    region=data.get('region');key=data.get('key','')
+    if region not in ENDPOINTS or not isinstance(key,str):raise ValueError('请选择 MiniMax 账户站点，填写有效的 API Key。')
+    key=key.strip()
+    if key and not re.fullmatch(r'[A-Za-z0-9_.=+/~:-]{8,2048}',key):raise ValueError('Key 格式不正确，请粘贴完整密钥。')
+    with _settings_lock:
+        path=_settings_path()
+        stored=_settings()
+        if not key and region!=stored['region'] and stored.get('key'):
+            raise ValueError('切换站点时，请填入该站点的 MiniMax API Key。')
+        if not key and region==stored['region']:key=stored.get('key','')
+        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        # 临时文件仅当前用户可读写。完整写入后才替换旧文件，避免中断时损坏原密钥。
+        with tempfile.NamedTemporaryFile('w',dir=path.parent,delete=False,encoding='utf8') as f:
+            tmp=Path(f.name)
+            try:
+                json.dump({'region':region,'key':key},f);f.flush();os.fsync(f.fileno())
+                os.replace(tmp,path)
+            finally:tmp.unlink(missing_ok=True)
+        return public_settings()
+
 def age_from_note(note):
     match=re.search(r'(?<!\d)(\d{1,3})\s*[周虚]?岁',note)
     if match:
@@ -59,10 +121,10 @@ def body(text,voice,emotion):
     if emotion!='auto':settings['emotion']=emotion
     return {'model':MODEL,'text':text.strip(),'stream':False,'language_boost':'Chinese','output_format':'hex','voice_setting':settings,'audio_setting':{'sample_rate':32000,'bitrate':128000,'format':'mp3','channel':1}}
 def synth(d,ffmpeg):
-    region=d.get('region','cn')
+    region=d.get('region') or public_settings()['region']
     if region not in ENDPOINTS:raise ValueError('未知的 MiniMax 站点。')
-    token=(d.get('key') or os.environ.get('MINIMAX_API_KEY','')).strip()
-    if not token:raise ValueError('请先填入 MiniMax API Key。')
+    token=(d.get('key') or _token(_settings(),region)).strip()
+    if not token:raise ConnectionUnavailable('请先填入 MiniMax API Key。')
     if not re.fullmatch(r'[A-Za-z0-9_.=+/~:-]{8,2048}',token):raise ValueError('Key 格式不正确，请粘贴完整密钥。')
     payload=body(d.get('text'),d.get('voice'),d.get('emotion','auto'))
     # curl 使用系统证书。密钥走标准输入，避免它出现在进程列表、命令历史或工作台工程中。
@@ -71,16 +133,17 @@ def synth(d,ffmpeg):
         json.dump(payload,req,ensure_ascii=False);req.flush()
         cmd=['curl','-sS','--proto','=https','--max-time','90','--connect-timeout','12','--max-filesize','18000000','--config','-','-H','Content-Type: application/json','--data-binary','@'+req.name,ENDPOINTS[region],'-w','\n%{http_code}']
         response=subprocess.run(cmd,input=('header = "Authorization: Bearer '+token+'"\n').encode(),capture_output=True,timeout=100)
-    if response.returncode:raise ValueError('未能从 MiniMax 收到完整回复，请检查网络后重试。')
+    if response.returncode:raise ConnectionUnavailable('未能从 MiniMax 收到完整回复，请检查网络后重试。')
     raw,_,http=response.stdout.rpartition(b'\n')
     try:result=json.loads(raw)
     except ValueError:raise ValueError('MiniMax 暂未返回有效数据（HTTP '+http.decode(errors='ignore')+'）。') from None
     code=(result.get('base_resp') or {}).get('status_code')
     if http!=b'200' or code!=0:
         msg={1004:'Key 无效，或 Key 与所选站点不匹配',1008:'账户余额不足',1002:'调用过于频繁',1039:'已达到用量限制'}.get(code,'请检查 Key、账户额度或调用权限')
-        raise ValueError(f'MiniMax 返回 {code if code is not None else http.decode()}，{msg}。')
+        error=ConnectionUnavailable if code in (1004,1008,1002,1039) else ValueError
+        raise error(f'MiniMax 返回 {code if isinstance(code,int) else http.decode()}，{msg}。')
     try:audio=bytes.fromhex(result['data']['audio'])
     except (KeyError,ValueError,TypeError):raise ValueError('MiniMax 回复里没有可播放的配音。') from None
     check=subprocess.run([ffmpeg,'-v','error','-i','pipe:0','-ac','1','-ar','48000','-f','s16le','-'],input=audio,capture_output=True,timeout=30)
     if check.returncode or len(check.stdout)<1000 or not any(check.stdout):raise ValueError('配音解码检查没有通过，请重试。')
-    return {'clip':base64.b64encode(audio).decode(),'samples':len(check.stdout)//2,'voice':payload['voice_setting']['voice_id'],'emotion':d.get('emotion','auto'),'model':MODEL}
+    return {'clip':base64.b64encode(audio).decode(),'samples':len(check.stdout)//2,'voice':payload['voice_setting']['voice_id'],'emotion':d.get('emotion','auto'),'model':MODEL,'voiceProvider':'minimax'}

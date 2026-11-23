@@ -1,0 +1,12 @@
+#scriptPage .scriptHint,#reviewPage .scriptHint,#reviewSummary{margin:.65rem 0;color:var(--muted);line-height:1.55}
+#scriptPage .scriptEmpty{margin:8px 0;padding:18px 0;border-top:1px solid var(--border);color:var(--muted);line-height:1.6}
+#scriptPage .scriptgrid>article,#reviewPage .reviewcard{min-width:0;overflow-wrap:anywhere}
+#scriptPage #manual{border-color:transparent;background:transparent;color:var(--muted)}
+#reviewPage .findingPoints{margin:10px 0;padding-inline-start:20px}
+#reviewPage .findingPoints li{margin:.4em 0}
+#reviewPage .findingPoints li::marker{color:var(--gold)}
+#reviewPage .reviewNote input{width:100%;margin:.4rem 0}
+#reviewPage .reviewNote>summary,#reviewPage .moreFindings>summary{cursor:pointer;color:var(--muted)}
+#reviewPage .reviewcard:focus-visible{outline:2px solid var(--lime);outline-offset:-2px}
+#scriptPage .row,#reviewPage .row{flex-wrap:wrap}
+@media(max-width:720px){#scriptPage .scriptgrid{display:grid;grid-template-columns:minmax(0,1fr)}#reviewPage .strip{flex-wrap:wrap;align-items:flex-start}#reviewPage .row button,#scriptPage .row button{min-height:36px}#scriptPage input,#scriptPage textarea,#reviewPage input{max-width:100%}}

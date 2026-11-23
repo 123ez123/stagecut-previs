@@ -324,3 +324,7 @@ html[data-theme="深海"] :is(button:not(.lime):not(.play),input:not([type=range
 .roleColorFields{display:flex;align-items:center;gap:4px;min-width:0}.roleColorFields input[type=color]{width:28px;min-width:25px;padding:0}.roleColorFields input:not([type=color]){font-variant-numeric:tabular-nums;min-width:55px;width:6.8em}
 
 .reactionCast{display:flex;gap:.5em;flex-wrap:wrap}.reactionCast button{display:flex;align-items:center;gap:.45em}.reactionCast i{width:.72em;height:.72em;border-radius:50%}.reactionCast button[aria-pressed=true]{outline:2px solid var(--accent,#e9ae60);outline-offset:1px}
+
+.brandHome{display:inline-flex;align-items:center;min-height:32px;padding:2px 4px;border:0;border-radius:4px;background:transparent;color:var(--ink);font:inherit;font-weight:650;text-decoration:none;cursor:pointer}
+.brandHome:hover{background:transparent;color:var(--lime)}
+.brandHome:focus-visible{outline:2px solid var(--lime);outline-offset:2px}

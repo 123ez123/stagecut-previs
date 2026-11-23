@@ -11,7 +11,8 @@ from seedance import package as seedance_package
 from render_cache import render_keys,remember,STYLE
 from voices import voice_shot,audio_tracks
 import minimax_voice as mm
-from planner import split_ai,manual,revise_one,visual_review,global_rule,reframe
+import ai_connection as ai
+from planner import split_ai,manual,revise_one,visual_review,global_rule,reframe,test_connection
 ROOT=Path(__file__).resolve().parent; HOME=Path(os.environ.get('STAGECUT_DATA_DIR',ROOT.parent));HOME.mkdir(exist_ok=True,parents=True); OUT=Path(os.environ.get('STAGECUT_OUTPUT_DIR',HOME/'交付')).resolve(); SAVE=HOME/'工程'; OUT.mkdir(exist_ok=True);SAVE.mkdir(exist_ok=True)
 PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); tasks={}; renders={};lock=threading.RLock()
 # 每次核验规则或渲染方式变化，旧的通过记录都须重算。
@@ -30,12 +31,15 @@ def valid(p):
     return p
 def atomic(path,data):
     tmp=path.with_suffix('.'+unique()+'.tmp');tmp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf8');os.replace(tmp,path)
-def task(fn,report=False):
+def task(fn,report=False,model_job=False):
     key=unique();tasks[key]=dict(state='working')
     def work():
         try:
             def update(message):tasks[key]=dict(state='working',message=message)
-            tasks[key]=dict(state='done',value=fn(update) if report else fn())
+            if model_job:
+                with ai.session():value=fn(update) if report else fn()
+            else:value=fn(update) if report else fn()
+            tasks[key]=dict(state='done',value=value)
         except Exception as e:tasks[key]=dict(state='error',message=str(e))
     threading.Thread(target=work,daemon=True).start();return {'job':key}
 def tool(name):
@@ -45,7 +49,8 @@ def tool(name):
     if not p:raise ValueError('缺少本地工具 '+name)
     return p
 def with_voices(p):
-    for shot in p['shots']:voice_shot(shot,p['roles'],SAVE/'.参考音缓存',tool('ffmpeg'))
+    context={'title':p.get('title',''),'script':p.get('script','')}
+    for shot in p['shots']:voice_shot(shot,p['roles'],SAVE/'.参考音缓存',tool('ffmpeg'),context,defer=True)
     return p
 
 def revise_request(d):
@@ -54,7 +59,16 @@ def revise_request(d):
         for line in (d.get(key) or {}).get('dialogue',[]):line.pop('clip',None)
     out=revise_one(d['project'],d.get('prev'),d.get('current'),d.get('next'),d['instruction'],d.get('photo'))
     out['tempo']=(d.get('current') or d.get('prev') or d.get('next') or {}).get('tempo','平稳')
-    return voice_shot(out,d['project']['roles'],SAVE/'.参考音缓存',tool('ffmpeg'))
+    # 已配好的同角色同台词只传源索引。声音留在本机浏览器，返修时保留原文件、入点和轨道。
+    original=(d.get('current') or {}).get('dialogue',[])
+    used=set()
+    for line in out.get('dialogue',[]):
+        for i,old in enumerate(original):
+            if i not in used and old.get('hasVoice') and old.get('samples',0)>0 and (old.get('speaker'),old.get('text'))==(line.get('speaker'),line.get('text')):
+                line.update({k:v for k,v in old.items() if k not in ('hasVoice','clip')})
+                line['reuseVoiceIndex']=i;used.add(i);break
+    context={'title':d['project'].get('title',''),'script':d['project'].get('script','')}
+    return voice_shot(out,d['project']['roles'],SAVE/'.参考音缓存',tool('ffmpeg'),context,defer=True)
 
 def child(node,name,value=None):
     k=ET.SubElement(node,name)
@@ -207,9 +221,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():return self.reply({'error':'local only'},code=403)
         path=urlparse(self.path).path
         if path.startswith('/movie/'):return self.play_export(path)
+        if path=='/api/ai-settings':
+            try:return self.reply(ai.public(ai.read()))
+            except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/api/library':
             with lock:return self.reply({'projects':store.listing(),'legacy':[p.name for p in SAVE.glob('*.json') if '自动恢复' in p.name]})
-        if path=='/api/mm-info':return self.reply(dict(model=mm.MODEL,emotions=mm.EMOTIONS,envKey=bool(os.getenv('MINIMAX_API_KEY'))))
+        if path=='/api/mm-info':
+            try:return self.reply(mm.public_settings())
+            except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
         if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2})
         if path.startswith('/api/task/'):return self.reply(tasks.get(path.rsplit('/',1)[-1],{'state':'error','message':'任务已失效'}))
@@ -238,6 +257,8 @@ class Handler(BaseHTTPRequestHandler):
             if path[2]=='frames':
                 r=renders[path[3]];return self.reply(r.add(int(path[4]),int(path[5]),raw))
             d=json.loads(raw or b'{}');action=path[2]
+            if action=='ai-settings':return self.reply(ai.save(d))
+            if action=='ai-test':return self.reply(test_connection(d))
             if action=='library':
                 with lock:
                     if d.get('op')=='legacy':
@@ -265,16 +286,17 @@ class Handler(BaseHTTPRequestHandler):
                     if action=='outline':return project
                     update('正在按镜合成参考对白')
                     return with_voices(project)
-                result=task(make,report=True)
-            elif action=='revise':result=task(lambda:revise_request(d))
+                result=task(make,report=True,model_job=not d.get('manual'))
+            elif action=='revise':result=task(lambda:revise_request(d),model_job=True)
             elif action=='mm-cast':
                 speaker=str(d.get('speaker','')).strip()
                 if not speaker:raise ValueError('请填写角色名。')
                 result=task(lambda:mm.casting(str(d.get('title',''))[:160],speaker[:80],str(d.get('note',''))[:500],str(d.get('script',''))[:10000]))
+            elif action=='mm-settings':result=mm.save_settings(d)
             elif action=='mm-voice':
                 result=mm.synth(d,tool('ffmpeg'))
-            elif action=='voice':result=task(lambda:voice_shot(d['shot'],d['roles'],SAVE/'.参考音缓存',tool('ffmpeg')))
-            elif action=='visual':result=task(lambda:visual_review(d['packets']))
+            elif action=='voice':result=task(lambda:voice_shot(d['shot'],d['roles'],SAVE/'.参考音缓存',tool('ffmpeg'),{'title':d.get('title',''),'script':d.get('script','')}))
+            elif action=='visual':result=task(lambda:visual_review(d['packets']),model_job=True)
             elif action=='global':result=task(lambda:global_rule(d['project'],d['role'],d['rule']))
             elif action=='reframe':result=reframe(d['shot'],d['roles'])
             elif action=='begin':

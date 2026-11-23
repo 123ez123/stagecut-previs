@@ -76,6 +76,7 @@ async function startService() {
   ].join('\n');
   const child = launch(process.env.PYTHON_BIN||'python3',['-u','-c',code],{
     cwd:program,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',
+      MINIMAX_API_KEY:'',STAGECUT_SETTINGS_DIR:path.join(temporary,'settings'),
       STAGECUT_DATA_DIR:path.join(temporary,'data'),STAGECUT_OUTPUT_DIR:path.join(temporary,'export')}
   });
   let output='';child.stdout.on('data',buf=>{output+=buf;});
@@ -141,6 +142,38 @@ async function run(){
   await send('Page.navigate',{url:origin});
   await until("document.body.dataset.ready==='true' && !!document.querySelector('.createTile')",'空项目库');
 
+  // 用本机模拟服务验证浏览器测试连接、存入与清除密钥，不更改真实用户的配置。
+  const http=require('node:http');
+  let calls=0;
+  const endpoint=http.createServer(async(req,res)=>{
+    let body='';for await(const chunk of req)body+=chunk;
+    const data=JSON.parse(body);
+    if(req.url==='/v1/chat/completions'&&data.model==='test-model'&&req.headers.authorization==='Bearer smoke-demo-key')calls++;
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({status:'ok'})},finish_reason:'stop'}]}));
+  });
+  await new Promise(resolve=>endpoint.listen(0,'127.0.0.1',resolve));
+  try{
+    await send('Page.navigate',{url:origin+'/?settings=1'});
+    await until("document.querySelector('#aiSettingsDialog')?.open && !document.querySelector('#aiProvider').disabled && !document.querySelector('#aiFields').disabled",'设置直达');
+    await evaluate("document.querySelector('#aiProvider').value='compatible';document.querySelector('#aiProvider').dispatchEvent(new Event('change',{bubbles:true}));");
+    for(const [selector,value] of [['#aiBaseUrl','http://127.0.0.1:'+endpoint.address().port+'/v1'],['#aiModel','test-model'],['#aiApiKey','smoke-demo-key']]){
+      await click(selector);await send('Input.insertText',{text:value});
+    }
+    await click('#aiTest');await until("document.querySelector('#aiSettingsStatus').textContent.includes('通过')",'兼容接口测试返回');
+    assert.equal(calls,1);assert.equal((await(await fetch(origin+'/api/ai-settings')).json()).provider,'codex');
+    await click('#aiSave');await until("document.querySelector('#aiSettingsStatus').textContent.includes('已保存')");
+    await click('#aiClose');await until("!document.querySelector('#aiSettingsDialog').open && !location.search");
+    const stored=await(await fetch(origin+'/api/ai-settings')).json();assert.equal(stored.hasKey,true);assert(!JSON.stringify(stored).includes('smoke-demo-key'));
+    await click('.libTop [data-open-settings]');await until("document.querySelector('#aiProvider').value==='compatible' && !document.querySelector('#aiClearKey').hidden");
+    assert.equal(await evaluate("document.querySelector('#aiApiKey').value"),'');
+    await click('#aiClearKey');await click('#aiSave');await until("document.querySelector('#aiSettingsStatus').textContent.includes('已保存')");
+    assert.equal((await(await fetch(origin+'/api/ai-settings')).json()).hasKey,false);
+    await evaluate("document.querySelector('#aiProvider').value='codex';document.querySelector('#aiProvider').dispatchEvent(new Event('change',{bubbles:true}));");
+    await click('#aiSave');await until("document.querySelector('#aiSettingsStatus').textContent.includes('已保存')");await click('#aiClose');
+    console.log('通过：设置直达、兼容 API 真实 HTTP 测试、独立保存、密钥遮蔽和移除。');
+  }finally{endpoint.closeAllConnections();await new Promise(resolve=>endpoint.close(resolve));}
+
   const nameDialog=async value=>{
     await until("document.activeElement===document.querySelector('#dlgBody input')",'项目名称输入焦点');
     await send('Input.insertText',{text:value});await click('#dlgBody form button');
@@ -148,10 +181,32 @@ async function run(){
   };
   await click('.createTile');await nameDialog('回归样本');await until("!!document.querySelector('.projectBible')");
   assert.equal(await evaluate("document.querySelectorAll('.episodeRow').length"),0);
+  await click('.libTop .brandHome');await until("location.search==='' && !!document.querySelector('.tileOpen')",'项目文件夹点击品牌回首页');
+  await click('.libBar input[type=search]');await send('Input.insertText',{text:'无此工程'});
+  await until("!!document.querySelector('.libEmpty .clearProjectFilters') && location.search.includes('q=')");
+  await click('.clearProjectFilters');
+  assert(await evaluate("!!document.querySelector('.tileOpen') && !location.search && document.activeElement.matches('input[type=search]')"));
+  await click('.tileOpen[aria-label="回归样本"]');await until("!!document.querySelector('.projectBible')");
+
   await click('.libBar button[aria-label="＋ 新建作品"]');await nameDialog('试播集');
   await click('.episodeRow a');await until("document.body.dataset.ready==='true' && !!window.stagecut?.project && !!location.search.match(/episode=/)",'进入分集');
   assert.equal(await evaluate('stagecut.project.title'),'试播集');
+  await click('header [data-open-settings]');await until("document.querySelector('#aiSettingsDialog').open && !document.querySelector('#aiFields').disabled");await click('#aiClose');
   console.log('通过：空库新建项目、零默认集、手动建集并打开。');
+
+  // 用户按浏览器返回或刷新，停在刚选择的制作阶段。
+  await click('[data-page="stage"]');await click('[data-page="review"]');
+  await until("location.search.includes('page=review')&&!document.querySelector('#reviewPage').hidden");
+  assert(await evaluate("document.getElementById('check').hidden && !document.getElementById('reviewScript').hidden && document.getElementById('export').disabled"));
+  await evaluate("window.history.back()");await until("!document.querySelector('#stagePage').hidden");
+  await evaluate("window.history.forward()");await until("!document.querySelector('#reviewPage').hidden");
+  await send('Page.reload',{ignoreCache:true});
+  await until("document.body.dataset.ready==='true' && document.querySelector('[aria-current=page]')?.dataset.page==='review'",'刷新保留审片位置');
+  await click('[data-page="stage"]');
+  await send('Emulation.setDeviceMetricsOverride',{width:1024,height:700,deviceScaleFactor:1,mobile:false});
+  await until("(()=>{const panel=document.getElementById('inspector'),orbit=document.getElementById('orbit');const r=orbit.getBoundingClientRect();return panel.scrollTop===0 && r.bottom<=panel.getBoundingClientRect().bottom && orbit.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()","小窗口速调首屏能直接点拖机位");
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+  console.log('通过：后退、前进、刷新回到同一制作阶段，1024 像素宽可直接点拖机位。');
 
   await click('#projectMenu summary');
   await evaluate("const th=document.getElementById('themeChoice');th.value='云白';th.dispatchEvent(new Event('change',{bubbles:true}))");
@@ -220,6 +275,11 @@ async function run(){
   await click('#libraryBack');await until("document.body.dataset.ready==='true' && !!document.querySelector('.episodeRow a')",'保存回项目库');
   await click('.episodeRow a');
   await until("document.body.dataset.ready==='true' && !!window.stagecut?.project && stagecut.project.shots.some(s=>s.dialogue?.some(l=>l.track==='对白 1'))",'分集重新打开后保留音轨');
+  // 模拟一次磁盘保存冲突，Logo 须留在现场，重试后直接回到所有项目。
+  await evaluate(`window.failHomeSave=true;const realFetch=window.fetch.bind(window);window.fetch=(u,o)=>{if(window.failHomeSave&&String(u)==='/api/library'&&o?.body&&JSON.parse(o.body).op==='save'){window.failHomeSave=false;return Promise.resolve(new Response(JSON.stringify({error:'回归测试保存冲突'}),{status:409}));}return realFetch(u,o);};`);
+  await click('#brandHome');await until("!window.failHomeSave && !document.querySelector('#brandHome').disabled && document.querySelector('#status').textContent.includes('保存失败')");
+  assert(await evaluate("location.search.includes('episode=')"));
+  await click('#brandHome');await until("location.search==='' && !!document.querySelector('.tileOpen')",'工作台品牌直达所有项目');
   assert.equal(await evaluate("document.documentElement.dataset.theme"),'云白');assert.deepEqual(errors,[]);
   console.log('通过：整集显示多句对白、新建轨道、换轨、保存重开；浏览器脚本异常为零。');
 }
