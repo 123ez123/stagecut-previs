@@ -103,10 +103,28 @@ def run_codex_progress(cmd,prompt,timeout,report):
                 proc.wait()
                 reader.join(timeout=1)
 
+class ModelRequestTimeout(RuntimeError):
+    """模型已经发起请求，本次等待超时。"""
+
+
+class InvalidModelOutput(ValueError):
+    """模型连续三次没有给出能通过业务检查的排演。"""
+
+
+def correction_reason(error,secret=''):
+    # 只显示本机校验器的短原因，隐藏密钥、HTTP 鉴权和意外出现在字段中的长串。
+    message=' '.join(str(error).split())
+    if secret:message=message.replace(secret,'[已隐藏]')
+    message=re.sub(r'(?i)bearer\s+[^\s,;]+|sk-[a-zA-Z0-9_-]+|[a-zA-Z0-9_./+=-]{36,}', '[已隐藏]', message)
+    return message[:144] or '返回字段与约定不一致'
+
+
 def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeout=1200, progress_event=None):
     # 拆镜、单镜返修、全局设定和看图审片走同一入口，各自保留已有的业务验收。
     config = connection if connection is not None else ai.active()
     prompt='只使用这条消息中提供的剧本、资料和图片，直接返回符合 schema 的 JSON。此调用不需要搜索、终端、外部技能、图片生成或用户确认。\n'+prompt
+    base_prompt=prompt
+    last_reason=''
     with tempfile.TemporaryDirectory(prefix='storyboard-ai-') as temp:
         if config['provider']=='codex':
             base=Path(temp);schema=base/'schema.json';dest=base/'result.json'
@@ -119,11 +137,18 @@ def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeou
             def notify(state,detail):
                 if progress_event:
                     if attempt and state=='waiting':
-                        detail='上一稿未通过校验。'+detail
+                        detail='上一稿未通过校验（'+last_reason+'）。'+detail
                     progress_event(dict(state=state,detail=detail,attempt=attempt+1,maxAttempts=3))
             if config['provider']=='compatible':
                 notify('waiting','正在请求 AI 接口，等待完整回复')
-                reply=ai.chat(config,prompt,schema_obj,images,timeout)
+                try:
+                    reply=ai.chat(config,prompt,schema_obj,images,timeout)
+                except (RuntimeError,TimeoutError) as error:
+                    # API 层可能把 urllib 超时译成通俗错误；权限、额度或连接断开均不触发拆小。
+                    cause=error.__context__
+                    if isinstance(error,TimeoutError) or isinstance(cause,TimeoutError) or isinstance(getattr(cause,'reason',None),TimeoutError) or getattr(cause,'code',0) in (408,504):
+                        raise ModelRequestTimeout('AI 接口等待回复超时。') from None
+                    raise
             else:
                 dest.unlink(missing_ok=True)
                 notify('waiting','正在调用本机 Codex，等待建立会话')
@@ -132,7 +157,7 @@ def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeou
                         code=run_codex_progress(cmd,prompt,timeout,lambda detail:notify('waiting',detail))
                     else:
                         code=subprocess.run(cmd,input=prompt,text=True,capture_output=True,timeout=timeout).returncode
-                except subprocess.TimeoutExpired:raise RuntimeError('本地 Codex 响应超时，请稍后再试。') from None
+                except subprocess.TimeoutExpired:raise ModelRequestTimeout('本地 Codex 响应超时，请稍后再试。') from None
                 if code or not dest.is_file():
                     raise RuntimeError('本地 Codex 调用失败，请检查本机登录、网络及额度。')
                 reply=dest.read_text()
@@ -142,11 +167,11 @@ def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeou
                 ai.validate(output,schema_obj)
                 return convert(output)
             except (ValueError,KeyError,TypeError,IndexError) as error:
-                message=str(error)
-                if config.get('apiKey'):message=message.replace(config['apiKey'],'[已隐藏]')
-                if attempt==2:raise ValueError('模型输出未通过检查：'+message[:320]) from None
-                notify('retrying',f'第 {attempt+1} 次回复未通过校验，准备第 {attempt+2} 次请求')
-                prompt+='\n上一稿未通过数据检查：'+message+'。请修正后返回完整结果。上一稿：'+reply
+                last_reason=correction_reason(error,config.get('apiKey'))
+                if attempt==2:raise InvalidModelOutput('模型输出未通过检查：'+last_reason) from None
+                notify('retrying',f'第 {attempt+1} 次回复未通过校验（{last_reason}），准备第 {attempt+2} 次请求')
+                # 只带最近一次答复和校验原因，第三次不会再拼入之前的长稿。
+                prompt=base_prompt+'\n上一稿未通过数据检查：'+last_reason+'。请修正后返回完整结果。上一稿：'+reply
 
 def stage_request(report,phase,text,**counts):
     if not report:return ask_codex
@@ -233,6 +258,18 @@ def camera_marks(spec):
         marks.append(dict(eye=eye,aim=aim,fov=usable))
     return marks,adjustments
 
+def join_rehearsal_batches(batches):
+    combined=dict(title=batches[0]['title'],roles=[],shots=[])
+    known=set()
+    for batch in batches:
+        for role in batch['roles']:
+            if role['name'] not in known:
+                combined['roles'].append(role)
+                known.add(role['name'])
+        combined['shots'].extend(batch['shots'])
+    return combined
+
+
 def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outline_only=False,approved=None,*,progress_event=None):
     update=progress or (lambda message:None)
     counts=dict(completedCards=0,reviewedCards=0)
@@ -269,7 +306,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         return ask_codex(prompt,schema,check,images)
     # 只有未完成的长任务留下断点；输入、场景图片或输出结构变化时自动使用另一份。
     cache=None
-    if checkpoint and (outline_only or (target_shots(settings) or 0)>12 or len(script)>1200):
+    if checkpoint and (outline_only or approved is not None or (target_shots(settings) or 0)>12 or len(script)>1200):
         config=ai.active()
         signature=json.dumps([script,settings,library,SCHEMA,'director-metered-2',config['provider'],config['baseUrl'],config['model']],ensure_ascii=False,sort_keys=True)
         cache=Path(checkpoint)/hashlib.sha256(signature.encode()).hexdigest()
@@ -397,33 +434,29 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             return bind_riders(project)
         requested=target_shots(settings)
         card_groups=shoot_groups(cards,outline['beats'])
-        batches=[(sorted({int(n) for c in group for n in [c['beat'],*c['alsoCovers']]}),len(group)) for group in card_groups] if len(card_groups)>1 else []
+        def beat_ids_for(group):
+            return sorted({int(n) for c in group for n in [c['beat'],*c['alsoCovers']]})
+        batches=[(beat_ids_for(group),len(group)) for group in card_groups]
         def report_rehearsal(event):
             if progress_event:progress_event(event)
             else:update(event['text'])
-        shooting=RehearsalProgress(card_groups, report_rehearsal)
-        def group_ask(index):
-            def ask(request,schema,check,images):
-                if progress_event:
-                    return ask_codex(request,schema,check,images,progress_event=lambda event:shooting.report(index,event))
-                return ask_codex(request,schema,check,images)
-            return ask
-        if not batches:
-            shooting.report(0)
-            out=group_ask(0)(prompt+'\n导演单：'+json.dumps(cards,ensure_ascii=False),SCHEMA,compile_directed,paths)
-            shooting.report(0,finished=True)
-            if cache:shutil.rmtree(cache,ignore_errors=True)
-            return out
+        shooting=RehearsalProgress(card_groups,report_rehearsal)
         stop_chains=threading.Event()
-        def shoot(index,beat_ids,quota,tail,group):
-            shooting.report(index)
+        def shoot(index,tail,group,segment='',child_files=None):
+            beat_ids=beat_ids_for(group);quota=len(group)
+            def report(event):
+                if segment:event={**event,'detail':segment+' · '+event['detail']}
+                shooting.report(index,event)
+            report(dict(state='working',detail='正在读取本组断点和导演卡'))
             rules='这一轮只拍节拍 '+str(beat_ids)+'，恰好 '+str(quota)+' 镜。只交该批，镜头不是整个剧本。相邻批可能接续同一节拍。首次出现时按全局设定给角色基础身高。上一批最后两镜：'+json.dumps(tail,ensure_ascii=False)
             def check(raw):
                 shots=raw['shots']
                 apply_cards(shots,group)
                 for spec in shots:
                     # 主观镜由人物眼位驱动。其余机位须在保存本批断点之前完成同一组检查。
-                    if spec.get('viewChoice')!='眼睛所见':camera_marks(spec)
+                    if spec.get('viewChoice')!='眼睛所见':
+                        try:camera_marks(spec)
+                        except ValueError as error:raise ValueError(f"{spec['directorId']}：{error}") from error
                 if len(shots)!=quota:raise ValueError('本批必须正好 '+str(quota)+' 镜')
                 ids={int(k) for sh in shots for k in [sh['beat'],*sh['alsoCovers']]}
                 if ids!=set(beat_ids):raise ValueError('本批必须恰好覆盖指定节拍 '+str(beat_ids))
@@ -438,16 +471,56 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                     fixtures={f['name'] for f in outline['fixtures'] if f['scene']==sh['scene']}
                     resolve_events(sh,fixtures)
                 return raw
-            request=prompt+'\n'+rules+'\n本批导演单：'+json.dumps(group,ensure_ascii=False)
+            if not segment and len(card_groups)==1:
+                request=prompt+'\n导演单：'+json.dumps(group,ensure_ascii=False)
+                def validate(raw):
+                    compile_directed(raw)
+                    return raw
+            else:
+                request=prompt+'\n'+rules+'\n本批导演单：'+json.dumps(group,ensure_ascii=False)
+                validate=check
+            # 原批次使用原有签名，已经通过的组在升级后仍可命中。小段额外带两侧导演卡和上一段的实际落幅。
+            if segment:
+                start=next(i for i,c in enumerate(cards) if c['id']==group[0]['id'])
+                end=start+len(group)
+                neighbors=dict(before=cards[start-1] if start else None,after=cards[end] if end<len(cards) else None)
+                request+='\n只参考以下前后镜，勿重复拍摄：'+json.dumps(neighbors,ensure_ascii=False)
             key=hashlib.sha256(request.encode()).hexdigest()[:24]
-            try:
-                item=checkpointed(key,request,SCHEMA,check,paths,ask=group_ask(index),
-                                  on_restore=lambda event:shooting.report(index,event))
-            except Exception:
-                stop_chains.set()
-                shooting.report(index,dict(state='failed',detail='本组排演失败，等待运行中的其他组返回'))
-                raise
-            shooting.report(index,finished=True)
+            def model(r,s,c,imgs):
+                if progress_event:return ask_codex(r,s,c,imgs,progress_event=report)
+                return ask_codex(r,s,c,imgs)
+            def retry_smaller(r,s,c,imgs):
+                # 先恢复完整批次；拆小标记仅在父组尚未保存时使用，避免重开又等一次同样的长请求。
+                marker=cache/(key+'-split') if cache else None
+                if not (marker and marker.exists()):
+                    try:return model(r,s,c,imgs)
+                    except (ModelRequestTimeout,InvalidModelOutput) as problem:
+                        if segment or quota<2:raise
+                        reason=correction_reason(problem)
+                        if marker:marker.touch()
+                else:reason='恢复上一次拆小重试的断点'
+                cut=(quota+1)//2
+                parts=[];previous=tail;accepted_files=[]
+                for i,part in enumerate((group[:cut],group[cut:]),1):
+                    span=part[0]['id'] if len(part)==1 else part[0]['id']+'–'+part[-1]['id']
+                    label=f'小段 {i}/2 {span}'
+                    report(dict(state='retrying',detail=f'{reason}。正在排演{label}'))
+                    try:batch=shoot(index,previous,part,label,accepted_files)
+                    except (ModelRequestTimeout,InvalidModelOutput) as problem:
+                        raise type(problem)(f'{label} 排演失败。{problem}') from problem
+                    previous=(previous+batch['shots'])[-2:]
+                    parts.append(batch)
+                report(dict(state='validating',detail='两个小段已返回，正在复核父组完整性和剪点'))
+                try:return c(join_rehearsal_batches(parts))
+                except (ValueError,KeyError,TypeError,IndexError) as error:
+                    # 子段分别正确但接在一起不成立；只作废这两个子段，下一次重试可重排它们。
+                    for path in accepted_files:path.unlink(missing_ok=True)
+                    raise ValueError(f"{group[0]['id']}–{group[-1]['id']} 合并复核未通过：{error}") from error
+            # 小段只可重试模型校验，不再细拆；每个通过的小段保存独立断点。
+            ask=model if segment else retry_smaller
+            item=checkpointed(key,request,SCHEMA,validate,paths,ask=ask,on_restore=report)
+            if child_files is not None and cache:child_files.append(cache/(key+'.json'))
+            if not segment:shooting.report(index,finished=True)
             return item
         # 同场的前后批次按顺序拍；空间独立的场次可同时工作，最后按剧本序号合并。
         from concurrent.futures import ThreadPoolExecutor
@@ -461,18 +534,18 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             for index,ids,quota in chain:
                 # 已经失败时不再发下一批；正在运行的独立批次可将已完成的结果保存为断点。
                 if stop_chains.is_set():break
-                batch=shoot(index,ids,quota,tail,card_groups[index])
-                out.append((index,batch));tail=batch['shots'][-2:]
+                try:batch=shoot(index,tail,card_groups[index])
+                except Exception as error:
+                    stop_chains.set()
+                    shooting.report(index,dict(state='failed',detail='本组排演失败：'+correction_reason(error)+'。其余运行中的组可继续保存断点'))
+                    raise
+                out.append((index,batch));tail=(tail+batch['shots'])[-2:]
             return out
         with ThreadPoolExecutor(min(3,len(chains))) as pool:
             futures=[pool.submit(copy_context().run,run_chain,chain) for chain in chains]
             ordered=sorted(pair for future in futures for pair in future.result())
         report_rehearsal(dict(phase='assemble',state='validating',text='正在合并场次、校验整部排演',detail='逐镜核对导演镜号、机位、人物与道具衔接'))
-        combined=dict(title=ordered[0][1]['title'],roles=[],shots=[]);known=set()
-        for _,batch in ordered:
-            for role in batch['roles']:
-                if role['name'] not in known:combined['roles'].append(role);known.add(role['name'])
-            combined['shots'].extend(batch['shots'])
+        combined=join_rehearsal_batches([batch for _,batch in ordered])
         out=compile_directed(combined)
         if cache:shutil.rmtree(cache,ignore_errors=True)
         return out

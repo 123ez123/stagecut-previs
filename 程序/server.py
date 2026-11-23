@@ -352,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
             try:return self.reply(mm.public_settings())
             except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':1})
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':2})
         if path.startswith('/api/task/'):
             since=parse_qs(urlparse(self.path).query).get('since',[None])[0]
             try:

@@ -17,8 +17,8 @@ def verify(port):
     info = json.loads(read("/api/info"))
     if info.get("app") != "stagecut" or info.get("outlineProgress", 0) < 2:
         raise ValueError("该端口运行的后台尚未支持拆镜进度和自动保存")
-    if info.get("taskProgress", 0) < 1:
-        raise ValueError("该端口运行的后台尚未支持排演批次、等待与重试进度")
+    if info.get("taskProgress", 0) < 2:
+        raise ValueError("该端口运行的后台尚未支持排演批次、等待和小段重试进度")
     # 拆镜状态由页面、样式和编译后的脚本共同呈现，测试目录里的新版通过不代表用户打开的版本正确。
     for route, filename in [("/", "index.html"), ("/app.js", "app.js"), ("/style.css", "style.css")]:
         if read(route) != (root / filename).read_bytes():
