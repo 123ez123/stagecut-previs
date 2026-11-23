@@ -308,7 +308,7 @@ function cartoonPerformance(host,a){
    select('弹性','elasticMode',opt('off','关闭',fx?'on':'off')+opt('on','挤压后回弹',fx?'on':'off'))+
    (fx?'<div class="duo">'+num('最扁帧','elasticFrame',fx.frame,Math.min(0,fx.frame),Math.max(last,fx.frame))+
    num('压低 %','elasticAmount',Math.round(fx.amount*100),5,65)+
-   num('蓄力帧','elasticAttack',fx.attack,1,14400)+num('回弹帧','elasticRelease',fx.release,1,14400)+'</div>':'');
+   num('蓄力帧','elasticAttack',fx.attack,1,14400)+num('回弹帧','elasticRelease',fx.release,1,14400)+num('回弹次数','elasticBounces',fx.bounces||1,1,3)+'</div>':'');
  host.append(details);
  details.ontoggle=()=>{if(details.isConnected){if(details.open)openPerformances.add(a);else openPerformances.delete(a);}};
  const bounded=(v,lo,hi)=>Math.max(lo,Math.min(hi,Math.round(Number(v)||0)));
@@ -323,7 +323,7 @@ function cartoonPerformance(host,a){
   else a.elastic={frame:frame||Math.round(last/2),attack:4,release:8,amount:.32};
  },{retime:false}));
  bind('teleportFrame',v=>edit(()=>{frame=a.teleport.frame=bounded(v,0,last);},{retime:false}));
- for(const [id,key,min,max] of [['elasticFrame','frame',0,last],['elasticAmount','amount',5,65],['elasticAttack','attack',1,14400],['elasticRelease','release',1,14400]]){
+ for(const [id,key,min,max] of [['elasticFrame','frame',0,last],['elasticAmount','amount',5,65],['elasticAttack','attack',1,14400],['elasticRelease','release',1,14400],['elasticBounces','bounces',1,3]]){
   bind(id,v=>edit(()=>{
    const n=bounded(v,min,max);a.elastic[key]=key==='amount'?n/100:n;
    if(key==='frame')frame=n;

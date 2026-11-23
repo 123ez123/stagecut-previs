@@ -41,3 +41,7 @@ const end=fragments[1];end.actions[0].end[0]=36;
 assert.equal(snapshot(end,1)[0],-35);assert.equal(snapshot(end,2)[0],36);
 assert.deepEqual(elasticScale(undefined,12),[1,1]);
 console.log('通过：瞬移、悬浮和台高、体积守恒回弹、反应镜切分后继续编辑。');
+const second={frame:0,amount:.5,attack:4,release:32,bounces:2};
+const samples=Array.from({length:33},(_,i)=>elasticScale(second,i)[1]);
+const peaks=samples.filter((h,i)=>i>0&&i<32&&h>1&&h>=samples[i-1]&&h>samples[i+1]);
+assert.equal(peaks.length,2);assert(peaks[0]>peaks[1]);assert.equal(samples.at(-1),1);

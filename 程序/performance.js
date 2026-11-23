@@ -9,6 +9,16 @@ export function elasticScale(effect,frame){
  const amount=effect.amount;
  let height;
  if(age<=0)height=1-amount*ease((age+attack)/attack);
+ else if(effect.bounces>1){
+   // 每次回弹的转折留出一帧可见轮廓，幅度逐次衰减，收尾仍精确回到原形。
+   const count=clamp(Math.round(effect.bounces),2,3),beats=[[0,-amount]];
+   for(let i=0;i<count;i++){
+     beats.push([(i+.43)/count,.58*amount*Math.pow(.6,i)]);
+     beats.push([(i+1)/count,i===count-1?0:-.58*amount*Math.pow(.6,i)]);
+   }
+   const u=age/release,hi=beats.findIndex(pt=>pt[0]>=u),a=beats[hi-1],b=beats[hi];
+   height=1+a[1]+(b[1]-a[1])*ease((u-a[0])/(b[0]-a[0]));
+ }
  else{
    const progress=age/release,peak=.42;
    height=progress<peak?1-amount+amount*1.55*ease(progress/peak):1+.55*amount*(1-ease((progress-peak)/(1-peak)));

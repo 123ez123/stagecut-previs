@@ -49,7 +49,7 @@ def prompt(project,shot,observed,speeds):
         if fx:=a.get('teleport'):
             note+=f" 第{min(shot['frames']-1,fx['frame'])}帧由出发点直接切换到落点，两点之间没有行进过程。"
         if fx:=a.get('elastic'):
-            note+=f" 第{fx['frame']}帧压低约{round(fx['amount']*100)}%，用{fx['attack']}帧蓄力，随后在{fx['release']}帧内伸长并回到原形。"
+            note+=f" 第{fx['frame']}帧压低约{round(fx['amount']*100)}%，用{fx['attack']}帧蓄力，随后在{fx['release']}帧内回弹{fx.get('bounces',1)}次并回到原形。"
         m=speeds.get(a['actor'])
         if m and m['distance']>.005:
             if a['action']=='跑' and m['label']=='短距起动':note=f"{r['name']}（参考色 {r['color']}）　短距离起动后到位。"
