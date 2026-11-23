@@ -31,3 +31,9 @@ python3 -m unittest discover -s 程序/tests -p 'test_*.py'
 `node tests/audio_ripple.mjs` 用十镜时间线检查跨镜对白的偏移。代入插入、删除、裁剪和固定音轨后，比较实际入点和原始帧差。`node tests/camera_key_restore.mjs` 检查相机跟随与锁定注视叠加时，只复位尾帧能否恢复原取景。浏览器回归还会在双画面模式下实际点首尾帧和原机位对照，验证循环与编辑互相独立。
 
 信号灯回归用同一场景的两镜验证亮灯时刻，随后切去另一场再回来，核对前镜改变后哪些画面缓存需要重算。运行上面的 Python 用例即可覆盖。
+
+## 拆剧本全流程
+
+运行 `node tests/browser_smoke.cjs --outline-flow`。真实浏览器从项目库建作品、粘贴剧本、查看节拍与导演卡，验证断线、重试，以及关掉全部窗口后结果仍写入作品，服务重启后可用全新浏览器重开。模型回复由本地测试接口提供。设置 `STAGECUT_QA_ARTIFACTS` 可指定截图和验收记录目录。
+
+交付前用 `python3 tests/verify_running_workbench.py 18836` 核对用户打开的实际端口。程序会比较页面、已构建脚本、样式和后台拆镜能力，若运行的是旧服务会返回错误。

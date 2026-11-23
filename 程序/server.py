@@ -1,4 +1,5 @@
 from project_store import LocalProjectStore, Conflict
+from outline_store import OutlineStore
 from voicefiles import append_tracks
 """只监听本机的工作台服务：持久化工程、调度拆镜任务、逐帧编码和 XML 交接。"""
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
@@ -20,6 +21,7 @@ import hashlib
 REVIEW_BUILD=hashlib.sha256(STYLE.encode()+b''.join((ROOT/name).read_bytes() for name in
     ('qa.js','shot-continuity.js','production-review.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
 store=LocalProjectStore(SAVE/'项目库')
+outline_store=OutlineStore(SAVE/'.拆镜任务',store)
 def safe(name):return re.sub(r'[^\w\u4e00-\u9fff.-]+','-',name).strip('.-')[:55] or '工程'
 def unique():return uuid.uuid4().hex[:12]
 def valid(p):
@@ -40,17 +42,45 @@ def outline_key(request):
     digest=hashlib.sha256(json.dumps(source,ensure_ascii=False).encode()).hexdigest()
     return request['project'],request['episode'],digest
 
-def task(fn,report=False,model_job=False,outline=None,assets=None):
+def load_task(key):
+    record=tasks.get(key)
+    if record is not None:return record
+    record=outline_store.fetch(key)
+    if record is None:return {}
+    if record['state']=='working':
+        # 活着的本进程任务一定已经出现在 tasks；磁盘中的孤立 working 属于上次启动。
+        record.update(state='error',reason='interrupted',
+                      message='工作台服务曾重启，任务已中断。已保存的阶段草稿可查看；点重新生成后才会再次调用 AI。')
+        outline_store.remember(key,record)
+    elif record['state']=='saving':
+        # 模型输出已经保存；恢复时只尝试提交这份结果，不再调用模型。
+        outline_store.finish(key,record)
+    tasks[key]=record
+    return record
+
+def public_task(record,since=None):
+    if not record:return {'state':'error','message':'服务已找不到这次任务记录，请重新发起操作。'}
+    progress=record.get('progress')
+    if progress and record['state']=='working' and since==str(progress['seq']):
+        return {'state':'working','startedAt':record['startedAt'],'unchanged':True}
+    return {k:v for k,v in record.items() if k not in ('source','assets')}
+
+def task(fn,report=False,model_job=False,outline=None,assets=None,source=None):
     with lock:
-        previous=tasks.get(outline_jobs.get(outline),{})
+        old_key=outline_jobs.get(outline) or (outline_store.latest(outline) if source else None)
+        previous=load_task(old_key)
         if outline and previous.get('state')=='working' and previous['assets']==assets:
-            return {'job':outline_jobs[outline],'startedAt':previous['startedAt']}
+            return {'job':old_key,'startedAt':previous['startedAt']}
         key=unique()
         started=time.time()
-        tasks[key]=dict(state='working',startedAt=started)
+        record=dict(state='working',startedAt=started)
         if outline:
+            record['assets']=assets
+            if source:
+                record['source']=source
+                outline_store.register(key,record)
             outline_jobs[outline]=key
-            tasks[key]['assets']=assets
+        tasks[key]=record
     def work():
         def update(message):
             with lock:
@@ -63,13 +93,28 @@ def task(fn,report=False,model_job=False,outline=None,assets=None):
                     record['message']=message.get('text','')
                 else:
                     record['message']=message
+                if source:outline_store.remember(key,record)
         try:
             if model_job:
                 with ai.session():value=fn(update) if report else fn()
             else:value=fn(update) if report else fn()
-            with lock:tasks[key].update(state='done',value=value)
+            with lock:
+                record=tasks[key]
+                if source:
+                    record.update(state='saving',value=value)
+                    outline_store.remember(key,record)
+                    outline_store.finish(key,record)
+                else:record.update(state='done',value=value)
         except Exception as e:
-            with lock:tasks[key].update(state='error',message=str(e))
+            with lock:
+                record=tasks[key]
+                if source and 'value' in record and isinstance(e,OSError):
+                    record.update(state='error',reason='save_failed',canRetrySave=True,
+                                  message='导演单已生成，拆镜记录写盘失败。请检查磁盘后重试保存。')
+                else:record.update(state='error',message=str(e))
+                if source:
+                    try:outline_store.remember(key,record)
+                    except OSError:record['message']+=' 当前任务记录也无法写入磁盘。'
     threading.Thread(target=work,daemon=True).start()
     return {'job':key,'startedAt':started}
 
@@ -261,15 +306,13 @@ class Handler(BaseHTTPRequestHandler):
             try:return self.reply(mm.public_settings())
             except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':1})
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2})
         if path.startswith('/api/task/'):
             since=parse_qs(urlparse(self.path).query).get('since',[None])[0]
-            with lock:
-                state={k:v for k,v in tasks.get(path.rsplit('/',1)[-1],{}).items() if k!='assets'}
-                progress=state.get('progress')
-                if progress and state['state']=='working' and since==str(progress['seq']):
-                    state={'state':'working','startedAt':state['startedAt'],'unchanged':True}
-            return self.reply(state or {'state':'error','message':'服务已找不到这次任务记录，请重新发起操作。'})
+            try:
+                with lock:state=public_task(load_task(path.rsplit('/',1)[-1]),since)
+                return self.reply(state)
+            except (ValueError,OSError):return self.reply({'error':'读取拆镜记录失败，请检查工程磁盘后重连。'},code=503)
         if path.removeprefix('/api/') in DRAFTS and path.startswith('/api/'):
             f=draft_file(path.split('/')[-1],self.headers.get('X-Draft-Copy',''))
             with lock:return self.reply(f.read_bytes() if f.exists() else None,headers={'X-Draft-Revision':revision(f)})
@@ -303,6 +346,7 @@ class Handler(BaseHTTPRequestHandler):
                         name=d.get('name','')
                         if name not in [p.name for p in SAVE.glob('*.json') if '自动恢复' in p.name]:raise ValueError('旧版工程不存在')
                         return self.reply(valid(json.loads((SAVE/name).read_text())))
+                    if d['op']=='save':return self.reply(outline_store.save_episode(d,valid))
                     return self.reply(store.act(d,valid))
             if action in DRAFTS:
                 copy=self.headers.get('X-Draft-Copy','');requested=self.headers.get('X-Draft-Revision')
@@ -313,6 +357,15 @@ class Handler(BaseHTTPRequestHandler):
                         copy=unique();dest=draft_file(action,copy)
                     atomic(dest,valid(d))
                     return self.reply({'ok':True,'copy':copy},headers={'X-Draft-Revision':revision(dest)})
+            elif action=='outline-retry-save':
+                with lock:
+                    key=d.get('job');record=load_task(key)
+                    if record.get('state')!='done':
+                        if not record.get('canRetrySave'):raise ValueError('这项任务没有待重试的保存')
+                        record['state']='saving'
+                        outline_store.remember(key,record)
+                        outline_store.finish(key,record)
+                    result=public_task(record)
             elif action=='empty-episode':result=manual('待排镜','')
             elif action in ('outline','outline-current','split'):
                 if d.get('project'):
@@ -321,9 +374,10 @@ class Handler(BaseHTTPRequestHandler):
                 scope=outline_key(d) if action in ('outline','outline-current') else None
                 if action=='outline-current':
                     with lock:
-                        key=outline_jobs.get(scope)
-                        entry=tasks.get(key,{})
-                        return self.reply({'job':key,'startedAt':entry['startedAt'],'state':entry['state']} if entry.get('state') in ('working','done') else {'job':None})
+                        key=outline_jobs.get(scope) or outline_store.latest(scope)
+                        entry=load_task(key)
+                        found={'job':key,'startedAt':entry['startedAt'],'state':entry['state']} if entry else {'job':None}
+                    return self.reply(found)
                 def make(update):
                     if d.get('manual'):return manual(d['script'],d.get('settings',''))
                     project=split_ai(d['script'],d.get('settings',''),d.get('library',[]),update,SAVE/'.拆镜断点',outline_only=action=='outline',approved=d.get('outline'),progress_event=update if action=='outline' else None)
@@ -332,7 +386,9 @@ class Handler(BaseHTTPRequestHandler):
                     return with_voices(project)
                 # 场景参考改变后，用户主动生成时应开启新任务。恢复查询只依赖作品与已保存的文字。
                 assets=hashlib.sha256(json.dumps(d.get('library',[]),sort_keys=True,ensure_ascii=False).encode()).hexdigest() if scope else None
-                result=task(make,report=True,model_job=not d.get('manual'),outline=scope,assets=assets)
+                with lock:
+                    source=outline_store.context(scope,d) if scope else None
+                    result=task(make,report=True,model_job=not d.get('manual'),outline=scope,assets=assets,source=source)
             elif action=='revise':result=task(lambda:revise_request(d),model_job=True)
             elif action=='mm-cast':
                 speaker=str(d.get('speaker','')).strip()
@@ -365,7 +421,17 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(result)
         except Conflict as e:self.reply({'error':str(e)},code=409)
         except Exception as e:self.reply({'error':str(e)},code=400)
+def recover_durable_tasks():
+    # 只扫尚在处理的任务标记。即使没有用户打开作品，重启也会补写已经生成的最终结果。
+    for key in outline_store.pending():
+        try:
+            with lock:load_task(key)
+        except (OSError,ValueError):
+            # 保留原始文件与标记，磁盘恢复后客户端仍可再次读取。
+            continue
+
 def cleanup():
+    recover_durable_tasks()
     while True:
         time.sleep(60)
         for k,r in list(renders.items()):

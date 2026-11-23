@@ -35,9 +35,14 @@ class OutlineProgressTests(unittest.TestCase):
             self.assertEqual(chat.call_count,8)
             # 输入完全相同，三个已通过校验的节拍步骤可复用真实断点。
             cached=[]
-            chat.side_effect=[json.dumps(r) for r in [*card_groups,review,review]]
+            # 第二组连接失败；重新进入时取回已验的第一组，继续第二组和两组剪点复核。
+            chat.side_effect=[json.dumps(card_groups[0]),RuntimeError('连接中断')]
+            with self.assertRaisesRegex(RuntimeError,'连接中断'):
+                planner.split_ai(script,'全片13镜',checkpoint=checkpoint,outline_only=True,progress_event=cached.append)
+            cached.clear()
+            chat.side_effect=[json.dumps(r) for r in [card_groups[1],review,review]]
             planner.split_ai(script,'全片13镜',checkpoint=checkpoint,outline_only=True,progress_event=cached.append)
-            self.assertEqual(len([e for e in cached if e['state']=='cached']),3)
+            self.assertEqual(len([e for e in cached if e['state']=='cached']),4)
         self.assertEqual(result['cards'][0]['id'],'D001')
         self.assertEqual(result['cards'][-1]['id'],'D013')
         self.assertTrue(any(e['state']=='retrying' and e['attempt']==1 for e in events))

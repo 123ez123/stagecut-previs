@@ -259,7 +259,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         return ask_codex(prompt,schema,check,images)
     # 只有未完成的长任务留下断点；输入、场景图片或输出结构变化时自动使用另一份。
     cache=None
-    if checkpoint and ((target_shots(settings) or 0)>12 or len(script)>1200):
+    if checkpoint and (outline_only or (target_shots(settings) or 0)>12 or len(script)>1200):
         config=ai.active()
         signature=json.dumps([script,settings,library,SCHEMA,'director-metered-2',config['provider'],config['baseUrl'],config['model']],ensure_ascii=False,sort_keys=True)
         cache=Path(checkpoint)/hashlib.sha256(signature.encode()).hexdigest()
@@ -278,6 +278,32 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         with tempfile.NamedTemporaryFile('w',dir=cache,delete=False,encoding='utf8') as tmp:json.dump(data,tmp,ensure_ascii=False)
         os.replace(tmp.name,f)
         return data
+    group_files=set()
+    def ask_group(request,schema,check,images):
+        if cache is None:return ask_outline(request,schema,check,images)
+        # 复核会把原始 edits 转为已合并的卡；缓存原始答复，取回时重做当前组的全部校验。
+        stamp=hashlib.sha256(json.dumps([request,schema],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        path=cache/('group-'+stamp+'.json')
+        if path.is_file():
+            try:
+                raw=json.loads(path.read_text(encoding='utf8'))
+                ai.validate(raw,schema)
+                value=check(raw)
+            except (ValueError,KeyError,IndexError,TypeError):pass
+            else:
+                group_files.add(path)
+                publish(dict(state='cached',detail='已恢复并校验上次完成的这一组'))
+                return value
+        def keep(raw):
+            # 校验可能把行号引用展开成原文，因此先保留收到的 JSON，再验证与写入。
+            blob=json.dumps(raw,ensure_ascii=False)
+            value=check(raw)
+            cache.mkdir(parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile('w',dir=cache,delete=False,encoding='utf8') as tmp:tmp.write(blob)
+            os.replace(tmp.name,path)
+            group_files.add(path)
+            return value
+        return ask_outline(request,schema,keep,images)
     step('beats','正在读取已确认的导演单' if approved is not None else '正在拆剧情节拍、角色与实物道具')
     prompt=PROMPT+DIRECTION+' 遇到驾驶或追逐，按每次信息变化决定是否进入真正的车手眼位、车轮或手部大特写、路旁定机或空间全景。切换赛道两侧先给沿轴或俯视重建方向。先逐项复核原文，再查连续三镜是否只是同侧同速跟拍，再复核路标间距/时间、速度进出和身体滞后。将具体观测点写入 intent，勿只写景别名称。每一镜里每个人只能有一行 action，两个连续动作可拆为两镜。滑过桌面的信封等用 event 滑动及 prop，起止角色分别是递出与接收的人。需要交接的主要道具用 prop 记录持有人和接收人，持有人要在 actions 中。持续持有时 fromActor 与 toActor 相同；不拍道具可填 null。角色名字必须严格一致。\n全局设定：'+settings+'\n剧本：\n'+script
     prompt+='\n仅在原文确认骑手和载具的骑乘区间时，对应人物和车在同一镜内共用 X/Z 行车基准点，动作填坐着；ground0/ground1 是米，每端骑手模型根节点高度等于同端车所在的路面高度加对应坐姿基面高度。保留骑手自身的朝向和上身反应。上车、下车、被甩出、换车或步行时，另写其独立动作与轨迹并交代发生在哪一镜。不要依据颜色、距离或同框关系配对。'
@@ -306,10 +332,10 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                 beats_ready(outline)
             step('cards','正在编制逐镜导演单')
             groups=shoot_batches(outline,target_shots(settings)) or [(list(range(1,len(outline['beats'])+1)),target_shots(settings))]
-            outline['cards']=build_cards(outline,script,settings,groups,ask_outline,CARD_SCHEMA,update,
+            outline['cards']=build_cards(outline,script,settings,groups,ask_group,CARD_SCHEMA,update,
                                         group_event=milestone if progress_event else None)
             step('review','开拍前审核 · 逐镜信息差、走位与衔接')
-            outline['cardReview']=review_cards(outline,script,ask_outline,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
+            outline['cardReview']=review_cards(outline,script,ask_group,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
                                               group_event=milestone if progress_event else None)
         else:
             outline=validate_outline(approved,script,requested_seconds(settings))
@@ -321,10 +347,12 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                 step('review','开拍前复核 · 当前版本的运动表与剪点')
                 extra=obj(dict(items=seq(obj(dict(id=S,previs=CARD_SCHEMA['properties']['cards']['items']['properties']['previs'])))))
                 complete_legacy_cards(cards,script,settings,ask_outline,extra)
-                outline['cardReview']=review_cards(outline,script,ask_outline,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
+                outline['cardReview']=review_cards(outline,script,ask_group,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
                                                   group_event=milestone if progress_event else None)
                 outline['reviewStale']=False
         if outline_only:
+            # 只有失败或中断的工作需保留分组；明确重新生成时可以得到新的拍法。
+            for path in group_files:path.unlink(missing_ok=True)
             publish(dict(state='ready',detail='导演单已通过检查，正在交回工作台'))
             return outline
         prompt+=' 按各节拍 targetSeconds 总额分配镜长，上一拍未完成的问题在接下来的镜头中兑现。'

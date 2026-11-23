@@ -12,27 +12,32 @@ export async function outlineSignature(script,settings,rulesVersion){
 }
 
 // 计时独立于轮询。模型沉默时只更新时间，绝不凭经过的秒数填写镜头数或推进阶段。
-export function outlineProgress(container,startedAt){
- container.innerHTML='<div class="outlineProgress"><ol aria-label="拆镜步骤">'+steps.map(([,label],i)=>'<li><span aria-hidden="true">'+(i+1)+'</span>'+label+'</li>').join('')+'</ol>'+
- '<div role="status" aria-live="polite" aria-atomic="true"><strong data-field="text"></strong><p data-field="detail"></p><p data-field="counts"></p></div>'+
- '<details class="outlineDraft" hidden><summary>已生成草稿<span data-field="sample"></span></summary><ol data-field="draft"></ol></details>'+
+export function outlineProgress(container,startedAt,framingNames={}){
+ container.innerHTML='<div class="outlineProgress"><div class="outlineTop"><strong data-field="text" role="status"></strong><button type="button" data-field="hide" aria-controls="outlineDetail" aria-expanded="true">收起详情</button></div><ol aria-label="拆镜步骤">'+steps.map(([,label],i)=>'<li><span aria-hidden="true">'+(i+1)+'</span>'+label+'</li>').join('')+'</ol>'+
+ '<div id="outlineDetail"><div role="status" aria-live="polite" aria-atomic="true"><p data-field="detail"></p><p data-field="counts"></p></div>'+
+ '<details class="outlineDraft" open hidden><summary>已生成草稿<span data-field="sample"></span></summary><ol data-field="draft"></ol></details>'+
  '<div class="outlineClock"><span data-field="age"></span><span data-field="since"></span></div><p data-field="contact"></p>'+
- '<button type="button" data-field="hide" hidden>稍后查看</button></div>';
+ '</div></div>';
  const el=Object.fromEntries(Array.from(container.querySelectorAll('[data-field]'),v=>[v.dataset.field,v]));
+ const details=container.querySelector('#outlineDetail');
+ function expand(open){
+  details.hidden=!open;el.hide.setAttribute('aria-expanded',String(open));el.hide.textContent=open?'收起详情':'展开详情';
+ }
+ el.hide.onclick=()=>expand(details.hidden);
  const markers=Array.from(container.querySelectorAll('ol[aria-label="拆镜步骤"] li'));
  let began=startedAt,lastUpdate=0,lastKey='',phase='',connection='',waiting=false,draftKey='';
  function preview(p){
   if(!Array.isArray(p.previewBeats)&&!Array.isArray(p.previewCards))return;
   const beats=p.previewBeats||[],cards=p.previewCards||[];
-  const key=JSON.stringify([beats,cards]);if(key===draftKey)return;
+  const key=JSON.stringify([beats,cards,p.reviewedCards||0]);if(key===draftKey)return;
   draftKey=key;
   const rows=[
-   ...beats.map((item,i)=>['节拍 '+(i+1)+(item.scene?' · '+item.scene:''),item.change||item.source]),
-   ...cards.map(item=>[[item.id,item.framing].filter(Boolean).join(' · '),item.purpose])
+   ...cards.map((item,i)=>[[item.id,framingNames[item.framing]??item.framing,i<(p.reviewedCards||0)?'已复核':'待复核'].filter(Boolean).join(' · '),item.purpose]),
+   ...beats.map((item,i)=>['节拍 '+(i+1)+(item.scene?' · '+item.scene:''),item.change||item.source])
   ];
   const details=el.draft.closest('details');details.hidden=rows.length===0;
   if(!rows.length)return;
-  const sample=rows[cards.length?beats.length:0];setText(el.sample,sample.join('　'));
+  const sample=rows[0];setText(el.sample,sample.join('　'));
   const pos=el.draft.scrollTop;
   const items=rows.map(([title,text])=>{
    const li=document.createElement('li'),b=document.createElement('b'),span=document.createElement('span');
@@ -73,12 +78,17 @@ export function outlineProgress(container,startedAt){
  }
  const timer=setInterval(clock,1000);
  return {update,connection(message){connection=message;clock();},
-  allowHide(callback){el.hide.hidden=false;el.hide.onclick=callback;},
-  stop(){clearInterval(timer);el.hide.hidden=true;el.hide.onclick=null;}};
+  expand(){expand(true);},
+  fail(title){
+   waiting=false;connection='';clock();
+   const step=el.text.textContent;
+   write('text',title);write('detail',step?'上次进展　'+step:'');
+  },
+  stop(){clearInterval(timer);}};
 }
 
-// “稍后查看”只停止当前窗口读状态，后台工作继续；临时断线只重查同一个任务号。
-export async function watchOutline(record,view,get,signal){
+// 临时断线只重查同一个任务号；编辑者改用另一稿时终止本页轮询，后台仍可保留阶段记录。
+export async function watchOutline(record,view,get,signal,onReachable){
  let failures=0,seq;
  while(!signal.aborted){
   let state;
@@ -94,9 +104,13 @@ export async function watchOutline(record,view,get,signal){
   }
   if(signal.aborted)break;
   if(state){
+   if(onReachable){onReachable();onReachable=null;}
    failures=0;view.connection('');
-   if(state.state==='error')throw Error(state.message||state.error||'导演拆镜失败');
-   if(state.state==='done')return state.value??state.result;
+   if(state.state==='error'){
+    if(state.progress)view.update(state.progress,state.startedAt);
+    throw Object.assign(Error(state.message||state.error||'导演拆镜失败'),{canRetrySave:state.canRetrySave,reason:state.reason});
+   }
+   if(state.state==='done')return state;
    if(!state.unchanged){
     const p=state.progress||{phase:'legacy',text:state.message||'后台已接收任务',detail:'正在等待下一条后台进展。'};
     if(p.seq!=null)seq=p.seq;

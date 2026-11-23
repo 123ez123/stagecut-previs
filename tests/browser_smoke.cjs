@@ -9,7 +9,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 
 const program = path.resolve(__dirname, '..', '程序');
 const children = [];
-let temporary, socket, cleaning;
+let temporary, socket, cleaning, serviceProcess;
 const errors = [];
 
 function findChrome() {
@@ -66,11 +66,18 @@ function cleanup() {
   return cleaning;
 }
 
-async function startService() {
+async function stopChild(child){
+  const exited=new Promise(resolve=>child.once('exit',resolve));
+  process.kill(-child.pid,'SIGTERM');
+  await exited;
+  children.splice(children.indexOf(child),1);
+}
+
+async function startService(port=0) {
   // 交给内核分配测试端口，无需占用正式工作台的端口或读取它的工程目录。
   const code = [
     'from server import ThreadingHTTPServer, Handler',
-    "with ThreadingHTTPServer(('127.0.0.1',0), Handler) as service:",
+    "with ThreadingHTTPServer(('127.0.0.1',"+Number(port)+"), Handler) as service:",
     "    print(service.server_port, flush=True)",
     '    service.serve_forever()'
   ].join('\n');
@@ -79,14 +86,15 @@ async function startService() {
       MINIMAX_API_KEY:'',STAGECUT_SETTINGS_DIR:path.join(temporary,'settings'),
       STAGECUT_DATA_DIR:path.join(temporary,'data'),STAGECUT_OUTPUT_DIR:path.join(temporary,'export')}
   });
+  serviceProcess=child;
   let output='';child.stdout.on('data',buf=>{output+=buf;});
-  const port=await waitFor(()=>output.trim().match(/^\d+$/)?.[0],'临时工作台启动');
-  return 'http://127.0.0.1:'+port;
+  const servingPort=await waitFor(()=>output.trim().match(/^\d+$/)?.[0],'临时工作台启动');
+  return 'http://127.0.0.1:'+servingPort;
 }
 
-async function startBrowser(executable) {
-  const profile=path.join(temporary,'browser');
-  launch(executable,['--headless','--no-first-run','--disable-background-networking',
+async function startBrowser(executable, profileName='browser') {
+  const profile=path.join(temporary,profileName);
+  const child=launch(executable,['--headless','--no-first-run','--disable-background-networking',
     '--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader',
     '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank']);
   const port=await waitFor(async()=>{
@@ -130,7 +138,12 @@ async function startBrowser(executable) {
   }
   await send('Runtime.enable');await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
-  return {send,evaluate,until,click};
+  async function close(){
+    // 关闭整个测试浏览器；后台继续运行。重开使用全新配置，避免 sessionStorage 掩盖结果未保存。
+    await stopChild(child);
+    socket.close();
+  }
+  return {send,evaluate,until,click,close};
 }
 
 async function run(){
@@ -138,7 +151,13 @@ async function run(){
   if(typeof WebSocket!=='function')throw Error('需要 Node.js 22 或更高版本。');
   const executable=findChrome();
   temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
-  const origin=await startService(),{send,evaluate,until,click}=await startBrowser(executable);
+  const origin=await startService();
+  if(process.argv.includes('--outline-flow')){
+    return require('./outline_browser_flow.cjs')({origin,temporary,waitFor,errors,
+      restartService:async()=>{await stopChild(serviceProcess);await startService(new URL(origin).port);},
+      openBrowser:profile=>startBrowser(executable,profile)});
+  }
+  const {send,evaluate,until,click}=await startBrowser(executable);
   async function checkFieldRow(selector){
     const boxes=await evaluate(`Array.from(document.querySelector(${JSON.stringify(selector)}).children,el=>el.getBoundingClientRect().toJSON())`);
     assert(boxes.length>=2 && boxes.every(r=>r.width>0 && r.height>0),'属性行必须可见 '+selector);
