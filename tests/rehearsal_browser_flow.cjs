@@ -55,9 +55,10 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
   const apiCount=()=>query("Number(sessionStorage.getItem('qaSplitCount'))");
   const metric=()=>query("(()=>{const el=document.querySelector('#taskProgress');return el&&[el.getAttribute('value'),el.getAttribute('max')];})()");
   async function geometry(){
-    const bounds=await query(`(()=>{const s=document.querySelector('#taskTime'),bar=document.querySelector('#taskProgress'),dialog=document.querySelector('#dialog');
-      if(!s||!bar||!dialog.open)return null;
-      const t=s.getBoundingClientRect(),b=bar.getBoundingClientRect(),d=dialog.getBoundingClientRect();
+    const bounds=await query(`(()=>{const s=document.querySelector('#taskTime'),bar=document.querySelector('#taskProgress'),dialog=document.querySelector('#rehearsalDock');
+      const container=document.querySelector('#dialog[open]')||(!dialog.hidden?dialog:null);
+      if(!s||!bar||!container)return null;
+      const t=s.getBoundingClientRect(),b=bar.getBoundingClientRect(),d=container.getBoundingClientRect();
       return {text:s.textContent.trim(),above:t.bottom<=b.top+1,left:d.left,right:d.right,width:innerWidth,
         visible:b.width>0&&b.height>0,label:bar.getAttribute('aria-label')||bar.getAttribute('aria-labelledby'),live:s.getAttribute('role')||s.getAttribute('aria-live')};})()`);
     assert(bounds?.above&&bounds.visible&&bounds.left>=0&&bounds.right<=bounds.width+1,JSON.stringify(bounds));
@@ -95,15 +96,21 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     const key=row=>JSON.parse(row.prompt.split('\n本批导演单：').at(-1))[0].id;
     const batches=Object.fromEntries(provider.requests.slice(6,8).map(row=>[key(row),row]));
     assert.deepEqual(Object.keys(batches).sort(),['D001','D002']);
-    await until("document.querySelector('#dialog').open && document.querySelector('#taskTime')?.innerText");
+    await until("!document.querySelector('#rehearsalDock').hidden && document.querySelector('#taskTime')?.innerText");
     if(!await query("!!document.querySelector('#taskProgress')")){
       await shot('00-旧版排演弹窗');
-      throw Error('排演已提交两组模型请求，弹窗却没有分组进度控件。页面文字：'+await query("document.querySelector('#dlgBody').innerText"));
+      throw Error('排演已提交两组模型请求，任务面板却没有分组进度控件。页面文字：'+await query("document.querySelector('#rehearsalDockBody').innerText"));
     }
     assert(outlineHasWaitingBar,'拆镜阶段也要有可见进度条');
     await until("document.querySelector('#taskCount')?.innerText.includes('2')");
     await geometry();assert.deepEqual(await metric(),['0','2']);
     await shot('01-两组排演等待');
+    await click('#rehearsalDockToggle');
+    assert.equal(await query("document.querySelector('#rehearsalDockToggle').getAttribute('aria-expanded')"),'false');
+    await click('#scriptInput');
+    assert.equal(await query("document.activeElement.id"),'scriptInput');
+    assert.equal(await apiCount(),1);
+    await click('#rehearsalDockToggle');
     batches.D002.finish(performed(1));
     await until("document.querySelector('#taskProgress')?.value===1 && document.querySelector('#taskProgress')?.max===2");
     assert.equal((await readProject()).shots.length,1,'占位镜不能被尚未完成的排演覆盖');
@@ -125,15 +132,15 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     await click('.taskBackground');
     await until("!location.search.includes('episode=') && !!document.querySelector('.episodeRow a')");
     await click('.episodeRow a');
-    await until("document.querySelector('#dialog').open && document.querySelector('#taskProgress')?.value===1");
+    await until("!document.querySelector('#rehearsalDock').hidden && document.querySelector('#taskProgress')?.value===1");
     assert.equal(await apiCount(),1);assert.equal(provider.requests.length,8);
     pass('排演中点返回项目，再从作品列表重新进入，自动恢复到1/2镜，模型请求数保持。');
     await browser.send('Page.reload',{ignoreCache:true});
-    await until("document.querySelector('#dialog').open && document.querySelector('#taskProgress')?.value===1");
+    await until("!document.querySelector('#rehearsalDock').hidden && document.querySelector('#taskProgress')?.value===1");
     assert.equal(await apiCount(),1);
     await browser.close(); browser=await openBrowser('rehearsal-return');await watchSubmission();
     await browser.send('Page.navigate',{url});
-    await until("document.querySelector('#dialog').open && document.querySelector('#taskProgress')?.value===1");
+    await until("!document.querySelector('#rehearsalDock').hidden && document.querySelector('#taskProgress')?.value===1");
     assert.equal(await apiCount(),0);assert.equal(provider.requests.length,8);
     pass('刷新和用全新浏览器打开同一作品，自动接回同一次排演，进度仍为1/2。');
     await browser.close();browser=null;
@@ -163,7 +170,7 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     await until("document.querySelector('#taskTime')?.innerText.includes('重新确认保存')");
     await shot('03b-恢复丢失的保存回执');
     await waitFor(async()=>{const p=await readProject();return p.shots.length===2&&p.shots.every(s=>s.frames===72);},'保存两镜各72帧',15000);
-    await until("!document.querySelector('#dialog').open");
+    await until("document.querySelector('#rehearsalDockBody')?.innerText.includes('已保存')");
     assert.equal(await apiCount(),0);
     const commits=await query('window.qaCommits');assert.equal(commits.length,2);
     assert(commits[0].job&&Number.isInteger(commits[0].revision));assert.deepEqual(commits[0],commits[1]);
@@ -219,7 +226,7 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
   } catch(error){
     if(browser){
       await shot('验收中断的界面').catch(()=>{});
-      const visible=await query("document.querySelector('#dialog').open?document.querySelector('#dialog').innerText:document.querySelector('#status').innerText").catch(()=>'');
+      const visible=await query("document.querySelector('#dialog').open?document.querySelector('#dialog').innerText:document.querySelector('#rehearsalDockBody').innerText+' '+document.querySelector('#status').innerText").catch(()=>'');
       if(visible)error.message+='。页面显示 '+visible.trim().slice(0,400);
     }
     throw error;

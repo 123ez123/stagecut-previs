@@ -86,3 +86,13 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
 .taskTiming dl>div{display:flex;justify-content:space-between;gap:12px;padding:2px 0}
 .taskTiming dd{margin:0;white-space:nowrap;font-variant-numeric:tabular-nums}
 #dlgBody .taskTiming p,.taskTiming p{margin:4px 0 0;color:var(--muted);font-size:12px}
+
+.rehearsalDock{position:fixed;z-index:15;inset:auto 1rem 1rem auto;width:min(30rem,calc(100vw - 2rem));max-height:min(32rem,54dvh);overflow:auto;color:var(--ink,#eee);background:var(--surface,#191d1b);padding:.85rem 1rem;border:1px solid var(--border,#4e5950);border-radius:.75rem;box-shadow:0 .8rem 2rem #0006}
+.rehearsalDock .strip{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.rehearsalDock h2{font-size:1rem;margin:0}
+.rehearsalDock .taskMeter{margin:.4rem 0 .6rem}
+.rehearsalDock .taskMeter .taskFolded,.rehearsalDock.isCollapsed .taskBackground{display:none}
+.rehearsalDock .taskBackground{display:block;margin-top:.35rem}
+.rehearsalDock #rehearsalDockBody>button{margin:.25rem .4rem 0 0}
+#screen #webglNotice{position:absolute;z-index:3;left:12%;right:12%;top:24%;padding:1rem;color:var(--ink,#eee);background:var(--surface,#191d1b);border-radius:.5rem;pointer-events:none}
+#screen #webglNotice[hidden], #screen:has(#mapCanvas:not([hidden])) #webglNotice{display:none}

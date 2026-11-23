@@ -292,8 +292,20 @@ function loadAsset(asset){
 export class Stage{
  constructor(host,opts={}){
   this.host=host;this.world=new T.Scene();this.world.background=new T.Color('#adb7ac');this.world.fog=new T.FogExp2('#b6bcae',.037);
-  this.r=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});this.r.setPixelRatio(1);this.r.shadowMap.enabled=true;this.r.shadowMap.type=T.PCFShadowMap;
-  this.r.toneMapping=T.ACESFilmicToneMapping;this.r.toneMappingExposure=1.03;host.append(this.r.domElement);
+  this.hasWebGL=opts.geometryOnly!==true;
+  if(this.hasWebGL){
+   try{this.r=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});}
+   catch(error){if(!opts.allowGeometryOnly)throw error;this.hasWebGL=false;}
+  }
+  if(this.hasWebGL){
+   this.r.setPixelRatio(1);this.r.shadowMap.enabled=true;this.r.shadowMap.type=T.PCFShadowMap;
+   this.r.toneMapping=T.ACESFilmicToneMapping;this.r.toneMappingExposure=1.03;
+  }else{
+   // 仍用同一份 Three.js 场景和相机做几何计算；不交付空白截图或视频。
+   const canvas=document.createElement('canvas');canvas.hidden=true;
+   this.r={domElement:canvas,setSize(w,h){canvas.width=w;canvas.height=h;},render(){},dispose(){},forceContextLoss(){}};
+  }
+  host.append(this.r.domElement);
   this.world.add(new T.HemisphereLight(0xfff1da,0x94969c,1.72));const sun=new T.DirectionalLight(0xffdfa5,2.7);sun.position.set(-3.9,7.8,3);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-6,right:6,top:6,bottom:-6,near:.1,far:25});sun.shadow.normalBias=.017;sun.shadow.bias=-.0003;this.world.add(sun);
   this.cam=new T.PerspectiveCamera(40,16/9,.012,1500);this.cast={};this.sceneSignature=null;this.actorSignature=null;this.serial=0;this.ready=Promise.resolve();
   this.lightTrail=group(this.world);this.lightTrail.visible=false;
@@ -309,7 +321,7 @@ export class Stage{
   box(flag,'#fdc639',.215,.565,0,.43,.31,.018);
   this.propVariants['信号旗']=[flag];
   this.propVariants['光点']=[ball(this.prop,'#ffe082',0,0,0,.08)];
-  if(!opts.offscreen){
+  if(!opts.offscreen&&this.hasWebGL){
    this.orbit=new OrbitControls(this.cam,this.r.domElement);this.orbit.enabled=false;this.orbit.minDistance=this.cam.near*2;this.orbit.maxDistance=this.cam.far;this.orbit.enableDamping=false;
    this.orbit.addEventListener('change',()=>{
     if(!this.userOrbit)return;
@@ -703,6 +715,7 @@ export class Stage{
   return {x:screen.x,y:screen.y,visible:screen.z>=-1&&screen.z<=1&&Math.abs(screen.x)<=1&&Math.abs(screen.y)<=1};
  }
  async jpg(){
+  if(!this.hasWebGL)throw Error('浏览器不支持 WebGL，无法输出画面。');
   let surface=this.r.domElement;
   const record=this.filmSample;
   if(record&&record.shot.frames>1){
