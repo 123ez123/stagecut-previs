@@ -36,6 +36,7 @@ import {tags,frames as framingNames,cardFields,composition,duplicateShot,neighbo
 import {MixPlayer} from './mixplayer.js';
 import {renderBed,acousticTimeline} from './sound.js';
 import {bridgeCuts} from './continuity.js';
+import {axisIntent} from './cut_axis.js';
 import {coverage} from './coverage.js';
 import catalog from './catalog.json';
 import {floorplan} from './floorplan.js';
@@ -198,7 +199,7 @@ function clipTools(){
  const current=shot();
  const checks=neighborNote(p.shots[idx-1],current)||[];
  const first=checks[0],name=first&&p.roles.find(r=>r.id===first.actor)?.name;
- $('spliceInfo').textContent=first?'入镜接点 · '+name+' 起点与前镜相差 '+first.meters.toFixed(1)+' 米，朝向差 '+Math.round(first.yaw)+'°（省略时间时可保留）':current.entry?'入镜 · '+current.entry:'';
+ $('spliceInfo').textContent=axisIntent(current)?'导演标记 · 有意越轴：'+axisIntent(current):first?'入镜接点 · '+name+' 起点与前镜相差 '+first.meters.toFixed(1)+' 米，朝向差 '+Math.round(first.yaw)+'°（省略时间时可保留）':current.entry?'入镜 · '+current.entry:'';
 }
 function selectAfterEdit(i){clearVoiceSelection();idx=i;frame=key=0;who=shot().focus;}
 function moveClip(from,to){if(from===to||to<0||to>=p.shots.length)return;edit(()=>{const [s]=p.shots.splice(from,1);p.shots.splice(to,0,s);selectAfterEdit(to);},{retime:false});revealClip();}
@@ -369,7 +370,7 @@ function directorSheet(){
  const sceneSources=sourceRows.length?'<details class="checkNotes sceneSources"><summary>节拍与剧本行号</summary><ol>'+
   sourceRows.map(v=>'<li>'+esc(v.heading? v.heading+' · ':'')+esc(v.ambiguous?'原文重复或无法唯一定位，请与剧本复核。':'原文第 '+v.firstLine+(v.lastLine===v.firstLine?'':'–'+v.lastLine)+' 行')+': '+esc(plan.beats[v.beat-1]?.source||'')+'</li>').join('')+
   '</ol><p class="hint">行号按左侧非空剧本行计算；它们定位证据，不决定剪在哪一帧。</p></details>':'';
- host.innerHTML=reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt">'+composition(c.framing)+'</span><span><small>'+esc(c.id+' · '+framingNames[c.framing]+' · '+c.owner)+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody"><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ host.innerHTML=reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt">'+composition(c.framing)+'</span><span><small>'+esc(c.id+' · '+framingNames[c.framing]+' · '+c.owner)+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody"><p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
  const lastTiming=(rehearsalIssue?.plan===active&&rehearsalIssue?.timing)||p.rehearsalTiming;
  if(lastTiming)renderTaskTiming(host,lastTiming,'上次排演耗时');
  // 更换项目设定后仍可翻看当时的导演单，重新生成后才能按新设定拍摄。
@@ -1001,8 +1002,29 @@ function inspector(){
  }
  if(tab==='quick'||tab==='shot'){
   const section=document.createElement('details');section.className='repairControls';
-  section.innerHTML='<summary>返修保护</summary><label><input type="checkbox" data-lock="camera">锁定机位</label><label><input type="checkbox" data-lock="acting">锁定表演与节奏</label>'+button('priorVersion','比较 / 还原本镜');
-  host.append(section);section.open=!!(s.repairLocks?.camera||s.repairLocks?.acting);
+  section.innerHTML='<summary>返修保护</summary><label><input type="checkbox" data-lock="camera">锁定机位</label><label><input type="checkbox" data-lock="acting">锁定表演与节奏</label>'+
+   field('有意越轴的理由（非必填）','axisIntent',s.axisIntent||'','text','maxlength="160" placeholder="例如：跟角色过门，视点换到走廊一侧"')+
+   '<p class="hint">同场自动衔接保留这里锁定的机位与调度。说明越轴理由后，仍需连看前后镜。</p>'+button('priorVersion','比较 / 还原本镜');
+  host.append(section);section.open=!!(s.repairLocks?.camera||s.repairLocks?.acting||axisIntent(s));
+  const axisField=$('axisIntent');
+  let snapped=false;
+  axisField.onfocus=()=>{snapped=false;};
+  axisField.oninput=event=>{
+   if(event.isComposing||busy)return;
+   const next=axisField.value.trim();
+   if(next&&next.length<4||next===(s.axisIntent||''))return;
+   // 先把有效输入写入当前镜头；焦点离开或随即切镜时不会丢给被卸载的控件。
+   if(!snapped){snapshot();snapped=true;}
+   if(next)s.axisIntent=next;else delete s.axisIntent;
+   productionReport=null;issues=null;if(p.visualReview)p.visualReview.stale=true;
+   $('undo').disabled=!history.length;$('redo').disabled=!future.length;rev++;saveSoon();clipTools();
+   status(next?'已标记有意越轴，仍可连看前后镜确认。':'已清除越轴说明，轴线检查恢复。');
+  };
+  axisField.onblur=()=>{
+   if(axisField.value.trim().length>0&&axisField.value.trim().length<4){
+    axisField.value=s.axisIntent||'';status('不足四字的越轴说明未生效，可以补写或清空。');
+   }
+  };
   for(const input of section.querySelectorAll('[data-lock]')){
    input.checked=!!s.repairLocks?.[input.dataset.lock];input.onchange=()=>edit(()=>{(s.repairLocks??={})[input.dataset.lock]=input.checked;},{retime:false,visual:false});
   }
@@ -1681,7 +1703,15 @@ function wire(){
  document.addEventListener('pointerdown',e=>{if(menu.open&&!menu.contains(e.target))menu.open=false;});
  menu.addEventListener('keydown',e=>{if(e.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}});
 
- $('bridge').onclick=()=>{pause();const version=clone(p),n=bridgeCuts(version,shot().scene);if(n){snapshot();p=version;modified();redraw();status('已接顺本场的 '+n+' 处状态，可撤销。');}else{status('本场的动作接点已对齐。');}const i=idx===0?1:idx;if(i<p.shots.length&&p.shots[i-1].scene===p.shots[i].scene){const cut=before(i);locate(Math.max(0,cut-24));play(cut+23);}};
+ $('bridge').onclick=()=>{
+  pause();const version=clone(p),scene=shot().scene;
+  const locks=p.shots.filter(s=>s.scene===scene&&(s.repairLocks?.camera||s.repairLocks?.acting)).length;
+  const n=bridgeCuts(version,scene);
+  if(n){snapshot();p=version;modified();redraw();}
+  status((n?'已接顺本场的 '+n+' 处状态，可撤销。':'本场未做自动修改。')+
+   (locks?'已保留 '+locks+' 镜的锁定内容，仍可连看核对。':''));
+  const i=idx===0?1:idx;if(i<p.shots.length&&p.shots[i-1].scene===p.shots[i].scene){const cut=before(i);locate(Math.max(0,cut-24));if(stage.hasWebGL)play(cut+23);}
+ };
  $('examples').onclick=()=>{
   const titles=['一掌与十米 · 十人变身','越过矮台 · 助跑落地','最后一分 · 双人竞技','并线 · 高速追拍','留一盏灯 · 四人慢对白','门后的钥匙 · 静转追赶','灯塔值夜人 · 登场与收尾','过闸 · 有声高速追逐','追铃 · 人物冲刺','窗外的凤凰 · 三镜导演单'];
   dialog('打开样片',[9,7,8,0,1,2,3,4,5,6].map(i=>'<button class="exampleChoice" data-example="'+(i+1)+'">'+esc(titles[i])+'</button>').join('')+'<small>打开后可撤销，或先保存当前工程。</small>');

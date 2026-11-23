@@ -8,6 +8,7 @@ function copyKeys(from,to,keys){
 export function guardRevision(original,proposed,{acting=true,timing=false}={}){
  const draft=clone(proposed),locks=original.repairLocks||{};
  draft.id=original.id;draft.repairLocks={...locks};
+ if(original.axisIntent)draft.axisIntent=original.axisIntent;
  if(locks.camera||locks.acting||!acting)draft.scene=original.scene;
  if(locks.camera){
   copyKeys(original,draft,cameraKeys);

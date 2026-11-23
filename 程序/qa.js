@@ -1,13 +1,13 @@
 import {isSignalTransfer} from './signal-transfer.js';
 import {detailFixture,fixtureReading,inspectHandProp} from './framing-target.js';
 import {defaultRampPercent} from './camera-path.js';
-import {reverseTravel} from './cut_axis.js';
+import {reverseTravel,axisIntent} from './cut_axis.js';
 import {blockingIssues,continuityFrames,cutTimingIssues,readBlockingFrame,stageCutIssues} from './shot-continuity.js';
 // 可量化的检查只给出证据；视线、动机、遮挡和有意越轴仍由看片判断。
 import {motion} from './motion.js';
 import catalog from './catalog.json';
 export function crossesAxis(prev,s,p){
- if(!prev||prev.scene!==s.scene)return false;
+ if(!prev||prev.scene!==s.scene||axisIntent(s))return false;
  const common=s.actions.filter(a=>!a.continuityExtra&&prev.actions.some(old=>old.actor===a.actor&&!old.continuityExtra));
  if(common.length<2)return false;
  // 两辆同向赛车互相超越时，连接两车的线会旋转。以赛道行进轴检查空间方向。
@@ -95,6 +95,7 @@ export function validate(p){
    if((a.holdIn||0)+(a.holdOut||0)>.95)fail('运动时段太短 '+s.id);
   }
   for(const d of s.dialogue||[])if(typeof d.text!=='string'||typeof d.speaker!=='string'||(d.timelineFrame!==undefined&&!Number.isSafeInteger(d.timelineFrame))||(d.clip!==undefined&&(typeof d.clip!=='string'||!Number.isSafeInteger(d.frame)||!positive(d.samples))))fail('对白 '+s.id);
+  if(s.axisIntent!=null&&(typeof s.axisIntent!=='string'||s.axisIntent.length>160))fail('越轴说明 '+s.id);
   if(s.cameraPath!=null&&!['直线','曲线','绕主体'].includes(s.cameraPath))fail('机位路线 '+s.id);
   if(s.camRisePct!=null||s.camFallPct!=null){
    const ramps=[s.camRisePct??defaultRampPercent,s.camFallPct??defaultRampPercent];

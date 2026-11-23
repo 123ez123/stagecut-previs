@@ -46,6 +46,7 @@ export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
    }return cost;
   }
   let best=original,min=score(),before=min;
+  if(s.repairLocks?.camera){report.push({id:s.id,before,after:min,cameraLocked:true});continue;}
   // 导演单给出的观察侧及眼位是叙事决定。不以提高可见性为由把窗外机位绕进室内。
   if(s.directorCamera){
    if(firstRehearsal&&fixture&&fitFreshFixture(p,s,fixture,stage)){
