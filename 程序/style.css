@@ -320,3 +320,5 @@ html[data-theme="深海"] :is(button:not(.lime):not(.play),input:not([type=range
 }
 
 .scriptHeading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.scriptHeading h2{margin:0}.scriptHeading button{font-size:12px}
+
+.roleColorFields{display:flex;align-items:center;gap:4px;min-width:0}.roleColorFields #color{width:28px;min-width:25px;padding:0}.roleColorFields #roleHex{font-variant-numeric:tabular-nums;min-width:55px;width:6.8em}

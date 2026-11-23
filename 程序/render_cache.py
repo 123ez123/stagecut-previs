@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,os,shutil,tempfile,re
 
 ROOT=Path(__file__).parent
-STYLE=hashlib.sha256(b'1280x720/24/mjpeg91/x264crf17'+b''.join((ROOT/n).read_bytes() for n in ('stage.js','silhouettes.js','reaction.js','camera-path.js','camera-kits.js','coast.js','race-course.js','keytrack.js','posebeats.js','motion.js','performance.js','catalog.json','package-lock.json'))).hexdigest()
+STYLE=hashlib.sha256(b'1280x720/24/mjpeg91/x264crf17'+b''.join((ROOT/n).read_bytes() for n in ('stage.js','silhouettes.js','reaction.js','camera-path.js','camera-kits.js','coast.js','race-course.js','fixture-motion.js','keytrack.js','posebeats.js','motion.js','performance.js','catalog.json','package-lock.json'))).hexdigest()
 def digest(data):
     return hashlib.sha256(json.dumps(data,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
 def render_keys(p):
@@ -16,7 +16,9 @@ def render_keys(p):
                    if cast[a['actor']].get('profile') in ('汽车','赛车')]
             scenes[scene['id']]=digest([scenes[scene['id']],paths])
     # 数值运动会继承上下镜的剪点速度。相邻镜的机位或笔记编辑可以继续复用本镜。
+    inherited={}
     for i,s in enumerate(p['shots']):
+        if i==0 or p['shots'][i-1]['scene']!=s['scene']:inherited.clear()
         neighbors=[]
         for j in (i-1,i+1):
             other=p['shots'][j] if 0<=j<len(p['shots']) else {}
@@ -27,7 +29,10 @@ def render_keys(p):
         paint={k:v for k,v in s.items() if k not in ('dialogue','name','source','entry','exit','intent','review','performance','cut','aiContext','repairNote','soundCues','tempo','beat','colorTag','directorCard','repairLocks')}
         prop=s.get('prop') or {};prop_id=prop.get('id') or prop.get('name') or '钥匙'
         size=next((v['scale'] for v in p.get('propSizes',[]) if v['id']==prop_id),1) if prop else None
-        out.append(digest([STYLE,paint,scenes[s['scene']],[cast[a['actor']] for a in s['actions']],size,neighbors,sorted(pending),lights]))
+        out.append(digest([STYLE,paint,scenes[s['scene']],[cast[a['actor']] for a in s['actions']],size,neighbors,sorted(pending),lights,inherited]))
+        for key,poses in (s.get('fixtureKeys') or {}).items():
+            if poses and key in s.get('fixtureCarry',[]):inherited[key]=poses[-1][1:]
+            elif poses:inherited.pop(key,None)
         for e in sorted((e for e in s.get('events',[]) if e['kind'] in ('亮红灯','亮绿灯')),key=lambda e:e.get('at',0)):
             lights[e['target']]='green' if e['kind']=='亮绿灯' else 'red'
         pending.update(e['target'] for e in s.get('events',[]) if e['kind']=='损坏')

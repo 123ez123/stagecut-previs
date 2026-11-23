@@ -1,3 +1,4 @@
+import {inheritedFixture} from './fixture-motion.js';
 import {raceCourse,drawRaceCourse} from './race-course.js';
 import {applyTracking,cameraRoll} from './camera-kits.js';
 import {buildSilhouette,silhouetteBounds} from './silhouettes.js';
@@ -324,7 +325,7 @@ export class Stage{
     // 纸片、照片等用相对关键帧，移动整个布景后道具轨迹仍与布景一致。
     const windows=shot.fixtureVisibility?.[fixture.userData.fixture];
     fixture.visible=!windows||windows.some(([lo,hi])=>lo<=t&&t<=hi);
-    const track=shot.fixtureKeys?.[fixture.userData.fixture];
+    const track=shot.fixtureKeys?.[fixture.userData.fixture]||inheritedFixture(p,shot,fixture.userData.fixture);
     if(track?.length){
       const hi=track.findIndex(k=>k[0]>=t),b=track[hi<0?track.length-1:hi],a=track[Math.max(0,hi<0?track.length-1:hi-1)];
       const u=b[0]===a[0]?0:(t-a[0])/(b[0]-a[0]);

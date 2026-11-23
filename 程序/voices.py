@@ -1,44 +1,86 @@
 """离线语音引擎生成用于剪辑的中文参考对白。以帧对齐时间，并将压缩音频随可编辑工程带走。"""
 from array import array
 from voicefiles import dialogue_events,prepare_line,writewav,SPF
-import base64,hashlib,json,math,shutil,subprocess,tempfile,wave
+import base64,hashlib,json,math,re,shutil,subprocess,sys,tempfile,wave
+from functools import lru_cache
 from pathlib import Path
 RATE=48000
-def speak(text,voice,wpm,cache,ffmpeg):
-    key=hashlib.sha256(json.dumps([text,voice,wpm],ensure_ascii=False).encode()).hexdigest()
-    cache.mkdir(parents=True,exist_ok=True);dest=cache/(key+'.mp3')
-    if not dest.exists():
-        exe=shutil.which('espeak-ng') or next((str(p) for p in [Path('/opt/homebrew/bin/espeak-ng'),Path('/usr/local/bin/espeak-ng')] if p.is_file()),None)
-        if not exe:raise ValueError('未找到 eSpeak NG，请安装本地语音引擎后生成对白。')
-        with tempfile.TemporaryDirectory(dir=cache) as td:
-            d=Path(td);src=d/'line.txt';src.write_text(text)
-            subprocess.run([exe,'-v',voice,'-s',str(wpm),'-f',str(src),'-w',str(d/'line.wav')],check=True,capture_output=True,timeout=80)
-            subprocess.run([ffmpeg,'-v','error','-i',str(d/'line.wav'),'-ac','1','-ar','24000','-c:a','libmp3lame','-q:a','4',str(d/'line.mp3')],check=True,timeout=60)
-            (d/'line.mp3').replace(dest)
-    raw=subprocess.check_output([ffmpeg,'-v','error','-i',str(dest),'-f','s16le','-ac','1','-ar',str(RATE),'-'],timeout=45)
-    if len(raw)<1000 or not any(raw):raise ValueError('引擎没有返回可播放的参考音。')
-    return dict(clip=base64.b64encode(dest.read_bytes()).decode(),samples=len(raw)//2,voice=voice,wpm=wpm)
+NATIVE_NAMES={'tingting':'Tingting','eddy':'Eddy (中文（中国大陆）)','grandpa':'Grandpa (中文（中国大陆）)'}
+ESPEAK=('cmn','cmn+f3','cmn+m2','cmn+f2')
+
+@lru_cache(maxsize=1)
+def native_voices():
+    if sys.platform!='darwin' or not Path('/usr/bin/say').is_file():return set()
+    try:
+        found=subprocess.run(['/usr/bin/say','-v','?'],capture_output=True,text=True,encoding='utf8',check=True,timeout=8)
+    except (subprocess.SubprocessError,OSError):return set()
+    return {m.group(1).strip() for line in found.stdout.splitlines() if (m:=re.match(r'^(.*?)\s+zh_CN\s+',line))}
+
+def preferred_voice(roles,speaker):
+    idx=next((i for i,r in enumerate(roles) if r['name']==speaker),None)
+    role=roles[idx] if idx is not None else {}
+    # 画外播报员也需要跨镜保持稳定。按名字取摘要，不用每次启动都会改变的 hash()。
+    if idx is None:idx=int.from_bytes(hashlib.sha256(speaker.encode()).digest()[:2],'big')
+    choice=role.get('referenceVoice') or 'auto'
+    if choice=='espeak':return None,ESPEAK[idx%len(ESPEAK)]
+    if choice not in NATIVE_NAMES:
+        note=speaker+' '+role.get('rule','')
+        if re.search('男性老人|老爷爷|爷爷|祖父|老伯|老翁',note):choice='grandpa'
+        elif re.search('母亲|女士|奶奶|女声|女性|女孩',note):choice='tingting'
+        elif re.search('父亲|男士|男声|男性|男孩',note):choice='eddy'
+        else:choice=('tingting','eddy')[idx%2]
+    return NATIVE_NAMES[choice],ESPEAK[idx%len(ESPEAK)]
+
+def speak(text,voice,wpm,cache,ffmpeg,native=None):
+    cache.mkdir(parents=True,exist_ok=True)
+    def render(engine,selected):
+        # 保留 eSpeak 的旧键，避免跨版本重算；原生语音带引擎标记以区分缓存。
+        identity=[text,selected,wpm] if engine=='espeak' else ['macos-say/1',text,selected,wpm]
+        key=hashlib.sha256(json.dumps(identity,ensure_ascii=False).encode()).hexdigest()
+        dest=cache/(key+'.mp3')
+        if not dest.exists():
+            with tempfile.TemporaryDirectory(dir=cache) as td:
+                d=Path(td);src=d/'line.txt';src.write_text(text,encoding='utf8')
+                if engine=='macos':
+                    sound=d/'line.aiff';cmd=['/usr/bin/say','-v',selected,'-r',str(wpm),'-f',str(src),'-o',str(sound)]
+                else:
+                    exe=shutil.which('espeak-ng') or next((str(p) for p in [Path('/opt/homebrew/bin/espeak-ng'),Path('/usr/local/bin/espeak-ng')] if p.is_file()),None)
+                    if not exe:raise ValueError('本机没有可用的中文参考音。可在 macOS 安装普通话语音，或安装 eSpeak NG。')
+                    sound=d/'line.wav';cmd=[exe,'-v',selected,'-s',str(wpm),'-f',str(src),'-w',str(sound)]
+                subprocess.run(cmd,check=True,capture_output=True,timeout=100)
+                subprocess.run([ffmpeg,'-v','error','-i',str(sound),'-ac','1','-ar','24000','-c:a','libmp3lame','-q:a','4',str(d/'line.mp3')],check=True,capture_output=True,timeout=60)
+                (d/'line.mp3').replace(dest)
+        raw=subprocess.check_output([ffmpeg,'-v','error','-i',str(dest),'-f','s16le','-ac','1','-ar',str(RATE),'-'],timeout=45)
+        if len(raw)<1000 or not any(raw):raise ValueError('引擎没有返回可播放的参考音。')
+        return dict(clip=base64.b64encode(dest.read_bytes()).decode(),samples=len(raw)//2,voice=selected,voiceProvider=engine,wpm=wpm)
+
+    if native and native in native_voices():
+        try:return render('macos',native)
+        except (OSError,ValueError,subprocess.SubprocessError):pass
+    return render('espeak',voice)
+
 def voice_shot(s,roles,cache,ffmpeg):
     cursor=0;required=0
     for line in s.get('dialogue',[]):
-        name=line['speaker'];idx=next((i for i,r in enumerate(roles) if r['name']==name),0)
-        voice=['cmn','cmn+f3','cmn+m2','cmn+f2'][idx%4]
+        native,voice=preferred_voice(roles,line['speaker'])
         wpm={'舒缓':155,'平稳':183,'紧张':215}.get(s.get('tempo'),180)
         text=line['text'].strip()
         if len(text)>2000:raise ValueError('单句超过 2000 字，请拆分对白。')
         if not text:continue
-        line.update(speak(text,voice,wpm,cache,ffmpeg))
-        if isinstance(line.get('timelineFrame'),int):
-            line.setdefault('frame',0)
-        else:
-            if not line.get('manualFrame'):
-                line['frame']=cursor+round(24*max(0,min(30,line.get('pause',.1))))
-            cursor=max(cursor,line.get('frame',0)+math.ceil(line['samples']*24/RATE))
-            if not line.get('manualFrame') and not line.get('throughCut'):
-                required=max(required,cursor+4)
+        existing=bool(line.get('clip') and line.get('samples',0)>0)
+        replace=line.pop('replaceLocalVoice',False)
+        if replace or not existing:line.update(speak(text,voice,wpm,cache,ffmpeg,native))
         full=math.ceil(line['samples']/SPF)
         line['trimHead']=min(max(0,line.get('trimHead',0)),full-1)
         line['trimTail']=min(max(0,line.get('trimTail',0)),full-1-line['trimHead'])
+        if isinstance(line.get('timelineFrame'),int):
+            line.setdefault('frame',0)
+        else:
+            if not line.get('manualFrame') and not (existing and 'frame' in line):
+                line['frame']=cursor+round(24*max(0,min(30,line.get('pause',.1))))
+            cursor=max(cursor,line.get('frame',0)+full-line['trimHead']-line['trimTail'])
+            if not line.get('manualFrame') and not line.get('throughCut'):
+                required=max(required,cursor+4)
     if required:s['frames']=max(s['frames'],required)
     return s
 def audio_tracks(p,folder,names,ffmpeg):

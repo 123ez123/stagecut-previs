@@ -1,3 +1,4 @@
+import {inheritedFixture,fixturePose,setFixtureKey} from './fixture-motion.js';
 import {rememberCameras,resetCamera,comparisonShot,restoreRenderedKey} from './camera-baseline.js';
 import {cameraKits,targetTrack,subjectValue,applyCameraKit,clearAimRigs} from './camera-kits.js';
 import {createTwinView} from './twin-view.js';
@@ -265,6 +266,36 @@ function breakdown(){
  $('breakdown').querySelectorAll('button').forEach(b=>b.onclick=()=>choose(+b.dataset.goto,true));
 }
 const openPerformances=new WeakSet();
+const referenceVoices={auto:'自动选普通话音色',tingting:'婷婷 · 普通话',eddy:'Eddy · 普通话',grandpa:'Grandpa · 老年男声',espeak:'eSpeak · 离线参考音'};
+function localReference(line){
+ return line.voiceProvider==='macos'||line.voiceProvider==='espeak'||/^cmn(?:\+|$)/.test(line.voice||'');
+}
+function referenceCast(){
+ return p.roles.map(({id,name,rule,referenceVoice})=>({id,name,rule,referenceVoice}));
+}
+function refitRoleVoice(role){
+ const shots=p.shots.map(s=>({s,lines:(s.dialogue||[]).filter(l=>l.speaker===role.name&&l.clip&&localReference(l))})).filter(x=>x.lines.length);
+ if(!shots.length)return status('这个角色还没有本机参考音。可先在速调的「参考对白」补配。');
+ const count=shots.reduce((n,x)=>n+x.lines.length,0);
+ dialog('替换「'+role.name+'」的本机参考音', '<p>'+count+' 句 · '+shots.length+' 个镜头。保留原入点、对白轨及画面剪点。</p>'+button('confirmLocalRevoice','替换 '+count+' 句'));
+ $('confirmLocalRevoice').onclick=()=>working('替换角色参考音',async()=>{
+  const staged=[];let fallback=false;
+  for(const {s,lines} of shots){
+   const dialogue=lines.map(l=>({...l,replaceLocalVoice:true,manualFrame:true}));
+   const {job}=await api('voice',{shot:{id:s.id,frames:s.frames,tempo:s.tempo,dialogue},roles:referenceCast()});
+   const result=await poll(job,'正在替换 '+s.id);
+   lines.forEach((line,i)=>{
+    const revised=result.dialogue[i];
+    if(revised.voiceProvider==='espeak'&&role.referenceVoice!=='espeak')fallback=true;
+    if((revised.frame||0)+Math.ceil(revised.samples/2000)-revised.trimHead-revised.trimTail>s.frames)revised.throughCut=true;
+    staged.push([line,revised]);
+   });
+  }
+  // 等全部成功才一次性换音。中途出错可以重试，撤销一次即可回到原配音。
+  snapshot();for(const [line,revised] of staged)Object.assign(line,revised);
+  modified(false,false);redraw();status('已替换 '+count+' 句'+(fallback?' · 本机使用 eSpeak 备用音色':''));
+ });
+}
 function cartoonPerformance(host,a){
  const s=shot(),last=s.frames-1,details=document.createElement('details');
  details.id='cartoonPerformance';details.open=openPerformances.has(a);
@@ -484,7 +515,7 @@ function quickPanel(s,host){
  '<div class="cameraActions">'+button('orbit','拖机位')+'</div><details class="motionExtra"><summary>运镜与速度</summary>'+cameraMotionPanel(s)+'<div class="duo">'+select('稳定方式','support',['平稳','轻手持','追拍手持'].map(v=>opt(v,v,s.support||'平稳')).join(''))+field('镜长 · 秒','quickDuration',(s.frames/24).toFixed(2),'number','step=".1" min=".25"')+'</div>'+
  '</details></section>'+
  '<details><summary>导演笔记</summary>'+(s.emotion?'<p>'+esc(s.emotion.owner+' · '+s.emotion.before+' → '+s.emotion.after)+'</p><p>'+esc(s.emotion.view+' · '+s.emotion.why)+'</p>':'')+field('为什么在这里切','cutNote',s.cut||'')+field('交给 Seedance 的表演','perfNote',s.performance||'')+'</details>'+
- '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句</summary><label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','生成本镜参考音')+'</details>'+
+ '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句</summary><label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','补配本镜缺失对白')+'</details>'+
  '<div class="sep"></div><div class="row">'+button('quickAI','AI 改这一镜')+button('quickOut','导出本镜')+'</div>';
  const primary=host.querySelector('.quickSection');
  primary.insertAdjacentHTML('afterbegin',select('拍谁','takeSubject',s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,s.focus)).join('')));
@@ -513,8 +544,7 @@ function quickPanel(s,host){
  }
  $('draftVoice').onclick=()=>{const lines=readLines();if(!lines)return;edit(()=>{let at=0;for(const l of lines){l.frame??=at;at=l.frame+Math.max(6,Math.round(l.text.length*4));}s.dialogue=lines;},{visual:false,retime:false});};
  $('makeVoice').onclick=()=>{const lines=readLines();if(!lines)return;
- for(const l of lines){delete l.clip;delete l.samples;}
- working('生成本机参考音',async()=>{const {job}=await api('voice',{shot:{...s,dialogue:lines},roles:p.roles});const result=await poll(job,'合成参考对白');snapshot();s.dialogue=result.dialogue;s.frames=result.frames;modified();redraw();});};
+ working('生成本机参考音',async()=>{const {job}=await api('voice',{shot:{...s,dialogue:lines},roles:referenceCast()});const result=await poll(job,'合成参考对白');snapshot();s.dialogue=result.dialogue;s.frames=result.frames;modified();redraw();});};
 }
 function interactionPanel(s,host){
  const blocks=set().blocks||[];if(!blocks.length)return;
@@ -697,12 +727,14 @@ function inspector(){
    $('addActor').onclick=()=>{const choices=p.roles.filter(r=>!s.actions.some(a=>a.actor===r.id));if(!choices.length)return status('全部角色都已在本镜。');dialog('添加在场角色',select('选择角色','addWho',choices.map(r=>opt(r.id,r.name,'')).join(''))+button('applyAdd','添加'));$('applyAdd').onclick=()=>{const id=$('addWho').value;closeDialog();edit(()=>{const prev=p.shots[idx-1]?.actions.find(a=>a.actor===id),pos=prev?.end.slice()||[0,0,0];s.actions.push({actor:id,start:pos,end:pos.slice(),action:'停留',speed:1});who=id;});};};
  }else if(tab==='roles'){
    if(objectGroup!=='role'){globalSizes(host);return;}
-   const r=role();host.innerHTML=globalHeader()+select('角色','globalRole',p.roles.map(v=>opt(v.id,v.name,r.id)).join(''))+(r.model?'':select('白模外形','roleSilhouette',Object.entries({default:'默认',...silhouetteNames}).map(([v,label])=>opt(v,label,r.silhouette||'default')).join('')))+select('物理类型','profile',Object.keys(catalog.profiles).map(v=>opt(v,v,r.profile||'人')).join(''))+'<div class="duo">'+field('身高（米）','height',r.height,'number','step=".05" min=".025" max="30"')+field('识别色','color',r.color,'color')+'</div>'+'<div class="duo">'+field('身体宽度倍率','widthScale',r.widthScale??1,'number','step=".1" min=".2" max="5"')+field('身体厚度倍率','depthScale',r.depthScale??1,'number','step=".1" min=".2" max="5"')+'</div>'+select('移动方式','mobility',opt('ground','贴地',r.float?'air':'ground')+opt('air','始终悬浮',r.float?'air':'ground'))+field('悬浮高度（米）','lift',r.lift,'number','step=".05" min=".1" max="3"')+'<details><summary>物理速度 · 米制</summary>'+[['walkMps','移动速度 m/s',catalog.profiles[r.profile||'人'].walk],['runMps','快速移动 m/s',catalog.profiles[r.profile||'人'].run],['floatMps','悬浮速度 m/s',1.8],['accel','加减速度 m/s²',r.float?2.2:catalog.profiles[r.profile||'人'].acc]].map(([k,n,v])=>field(n,k,r[k]??v,'number','step=".1" min=".05" max="'+(k==='accel'?30:catalog.profiles[r.profile||'人'].cap)+'"')).join('')+'</details>'+field('角色设定（供 AI 拆镜和改镜）','rule',r.rule)+'<p class="hint">身高、颜色和悬浮设定立即作用于全片。文字设定会随下一次 AI 改镜提交。</p>'+button('applyRule','把文字设定应用到全片')+' '+button('addRole','＋ 新角色');
+   const r=role();host.innerHTML=globalHeader()+select('角色','globalRole',p.roles.map(v=>opt(v.id,v.name,r.id)).join(''))+(r.model?'':select('白模外形','roleSilhouette',Object.entries({default:'默认',...silhouetteNames}).map(([v,label])=>opt(v,label,r.silhouette||'default')).join('')))+'<details><summary>角色参考音</summary>'+select('本机普通话','roleReferenceVoice',Object.entries(referenceVoices).map(([v,n])=>opt(v,n,r.referenceVoice||'auto')).join(''))+button('replaceRoleReference','替换本片该角色参考音')+'</details>'+select('物理类型','profile',Object.keys(catalog.profiles).map(v=>opt(v,v,r.profile||'人')).join(''))+'<div class="duo">'+field('身高（米）','height',r.height,'number','step=".05" min=".025" max="30"')+'<label>识别色<span class="roleColorFields"><input type="color" id="color" value="'+esc(r.color)+'"><input id="roleHex" aria-label="角色颜色十六进制" maxlength="7" spellcheck="false" value="'+esc(r.color)+'"></span></label>'+'</div>'+'<div class="duo">'+field('身体宽度倍率','widthScale',r.widthScale??1,'number','step=".1" min=".2" max="5"')+field('身体厚度倍率','depthScale',r.depthScale??1,'number','step=".1" min=".2" max="5"')+'</div>'+select('移动方式','mobility',opt('ground','贴地',r.float?'air':'ground')+opt('air','始终悬浮',r.float?'air':'ground'))+field('悬浮高度（米）','lift',r.lift,'number','step=".05" min=".1" max="3"')+'<details><summary>物理速度 · 米制</summary>'+[['walkMps','移动速度 m/s',catalog.profiles[r.profile||'人'].walk],['runMps','快速移动 m/s',catalog.profiles[r.profile||'人'].run],['floatMps','悬浮速度 m/s',1.8],['accel','加减速度 m/s²',r.float?2.2:catalog.profiles[r.profile||'人'].acc]].map(([k,n,v])=>field(n,k,r[k]??v,'number','step=".1" min=".05" max="'+(k==='accel'?30:catalog.profiles[r.profile||'人'].cap)+'"')).join('')+'</details>'+field('角色设定（供 AI 拆镜和改镜）','rule',r.rule)+'<p class="hint">身高、颜色和悬浮设定立即作用于全片。文字设定会随下一次 AI 改镜提交。</p>'+button('applyRule','把文字设定应用到全片')+' '+button('addRole','＋ 新角色');
    for(const k of ['walkMps','runMps','floatMps','accel'])bind(k,v=>edit(()=>r[k]=Math.max(.05,Math.min(k==='accel'?30:(catalog.profiles[r.profile||'人']?.cap||30),Number(v)||1))));
+   bind('roleReferenceVoice',v=>edit(()=>r.referenceVoice=v,{visual:false,retime:false}));
+   $('replaceRoleReference').onclick=()=>refitRoleVoice(r);
    bind('roleSilhouette',v=>edit(()=>{if(v==='default')delete r.silhouette;else r.silhouette=v;},{retime:false}));
    bind('profile',v=>edit(()=>{r.profile=v;if(['汽车','赛车'].includes(v))r.height=1.46;}));
    wireGroup();for(const k of ['widthScale','depthScale'])bind(k,v=>edit(()=>r[k]=Math.max(.2,Math.min(5,+v||1))));
-   bind('globalRole',v=>{who=v;inspector();});for(const k of ['height','lift'])bind(k,v=>edit(()=>r[k]=Math.max(k==='height'?.025:.1,Math.min(k==='height'?30:3,+v||1))));bind('color',v=>edit(()=>r.color=v));bind('mobility',v=>edit(()=>r.float=v==='air'));bind('rule',v=>edit(()=>r.rule=v));
+   bind('globalRole',v=>{who=v;inspector();});for(const k of ['height','lift'])bind(k,v=>edit(()=>r[k]=Math.max(k==='height'?.025:.1,Math.min(k==='height'?30:3,+v||1))));bind('color',v=>edit(()=>r.color=v));bind('roleHex',v=>{const value='#'+v.trim().replace(/^#/,'');if(/^#[a-f0-9]{6}$/i.test(value))edit(()=>r.color=value.toLowerCase());else{$('roleHex').value=r.color;status('颜色由六位十六进制数字组成，例如 #f2f2ec。');}});bind('mobility',v=>edit(()=>r.float=v==='air'));bind('rule',v=>edit(()=>r.rule=v));
    $('applyRule').onclick=()=>{const rule=r.rule.trim();if(!rule)return status('先写下这个角色的设定。');working('应用全片角色设定',async()=>{
     const {job}=await api('global',{project:{roles:p.roles,shots:p.shots},role:r.id,rule});const result=await poll(job,'正在核对角色出场镜头');
     snapshot();Object.assign(r,{height:result.height,float:result.floating,lift:result.lift});for(const u of result.updates){const a=p.shots.find(s=>s.id===u.id).actions.find(a=>a.actor===r.id);a.action=u.action;a.speed=u.speed;a.start[2]=u.startYaw;a.end[2]=u.endYaw;}
@@ -717,7 +749,22 @@ function inspector(){
    host.insertAdjacentHTML('beforeend',controls+(block?select('本场遮挡物','blockChoice',blocks.map(v=>opt(v.id,v.name,block.id)).join(''))+field('名称','blockName',block.name)+'<details><summary>跨场共用尺寸</summary>'+field('同一物件填写同一名称','sharedSize',block.sharedSize||'')+'</details><div class="trip">'+[['w','宽（米）'],['h','高（米）'],['d','厚（米）'],['x','左右'],['y','底部高度'],['z','前后'],['yaw','旋转 °'],['scale','全场倍率']].map(([k,n])=>field(n,'block-'+k,block[k],'number','step=".1"')).join('')+'</div>'+button('removeBlock','移除此块'):''));
    $('addBlock').onclick=()=>{dialog('添加遮挡物',select('形状','blockType',Object.keys(catalog.fixtures).map(t=>opt(t,t,'墙')).join(''))+button('placeBlock','添加到本场'));$('placeBlock').onclick=()=>{const kind=$('blockType').value;closeDialog();edit(()=>{const dims=catalog.fixtures[kind];
      scene.blocks??=[];blockId=crypto.randomUUID();scene.blocks.push({id:blockId,kind,name:kind+(scene.blocks.length+1),w:dims[0],h:dims[1],d:dims[2],x:0,y:0,z:-1,yaw:0,scale:1});});};};
-   if(block){bind('blockChoice',v=>{blockId=v;inspector();});bind('blockName',v=>edit(()=>renameFixture(scene,block,v.trim()||'遮挡物')));
+   if(block){
+     const keys=s.fixtureKeys?.[block.id]||[],pose=fixturePose(keys.length?keys:inheritedFixture(p,s,block.id),frame/Math.max(1,s.frames-1));
+     const f=document.createElement('details');f.innerHTML='<summary>本镜布景位移</summary>'+field('镜内帧（从 0 起）','fixtureFrame',frame,'number','min="0" max="'+(s.frames-1)+'"')+
+       '<div class="trip">'+['左右 X','高度 Y','前后 Z'].map((label,i)=>field(label+' · 米','fixtureAxis'+i,+pose[i+1].toFixed(3),'number','step=".05"')).join('')+'</div>'+
+       '<label><input type="checkbox" id="fixtureCarry">后镜沿用落点</label>'+button('fixtureKeyWrite','记录位置')+
+       (keys.length?'<p class="hint">'+keys.map(k=>Math.round(k[0]*(s.frames-1))+' 帧').join('　')+'</p>':'');
+     $('blockName').closest('label')?.after(f);if(!f.isConnected)host.append(f);
+     $('fixtureCarry').checked=keys.length?!!s.fixtureCarry?.includes(block.id):true;
+     $('fixtureFrame').onchange=()=>{pause();frame=Math.min(s.frames-1,Math.max(0,Math.round(+$('fixtureFrame').value||0)));$('fixtureFrame').value=frame;draw();
+       const pos=fixturePose(keys.length?keys:inheritedFixture(p,s,block.id),frame/Math.max(1,s.frames-1));for(let i=0;i<3;i++)$('fixtureAxis'+i).value=+pos[i+1].toFixed(3);
+     };
+     $('fixtureKeyWrite').onclick=()=>{const n=Math.min(s.frames-1,Math.max(0,Math.round(+$('fixtureFrame').value||0))),xyz=[0,1,2].map(i=>Number($('fixtureAxis'+i).value)),carry=$('fixtureCarry').checked;
+       if(!xyz.every(Number.isFinite))return status('请输入有效的米制位移。');
+       edit(()=>{frame=n;setFixtureKey(p,s,block.id,n,xyz,carry);},{retime:false});$('fixtureFrame')?.closest('details')?.setAttribute('open','');status('已记录 '+block.name+' 在第 '+n+' 帧的位置。');
+     };
+     bind('blockChoice',v=>{blockId=v;inspector();});bind('blockName',v=>edit(()=>renameFixture(scene,block,v.trim()||'遮挡物')));
      bind('sharedSize',v=>edit(()=>{block.sharedSize=v.trim();const other=fixtureCopies(block).find(a=>a!==block);
        if(other)for(const key of ['w','h','d','scale'])block[key]=other[key];
      }));
