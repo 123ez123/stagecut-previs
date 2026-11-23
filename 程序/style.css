@@ -233,7 +233,11 @@ body.inLibrary main.library{display:block;width:min(1160px,100%);margin:auto;pad
 .clip:has(.colorPin:hover) .clipPalette,.clip.picking .clipPalette,.clip .clipPalette:is(:hover,:focus-within){display:flex;gap:0}
 .clipPalette button{border:0;background:transparent;font-size:13px;padding:1px 2px}
 #tabs button{font-size:18px;line-height:22px}
-#inspector label:has(>input:not([type=range])),#inspector label:has(>select){display:grid;grid-template-columns:minmax(66px,1fr) minmax(0,1.35fr);align-items:center;gap:7px;margin:4px 0;min-height:30px}
+#inspector .propertyRow,#inspector label:has(>input:not([type=range],[type=checkbox])),#inspector label:has(>select){display:grid;grid-template-columns:minmax(66px,1fr) minmax(0,1.35fr);align-items:center;gap:7px;margin:4px 0;min-height:30px}
+#inspector .propertyRow>label{margin:0}
+#inspector label:has(>input[type=number]){grid-template-columns:minmax(0,1fr) minmax(0,90px)}
+#inspector label:has(>input[type=checkbox]){display:flex;align-items:center;gap:8px;min-height:28px;margin:3px 0;cursor:pointer}
+#inspector label>input[type=checkbox]{flex:none;width:15px;height:15px}
 #inspector label>input:not([type=range]),#inspector label>select{margin:0;min-width:0}
 #inspector label>input[type=number]{max-width:90px;justify-self:end;font-variant-numeric:tabular-nums}
 #inspector .duo:has(label),#inspector .trip:has(label){display:block}

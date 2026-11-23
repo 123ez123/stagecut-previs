@@ -139,6 +139,15 @@ async function run(){
   const executable=findChrome();
   temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
   const origin=await startService(),{send,evaluate,until,click}=await startBrowser(executable);
+  async function checkFieldRow(selector){
+    const boxes=await evaluate(`Array.from(document.querySelector(${JSON.stringify(selector)}).children,el=>el.getBoundingClientRect().toJSON())`);
+    assert(boxes.length>=2 && boxes.every(r=>r.width>0 && r.height>0),'属性行必须可见 '+selector);
+    // 用实际控件边界检查相邻项的横向留白和垂直中心，避免只对比 CSS 类名。
+    for(let i=1;i<boxes.length;i++){
+      const prev=boxes[i-1],next=boxes[i];
+      assert(next.left-prev.right>=4 && Math.abs(next.top+next.height/2-prev.top-prev.height/2)<4,'属性行需要同排并留白 '+selector);
+    }
+  }
   async function checkSubjectArrow(){
     if(!await evaluate("CSS.supports('appearance','base-select')"))return;
     // 箭头是浏览器绘制的伪元素；量实际位置，能发现外层样式把它挤到下一行的问题。
@@ -239,7 +248,15 @@ async function run(){
   assert.equal(await evaluate('document.documentElement.dataset.theme'),'云白');
   await click('#examples');await click('[data-example="8"]');
   await until("stagecut.project.title==='过闸' && document.querySelectorAll('#rail .clip').length===7",'内置样片');
+  for(const tab of ['roles','set']){
+    await click('[data-tab="'+tab+'"]');
+    await checkFieldRow('#inspector .propertyRow:has(.roleColorFields)');
+    await checkFieldRow('#inspector .roleColorFields');
+  }
   await click('[data-tab="speed"]');
+  await checkFieldRow('#inspector .liveSpeed');
+  await checkFieldRow('#inspector .speedReading');
+  assert.equal(await evaluate("document.querySelector('.speedUnit').textContent"),'km/h');
   assert(await evaluate("!!document.querySelector('#speedSubject') && !!document.querySelector('#cameraSeconds') && !!document.querySelector('#camEase')"));
   const originalShot=await evaluate("stagecut.project.shots[stagecut.current]");
   const newEase=originalShot.camEase==='渐快'?'渐慢':'渐快';

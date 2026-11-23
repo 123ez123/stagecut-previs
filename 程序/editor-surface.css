@@ -39,6 +39,16 @@
 #shotSettings #tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;padding:4px}
 #shotSettings #tabs button{padding:5px 0;min-width:0;min-height:28px;line-height:1.2;font-size:12px;white-space:nowrap}
 #shotSettings #tabs button.on{font-weight:650}
+#inspector .roleColorFields{justify-self:end;display:grid;grid-template-columns:28px minmax(0,6.8em);gap:6px;max-width:100%}
+#inspector .roleColorFields input{width:100%;min-width:0;height:30px;margin:0}
+#inspector .speedReading{display:inline-flex;justify-self:end;align-items:baseline;gap:.5em;white-space:nowrap;font-variant-numeric:tabular-nums}
+#liveVehicleKph{color:var(--ink);font-size:16px;font-weight:600}
+#inspector .speedUnit,#inspector .speedRamp output{color:var(--muted);font-size:12px}
+#inspector .speedRamp{display:grid;grid-template-columns:auto minmax(0,1fr) 4.5ch;align-items:center;gap:8px;min-height:30px}
+#inspector .speedRamp label{margin:0}
+#inspector .speedRamp input{width:100%;min-width:0;margin:0}
+#inspector .speedRamp output{text-align:end;font-variant-numeric:tabular-nums}
+#inspector .row{flex-wrap:wrap}
 #inspector .cameraActions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:6px 0}
 #inspector .quickhead{margin-bottom:3px;font-variant-numeric:tabular-nums}
 #inspector .quickhead+h3{display:inline;vertical-align:middle}

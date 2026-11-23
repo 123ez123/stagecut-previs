@@ -22,8 +22,7 @@
 
 #rail .clip.voiceAnchor{outline:2px dashed var(--lime);outline-offset:-3px}
 #voiceEditPanel .voiceAnchorName{display:block;color:var(--lime);margin-block:6px}
-#inspector .turnControl{display:flex;align-items:center;gap:8px;margin:6px 0}
-#inspector .turnControl label{display:flex;align-items:center;gap:6px;margin:0;font-size:12px}
-#inspector .turnControl input{width:65px}
+#inspector .turnControl{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;margin:6px 0}
+#inspector .turnControl label:has(>input){grid-template-columns:minmax(0,1fr) minmax(0,65px);margin:0}
 #inspector .turnControl button{padding:4px 7px;font-size:12px}
 #inspector .quickSection .preset:has([data-camera-kit]){grid-template-columns:repeat(2,minmax(0,1fr))}

@@ -71,8 +71,8 @@ function renderCamera(host,s,edit){
   for(const [key,other,label] of [['camRisePct','camFallPct','缓入'],['camFallPct','camRisePct','缓出']]){
    const el=node('input'),out=node('output');el.id=key;el.type='range';el.min=0;el.max=100-(s[other]??defaultRampPercent);
    el.value=s[key]??defaultRampPercent;
-   const wrap=row(host,label,el).parentElement;out.setAttribute('for',key);
-   const show=()=>{out.value=el.value+'%';};el.oninput=show;show();wrap.append(out);
+   const wrap=node('div'),caption=node('label',label);wrap.className='speedRamp';caption.htmlFor=key;out.setAttribute('for',key);
+   const show=()=>{out.value=el.value+'%';};el.oninput=show;show();wrap.append(caption,el,out);host.append(wrap);
    el.onchange=()=>{const n=Number(el.value);change(()=>{s[key]=n;});document.getElementById(key)?.focus({preventScroll:true});};
   }
  }
@@ -148,12 +148,15 @@ export function renderSpeedInspector(host,{project:p,shot:s,frame=0,actorId,onAc
   }else if(a.teleport){
    hint(host,'瞬移直接切换位置，发生帧可在「调度」里调整。');
   }else{
-   const travel=motion(p,s,a),factor=vehicle?3.6:1,unit=vehicle?' km/h':' m/s';
+   const travel=motion(p,s,a),factor=vehicle?3.6:1,unit=vehicle?'km/h':'m/s';
    if(vehicle){
     const meter=node('output',(travel.frameAt(frame/Math.max(1,s.frames-1)).speed*factor).toFixed(1));meter.id='liveVehicleKph';
-    row(host,'当前车速 · km/h',meter);
+    const line=node('div'),label=node('label','当前车速'),reading=node('span'),suffix=node('span',unit);
+    line.className='propertyRow liveSpeed';label.htmlFor=meter.id;reading.className='speedReading';suffix.className='speedUnit';
+    suffix.id='vehicleSpeedUnit';meter.setAttribute('aria-describedby',suffix.id);meter.setAttribute('aria-live','off');
+    reading.append(meter,suffix);line.append(label,reading);host.append(line);
    }
-   hint(host,travel.distance<.005?'本镜原地。平移速度只在有位移时生效。':'路程 '+rounded(travel.distance)+' 米　·　峰值 '+rounded(travel.peak*factor)+unit);
+   hint(host,travel.distance<.005?'本镜原地。平移速度只在有位移时生效。':'路程 '+rounded(travel.distance)+'\u00a0米　·　峰值 '+rounded(travel.peak*factor)+'\u00a0'+unit);
    if(a.takeKeys?.length>1)recordedSpeed(host,s,a,edit);else freeSpeed(host,p,s,a,r,edit);
   }
  }

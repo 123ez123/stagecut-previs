@@ -56,7 +56,7 @@ const sum=()=>p.shots.reduce((s,a)=>s+a.frames,0),before=i=>p.shots.slice(0,i).r
 const opt=(v,n,sel)=>'<option value="'+esc(v)+'" '+(sel===v?'selected':'')+'>'+esc(n)+'</option>';
 const field=(name,id,value,type='text',attr='')=>'<label>'+esc(name)+'<input id="'+id+'" type="'+type+'" value="'+esc(value)+'" '+attr+'></label>';
 function colorField(label,id,hex,value){
- return '<label>'+esc(label)+'<span class="roleColorFields"><input type="color" id="'+id+'" value="'+esc(value)+'"><input id="'+hex+'" aria-label="'+esc(label)+'十六进制" maxlength="7" spellcheck="false" value="'+esc(value)+'"></span></label>';
+ return '<div class="propertyRow"><label for="'+id+'">'+esc(label)+'</label><span class="roleColorFields"><input type="color" id="'+id+'" value="'+esc(value)+'"><input id="'+hex+'" aria-label="'+esc(label)+'十六进制" maxlength="7" spellcheck="false" value="'+esc(value)+'"></span></div>';
 }
 function bindHex(id,target,current){
  bind(id,v=>{const value='#'+v.trim().replace(/^#/,'');
