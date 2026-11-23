@@ -1,3 +1,4 @@
+import {timelineIndex,canApplyThumbnail} from './timeline-index.js';
 import {skipRepeatedFrame} from './preview-scheduler.js';
 import {saveRecoveryDecision} from './save-recovery.js';
 import {scriptWorkflow,handleFlowShortcut} from './script-workflow.js';
@@ -59,7 +60,13 @@ let browsingDuringPlayback=false,queueSequenceView;
 let mapOn=false,drawMap=null,muted=false,singleStop=null;
 const player=new MixPlayer(status);let playSerial=0,lastPlayFrame=-1;
 const actor=()=>shot().actions.find(a=>a.actor===who)||shot().actions[0];
-const sum=()=>p.shots.reduce((s,a)=>s+a.frames,0),before=i=>p.shots.slice(0,i).reduce((s,a)=>s+a.frames,0),clock=f=>String(Math.floor(f/24/60)).padStart(2,'0')+':'+String(Math.floor(f/24)%60).padStart(2,'0')+'.'+String(f%24).padStart(2,'0');
+let timelineCache=null,timelineProject,timelineRevision=-1;
+function currentTimeline(){
+ if(p!==timelineProject||timelineRevision!==rev){
+  timelineCache=timelineIndex(p.shots);timelineProject=p;timelineRevision=rev;
+ }return timelineCache;
+}
+const sum=()=>currentTimeline().total,before=i=>currentTimeline().starts[i],clock=f=>String(Math.floor(f/24/60)).padStart(2,'0')+':'+String(Math.floor(f/24)%60).padStart(2,'0')+'.'+String(f%24).padStart(2,'0');
 const opt=(v,n,sel)=>'<option value="'+esc(v)+'" '+(sel===v?'selected':'')+'>'+esc(n)+'</option>';
 const field=(name,id,value,type='text',attr='')=>'<label>'+esc(name)+'<input id="'+id+'" type="'+type+'" value="'+esc(value)+'" '+attr+'></label>';
 function colorField(label,id,hex,value){
@@ -227,7 +234,7 @@ function draw(){
  $('shotCode').textContent=s.id;$('shotTitle').textContent=s.name;$('shotMeta').textContent=set().name+'  ·  '+s.lens+'  ·  '+s.move;
 }
 function pause(){if(playing)scheduleThumbs();playing=false;playSerial++;singleStop=null;player.stop();$('soundMeter').style.setProperty('--level','0%');const play=$('play');if(play)play.textContent='▶';}
-function locate(n,refresh=true){let i=0;n=Math.max(0,Math.min(n,sum()-1));while(i<p.shots.length-1&&n>=p.shots[i].frames)n-=p.shots[i++].frames;const changed=i!==idx;idx=i;frame=n;if(changed){who=shot().focus;key=0;activeCard();if(!playing||!browsingDuringPlayback)revealClip();if(refresh)inspector();}draw();}
+function locate(n,refresh=true){const {index:i,frame:local}=currentTimeline().at(n);const changed=i!==idx;idx=i;frame=local;if(changed){who=shot().focus;key=0;activeCard();if(!playing||!browsingDuringPlayback)revealClip();if(refresh)inspector();}draw();}
 function run(serial){if(!playing||serial!==playSerial)return;player.pump();const n=player.frame();if(n%2===0){const rms=player.level();$('soundMeter').style.setProperty('--level',(rms>.001?Math.max(0,Math.min(100,100+42*Math.log10(rms))):0)+'%');}if(singleStop!==null&&n>singleStop){locate(singleStop);pause();return;}if(n>=sum()){locate(sum()-1);pause();return;}if(!skipRepeatedFrame(lastPlayFrame,n)){lastPlayFrame=n;locate(n);}requestAnimationFrame(()=>run(serial));}
 async function play(single=false){if(busy)return;if(playing){pause();return;}if(mapOn){setMap(false);inspector();}browsingDuringPlayback=false;const serial=++playSerial;lastPlayFrame=-1;setMode('navigate');let n=before(idx)+frame;if(n===sum()-1&&!single)n=0;
  singleStop=single===true?before(idx)+shot().frames-1:Number.isInteger(single)?Math.min(sum()-1,single):null;playing=true;$('play').textContent='Ⅱ';
@@ -346,7 +353,12 @@ function scheduleThumbs(){
    const nodes=[...$('rail').querySelectorAll('.clip')],box=activeClipScroller().getBoundingClientRect();
    for(const c of nodes){if(serial!==thumbToken||busy||playing)return;const b=c.getBoundingClientRect();if(b.right<box.left-130||b.left>box.right+130)continue;
     const s=p.shots[+c.dataset.i],k=thumbKey(s);if(thumbs.has(k)){c.firstChild.src=thumbs.get(k);continue;}
-    try{thumbStage.at(p,s,.4,false);await thumbStage.ready;if(serial!==thumbToken)return;thumbStage.at(p,s,.4);const url=thumbStage.r.domElement.toDataURL('image/jpeg',.72);thumbs.set(k,url);c.firstChild.src=url;}catch(e){status(e.message);}await sleep(6);
+    try{
+     thumbStage.at(p,s,.4,false);await thumbStage.ready;
+     if(!canApplyThumbnail({requested:serial,current:thumbToken,wanted:k,key:thumbKey(s),attached:c.isConnected,sameShot:p.shots[+c.dataset.i]===s,playing,busy}))return;
+     thumbStage.at(p,s,.4);const url=thumbStage.r.domElement.toDataURL('image/jpeg',.72);thumbs.set(k,url);c.firstChild.src=url;
+    }catch(e){if(serial===thumbToken)status(e.message);}
+    await sleep(6);
    }
  },100);
 }
@@ -423,10 +435,20 @@ function directorSheet(){
  }
  const reports=(plan.cardReview||[]).map(r=>'<details class="checkNotes"><summary>'+esc(r.first+' – '+r.last)+' · '+(plan.reviewStale?'修改前复核':'开拍前复核')+'</summary>'+[['knowledge','视点'],['space','空间'],['cut','剪点']].map(([k,n])=>'<p><b>'+n+'　</b>'+esc(r[k])+'</p>').join('')+'</details>').join('');
  const sourceRows=Array.isArray(plan.beatSources)?plan.beatSources:[];
+ const shotByCard=new Map();
+ for(const s of p.shots)if(s.directorCard?.id&&!shotByCard.has(s.directorCard.id))shotByCard.set(s.directorCard.id,s);
+ const shotJump=c=>{
+  const s=shotByCard.get(c.id);
+  return active&&s?'<button type="button" class="directorJump" data-shot-link="'+esc(s.id)+'">查看本镜 · '+esc(s.id)+'</button>':'';
+ };
  const sceneSources=sourceRows.length?'<details class="checkNotes sceneSources"><summary>节拍与剧本行号</summary><ol>'+
   sourceRows.map(v=>'<li>'+esc(v.heading? v.heading+' · ':'')+esc(v.ambiguous?'原文重复或无法唯一定位，请与剧本复核。':'原文第 '+v.firstLine+(v.lastLine===v.firstLine?'':'–'+v.lastLine)+' 行')+': '+esc(plan.beats[v.beat-1]?.source||'')+'</li>').join('')+
   '</ol><p class="hint">行号按左侧非空剧本行计算；它们定位证据，不决定剪在哪一帧。</p></details>':'';
- host.innerHTML=reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt">'+composition(c.framing)+'</span><span><small>'+esc(c.id+' · '+framingNames[c.framing]+' · '+c.owner)+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody"><p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ host.innerHTML=reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt">'+composition(c.framing)+'</span><span><small>'+esc(c.id+' · '+framingNames[c.framing]+' · '+c.owner)+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody">'+shotJump(c)+'<p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ for(const link of host.querySelectorAll('[data-shot-link]'))link.onclick=()=>{
+  const i=p.shots.findIndex(s=>s.id===link.dataset.shotLink);
+  if(i>=0)choose(i,true);
+ };
  const lastTiming=(rehearsalIssue?.plan===active&&rehearsalIssue?.timing)||p.rehearsalTiming;
  if(lastTiming)renderTaskTiming(host,lastTiming,'上次排演耗时');
  // 更换项目设定后仍可翻看当时的导演单，重新生成后才能按新设定拍摄。
@@ -1732,6 +1754,21 @@ function wire(){
  $('libraryBack').onclick=()=>leaveEditor(inEpisode?'/?project='+projectId:'/');
  $('themeChoice').value=document.documentElement.dataset.theme;
  $('themeChoice').onchange=()=>changeTheme($('themeChoice').value);
+ $('copyFrameLink').disabled=!inEpisode;
+ $('copyFrameLink').onclick=async()=>{
+  if(!inEpisode)return;
+  const id=shot().id,localFrame=frame,panel=tab;
+  const url=new URL(location.href);url.searchParams.set('page','stage');url.searchParams.delete('actor');
+  url.searchParams.set('shot',id);url.searchParams.set('frame',String(localFrame));url.searchParams.set('panel',panel);
+  try{await saveNow();}catch(e){return status('本机镜头位置尚未保存：'+e.message);}
+  try{
+   await navigator.clipboard.writeText(url.href);
+   status('已复制本机的 '+id+' · 第 '+localFrame+' 帧链接。');
+  }catch{
+   dialog('本机镜头位置',field('仅本机工作台可打开','frameUrl',url.href,'url','readonly'));
+   $('frameUrl').focus();$('frameUrl').select();
+  }
+ };
  $('previewDiagnostics').onclick=()=>{
   const state=stage.previewMetrics();
   const text=state?'收到 '+state.requested+' 次画面更新，实际绘制 '+state.drawn+' 次，合并 '+state.coalesced+' 次。':
