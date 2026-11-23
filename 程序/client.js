@@ -1,3 +1,4 @@
+import {skipRepeatedFrame} from './preview-scheduler.js';
 import {saveRecoveryDecision} from './save-recovery.js';
 import {scriptWorkflow,handleFlowShortcut} from './script-workflow.js';
 import {createSceneReferences,sceneReferenceSummary} from './scene-reference.js';
@@ -56,7 +57,7 @@ let p,stage,thumbStage,token,idx=0,frame=0,playing=false,tab='quick',page='stage
 const shot=()=>p.shots[idx],role=()=>p.roles.find(r=>r.id===who)||p.roles[0],set=()=>p.sets.find(x=>x.id===shot().scene);
 let browsingDuringPlayback=false,queueSequenceView;
 let mapOn=false,drawMap=null,muted=false,singleStop=null;
-const player=new MixPlayer(status);let playSerial=0;
+const player=new MixPlayer(status);let playSerial=0,lastPlayFrame=-1;
 const actor=()=>shot().actions.find(a=>a.actor===who)||shot().actions[0];
 const sum=()=>p.shots.reduce((s,a)=>s+a.frames,0),before=i=>p.shots.slice(0,i).reduce((s,a)=>s+a.frames,0),clock=f=>String(Math.floor(f/24/60)).padStart(2,'0')+':'+String(Math.floor(f/24)%60).padStart(2,'0')+'.'+String(f%24).padStart(2,'0');
 const opt=(v,n,sel)=>'<option value="'+esc(v)+'" '+(sel===v?'selected':'')+'>'+esc(n)+'</option>';
@@ -194,7 +195,7 @@ function showPage(name,writeHistory=true){
   url.searchParams.set('page',name);
   window.history.pushState(null,'',url);
  }
- page=name;pause();
+ page=name;if(name!=='stage')stage?.suspendPreview();pause();
  for(const n of editorPages)$(n+'Page').hidden=n!==name;
  document.querySelectorAll('[data-page]').forEach(b=>{
   const active=b.dataset.page===name;
@@ -218,7 +219,7 @@ import {dimensions,reviewVersion,buildProductionReport} from './production-revie
 import {metricAudit} from './metric-audit.js';
 function draw(){
  const s=shot();const display=compareId===s.id?comparisonShot(p,s,p.cameraBaselines[s.id]):{project:p,shot:s};
- stage.at(display.project,display.shot,s.frames<=1?0:frame/(s.frames-1));const total=sum();
+ stage.at(display.project,display.shot,s.frames<=1?0:frame/(s.frames-1),page==='stage'&&!document.hidden);const total=sum();
  $('time').textContent=clock(before(idx)+frame)+' / '+clock(total);$('seek').max=total-1;$('seek').value=before(idx)+frame;$('sequenceNeedle').style.left=(64+(before(idx)+frame)*pixelsPerFrame)+'px';const card=$('rail').querySelector('.clip.active');if(card)card.style.setProperty('--playpos',(frame/Math.max(1,s.frames-1)*100)+'%');
  const meter=$('liveVehicleKph');
  if(meter){const speed=stage.cast[$('speedSubject').value]?.p.userData.speedKph;meter.textContent=Number.isFinite(speed)?speed.toFixed(1):'—';}
@@ -227,8 +228,8 @@ function draw(){
 }
 function pause(){if(playing)scheduleThumbs();playing=false;playSerial++;singleStop=null;player.stop();$('soundMeter').style.setProperty('--level','0%');const play=$('play');if(play)play.textContent='▶';}
 function locate(n,refresh=true){let i=0;n=Math.max(0,Math.min(n,sum()-1));while(i<p.shots.length-1&&n>=p.shots[i].frames)n-=p.shots[i++].frames;const changed=i!==idx;idx=i;frame=n;if(changed){who=shot().focus;key=0;activeCard();if(!playing||!browsingDuringPlayback)revealClip();if(refresh)inspector();}draw();}
-function run(serial){if(!playing||serial!==playSerial)return;player.pump();const n=player.frame();if(n%2===0){const rms=player.level();$('soundMeter').style.setProperty('--level',(rms>.001?Math.max(0,Math.min(100,100+42*Math.log10(rms))):0)+'%');}if(singleStop!==null&&n>singleStop){locate(singleStop);pause();return;}if(n>=sum()){locate(sum()-1);pause();return;}locate(n);requestAnimationFrame(()=>run(serial));}
-async function play(single=false){if(busy)return;if(playing){pause();return;}if(mapOn){setMap(false);inspector();}browsingDuringPlayback=false;const serial=++playSerial;setMode('navigate');let n=before(idx)+frame;if(n===sum()-1&&!single)n=0;
+function run(serial){if(!playing||serial!==playSerial)return;player.pump();const n=player.frame();if(n%2===0){const rms=player.level();$('soundMeter').style.setProperty('--level',(rms>.001?Math.max(0,Math.min(100,100+42*Math.log10(rms))):0)+'%');}if(singleStop!==null&&n>singleStop){locate(singleStop);pause();return;}if(n>=sum()){locate(sum()-1);pause();return;}if(!skipRepeatedFrame(lastPlayFrame,n)){lastPlayFrame=n;locate(n);}requestAnimationFrame(()=>run(serial));}
+async function play(single=false){if(busy)return;if(playing){pause();return;}if(mapOn){setMap(false);inspector();}browsingDuringPlayback=false;const serial=++playSerial;lastPlayFrame=-1;setMode('navigate');let n=before(idx)+frame;if(n===sum()-1&&!single)n=0;
  singleStop=single===true?before(idx)+shot().frames-1:Number.isInteger(single)?Math.min(sum()-1,single):null;playing=true;$('play').textContent='Ⅱ';
  try{const ready=await player.start(p,n,(singleStop??(sum()-1))+1);if(serial!==playSerial||!ready)return;run(serial);}
  catch(e){if(serial===playSerial){pause();status('声音启动失败，点击播放重试。'+e.message);}}
@@ -1731,6 +1732,12 @@ function wire(){
  $('libraryBack').onclick=()=>leaveEditor(inEpisode?'/?project='+projectId:'/');
  $('themeChoice').value=document.documentElement.dataset.theme;
  $('themeChoice').onchange=()=>changeTheme($('themeChoice').value);
+ $('previewDiagnostics').onclick=()=>{
+  const state=stage.previewMetrics();
+  const text=state?'收到 '+state.requested+' 次画面更新，实际绘制 '+state.drawn+' 次，合并 '+state.coalesced+' 次。':
+   '当前浏览器没有可用 WebGL，不能测量实际三维画面或 GPU 速度。';
+  dialog('工作台预览诊断','<p>'+esc(text)+'</p><p class="hint">排镜可见时才提交画面。同一次刷新内拖动与更新会合并；导出画质和取样与预览计数分开。</p>');
+ };
  $('coverHere').disabled=!inEpisode;
  $('coverHere').onclick=async()=>{try{
   const off=new Stage(document.createElement('div'),{offscreen:true});let image;
@@ -2021,9 +2028,13 @@ async function boot(){
   const requestedSettings=new URLSearchParams(location.search).get('settings')==='1';
   if(libraryHome){await openLibrary(api,openSettings);if(requestedSettings)openSettings();return;}
   $('projectMenu').before(settingsButton(openSettings));
-  stage=new Stage($('screen'),{allowGeometryOnly:true});
+  stage=new Stage($('screen'),{allowGeometryOnly:true,onDemand:true});
   thumbStage=new Stage(document.createElement('div'),{offscreen:true,geometryOnly:!stage.hasWebGL});thumbStage.resize(224,126);
   $('webglNotice').hidden=stage.hasWebGL;
+  document.addEventListener('visibilitychange',()=>{
+   if(document.hidden)stage.suspendPreview();
+   else if(page==='stage'&&p)draw();
+  });
   const fallback=await fetch(new URLSearchParams(location.search).get('demo')==='sprint'?'/examples/09.json':new URLSearchParams(location.search).get('demo')==='chase'?'/examples/08.json':new URLSearchParams(location.search).get('demo')==='director'?'/director.json':'/sample.json').then(r=>r.json());let draft;
   try{draft=await api('draft');if(draft)validate(draft);}catch(err){if(inEpisode)throw err;draft=null;}
   if(inEpisode&&!draft){

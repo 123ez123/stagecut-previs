@@ -1,3 +1,4 @@
+import {createPreviewScheduler} from './preview-scheduler.js';
 import {isSignalTransfer,signalPulse} from './signal-transfer.js';
 import {inheritedFixture,fixturePose,propTransfer,transferPhase} from './fixture-motion.js';
 import {raceCourse,drawRaceCourse,disposeRaceCourse,closestCourseFrame} from './race-course.js';
@@ -308,6 +309,7 @@ export class Stage{
   host.append(this.r.domElement);
   this.world.add(new T.HemisphereLight(0xfff1da,0x94969c,1.72));const sun=new T.DirectionalLight(0xffdfa5,2.7);sun.position.set(-3.9,7.8,3);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-6,right:6,top:6,bottom:-6,near:.1,far:25});sun.shadow.normalBias=.017;sun.shadow.bias=-.0003;this.world.add(sun);
   this.cam=new T.PerspectiveCamera(40,16/9,.012,1500);this.cast={};this.sceneSignature=null;this.actorSignature=null;this.serial=0;this.ready=Promise.resolve();
+  this.previewScheduler=opts.onDemand&&this.hasWebGL?createPreviewScheduler(()=>this.r.render(this.world,this.cam)):null;
   this.lightTrail=group(this.world);this.lightTrail.visible=false;
   for(const [width,tint] of [[1,'#a7f7ff'],[.48,'#ffffff']]){
    const streak=new T.Mesh(sphere,new T.MeshBasicMaterial({color:tint,transparent:true,opacity:width===1?.6:1,depthWrite:false}));
@@ -330,11 +332,18 @@ export class Stage{
      this.cam.position.y=this.orbitFloor;this.cam.lookAt(this.orbit.target);
     }
     if(this.currentRoll)this.cam.rotateZ(this.currentRoll);
-    this.r.render(this.world,this.cam);this.onOrbit?.(this.cameraData());
+    this.renderPreview();this.onOrbit?.(this.cameraData());
    });
   }
   this.resize(960,540);
  }
+ renderPreview(){
+  if(!this.hasWebGL)return;
+  if(this.previewScheduler)this.previewScheduler.invalidate();
+  else this.r.render(this.world,this.cam);
+ }
+ suspendPreview(){this.previewScheduler?.suspend();}
+ previewMetrics(){return this.previewScheduler?.snapshot()??null;}
  resize(w,h){this.r.setSize(w,h,false);this.cam.aspect=w/h;this.cam.updateProjectionMatrix();}
  actorTarget(id){
   const n=this.cast[id];return n?.p.visible?n.head.getWorldPosition(V()).toArray():null;
@@ -671,7 +680,7 @@ export class Stage{
   this.currentRoll=cameraRoll(a,b,u,(rig?.fixedRoll||0)+(rig?.roll&&subject?subject.body.rotation.z*rig.roll:0));
   if(this.currentRoll)this.cam.rotateZ(this.currentRoll);
   this.cam.updateProjectionMatrix();this.cam.updateMatrixWorld();
-  if(render){this.r.render(this.world,this.cam);this.filmSample=shot.shutter?timeline:null;}
+  if(render){this.renderPreview();this.filmSample=shot.shutter?timeline:null;}
  }
  fixtureView(p,shot){
   const node=this.set.children.find(n=>n.userData.fixture===shot.fixtureFocus);
@@ -730,5 +739,5 @@ export class Stage{
   }
   return new Promise((ok,fail)=>surface.toBlob(b=>b?ok(b):fail(Error('画面读取失败')),'image/jpeg',.91));
  }
- dispose(){disposeRaceCourse(this.set);this.orbit?.dispose();this.r.dispose();this.r.forceContextLoss();this.r.domElement.remove();}
+ dispose(){this.suspendPreview();disposeRaceCourse(this.set);this.orbit?.dispose();this.r.dispose();this.r.forceContextLoss();this.r.domElement.remove();}
 }
