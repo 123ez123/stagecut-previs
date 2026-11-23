@@ -283,7 +283,39 @@ def join_rehearsal_batches(batches):
     return combined
 
 
-def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outline_only=False,approved=None,*,progress_event=None):
+def compile_rehearsal(raw,outline,script,settings,*,partial=False):
+    """部分预览沿用正式版摄影与表演，只跳过需要全片才成立的覆盖检查。"""
+    cards=outline['cards']
+    requested=target_shots(settings)
+    positions={c['id']:i for i,c in enumerate(cards,1)}
+    if partial:
+        ids={s['directorId'] for s in raw['shots']}
+        cards=[c for c in cards if c['id'] in ids]
+    apply_cards(raw['shots'],cards)
+    if not partial and requested and len(raw['shots'])!=requested:raise ValueError(f'指定 {requested} 镜，实际收到 {len(raw["shots"])} 镜。')
+    for sh in raw['shots']:resolve_events(sh,[f['name'] for f in outline['fixtures'] if f['scene']==sh['scene']])
+    project=apply_outline(compile_plan(raw,script,settings),outline,raw,script,partial=partial)
+    for shot in project['shots']:
+        for line in shot['dialogue']:
+            if not line['text'].strip() or line['text'] not in script:raise ValueError('台词须逐字来自剧本')
+        scene=next(v for v in project['sets'] if v['id']==shot['scene'])
+        event=(shot['events'] or [{}])[0]
+        fixture=next((b for b in scene.get('blocks',[]) if b['name']==event.get('target')),None)
+        camera_stage(shot,next(r for r in project['roles'] if r['id']==shot['focus']),fixture)
+    finish_layout(project)
+    for shot,spec in zip(project['shots'],raw['shots']):
+        if not shot.get('viewRig',{}).get('eyes'):
+            marks,adjustments=camera_marks(spec)
+            if adjustments:shot['cameraFovAdjustments']=adjustments
+            shot['cameras']=marks if shot['move']!='固定' else [marks[0],dict(marks[0])]
+        frame_open_window(shot,next(scene for scene in project['sets'] if scene['id']==shot['scene']))
+        shot['directorCamera']=True
+        if partial:shot['id']='S%03d'%positions[spec['directorId']]
+    return bind_riders(project)
+
+
+def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outline_only=False,approved=None,*,progress_event=None,on_batch=None,cached_preview=False):
+    if cached_preview and (not approved or not checkpoint or outline_only):raise ValueError('预览需要已确认的导演单与断点目录')
     update=progress or (lambda message:None)
     counts=dict(completedCards=0,reviewedCards=0)
     current={}
@@ -325,7 +357,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         cache=Path(checkpoint)/hashlib.sha256(signature.encode()).hexdigest()
     def checkpointed(name,request,struct,check,images,*,ask=ask_codex,on_restore=None):
         if cache is None:return ask(request,struct,check,images)
-        cache.mkdir(parents=True,exist_ok=True)
+        if not cached_preview:cache.mkdir(parents=True,exist_ok=True)
         f=cache/(name+'.json')
         if f.exists():
             try:data=check(json.loads(f.read_text()))
@@ -334,6 +366,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                 if ask is ask_outline:publish(dict(state='cached',detail='已读取并校验上次完成的这一步'))
                 if on_restore:on_restore(dict(state='cached',detail='已读取并校验本组断点'))
                 return data
+        # 只读回放只接受同一请求签名的已校验结果，缺一批也不会触发模型或写磁盘。
+        if cached_preview:return None
         data=ask(request,struct,check,images)
         cache.mkdir(parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile('w',dir=cache,delete=False,encoding='utf8') as tmp:json.dump(data,tmp,ensure_ascii=False)
@@ -375,6 +409,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             hint={k:v for k,v in ref.items() if k!='image'}
             prompt+='\n场景资料：'+json.dumps(hint,ensure_ascii=False)+'。如剧本使用此场地则原样采用场景名，依可见空间摆位，避免穿墙。图片是拍摄参考。'
             if ref.get('image'):
+                if cached_preview:continue
                 path=Path(temp)/f'set-{i}.jpg';path.write_bytes(base64.b64decode(ref['image'].split(',',1)[1],validate=True));paths.append(path)
         first='你是电影导演。按用户的镜数约束规划节拍。连续动作按看见诱因、身体反应、接触细节、空间后果分解；在 reason 写明观众此刻借谁的视线、剪在什么动作上。高速戏先规划至少一个可反算速度的地标距离和经过时间，先按事件的信息转折拆节拍（可将反应与追赶分开）；列出每场拍动作必需的硬道具，桌子、浴缸、遮挡物需要明确，手持钥匙放在镜头的 prop 中。只布置剧情实际用到的物件。动作对象和它的支撑物分别建模，比如翻看登记簿时，桌子和登记簿是两个对象。手持信封或钥匙只在 prop 建，不要重复成场景方块。source 必须是原文连续短句。道具尺寸无明确规格填 []。米制坐标以房间中心为原点。移动的车辆和动物列入 cast，静置车辆可做布景。颜色按用户的明文要求分配并互异。返回 JSON。\n'+evidence_text(script)+'\n设定：'+settings+'\n现有布景：'+str([{k:v for k,v in it.items() if k!='image'} for it in library or []])
         first+='\n只有剧本明示专属骑乘关系时才记录配对。角色规则用“骑乘时与【完整载具名】共用行车基准点”，载具规则用“与【完整骑手名】配对”；注明坐姿基准的离地高度，给上车、离座及换车标出各自节拍。多人共乘、换车或关系不清楚时写具体条件，不套用固定配对。'
@@ -405,6 +440,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             counts.update(beats=len(outline['beats']),completedCards=len(cards))
             if len({c['id'] for c in cards})!=len(cards):raise ValueError('导演镜号重复')
             if any('previs' not in c for c in cards) or outline.get('reviewStale'):
+                if cached_preview:return None
                 step('review','开拍前复核 · 当前版本的运动表与剪点')
                 extra=obj(dict(items=seq(obj(dict(id=S,previs=CARD_SCHEMA['properties']['cards']['items']['properties']['previs'])))))
                 complete_legacy_cards(cards,script,settings,ask_outline,extra)
@@ -424,28 +460,6 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         cards=outline['cards']
         prompt+=' 按每张卡的 blocking 给 startCamera 和 endCamera，eye 是机位，aim 是注视点，X/Z 地面坐标、Y 高度均为米，与人物及窗、墙的位置同一坐标系。固定镜首尾相同。隔窗观察时确认机位在正确一侧，目光穿过开口。拟定尺寸要尊重剧本写明的大小。'
         prompt+=' targetActor 是在场注视对象的精确角色姓名；注视道路、道具或空处填空字符串，viewSubject 可以写描述。不得用视点主体代替被看的人。每条 directorId 逐字抄对应导演卡 id，演员的米制站位、真实路程、身体和头部朝向、动作起止、机位视线均须落实 blocking；沿用给定观察者和接点。'
-        def compile_directed(raw):
-            apply_cards(raw['shots'],cards)
-            if requested and len(raw['shots'])!=requested:raise ValueError(f'指定 {requested} 镜，实际收到 {len(raw["shots"])} 镜。')
-            for sh in raw['shots']:resolve_events(sh,[f['name'] for f in outline['fixtures'] if f['scene']==sh['scene']])
-            project=apply_outline(compile_plan(raw,script,settings),outline,raw,script)
-            for shot in project['shots']:
-                for line in shot['dialogue']:
-                    if not line['text'].strip() or line['text'] not in script:raise ValueError('台词须逐字来自剧本')
-                scene=next(v for v in project['sets'] if v['id']==shot['scene'])
-                event=(shot['events'] or [{}])[0]
-                fixture=next((b for b in scene.get('blocks',[]) if b['name']==event.get('target')),None)
-                camera_stage(shot,next(r for r in project['roles'] if r['id']==shot['focus']),fixture)
-            finish_layout(project)
-            for shot,spec in zip(project['shots'],raw['shots']):
-                if not shot.get('viewRig',{}).get('eyes'):
-                    marks,adjustments=camera_marks(spec)
-                    if adjustments:shot['cameraFovAdjustments']=adjustments
-                    shot['cameras']=marks if shot['move']!='固定' else [marks[0],dict(marks[0])]
-                frame_open_window(shot,next(scene for scene in project['sets'] if scene['id']==shot['scene']))
-                shot['directorCamera']=True
-            return bind_riders(project)
-        requested=target_shots(settings)
         card_groups=shoot_groups(cards,outline['beats'])
         def beat_ids_for(group):
             return sorted({int(n) for c in group for n in [c['beat'],*c['alsoCovers']]})
@@ -487,7 +501,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             if not segment and len(card_groups)==1:
                 request=prompt+'\n导演单：'+json.dumps(group,ensure_ascii=False)
                 def validate(raw):
-                    compile_directed(raw)
+                    compile_rehearsal(raw,outline,script,settings)
                     return raw
             else:
                 request=prompt+'\n'+rules+'\n本批导演单：'+json.dumps(group,ensure_ascii=False)
@@ -537,6 +551,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             # 小段只可重试模型校验，不再细拆；每个通过的小段保存独立断点。
             ask=model if segment else retry_smaller
             item=checkpointed(key,request,SCHEMA,validate,paths,ask=ask,on_restore=report)
+            if item is None:return None
+            if not segment and on_batch:on_batch(index,item)
             if child_files is not None and cache:child_files.append(cache/(key+'.json'))
             if not segment:shooting.report(index,finished=True)
             return item
@@ -557,14 +573,18 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                     stop_chains.set()
                     shooting.report(index,dict(state='failed',detail='本组排演失败：'+correction_reason(error)+'。其余运行中的组可继续保存断点'))
                     raise
+                # 同场后续断点的键含实际落幅。缺了前一批就不能猜测后续键。
+                if batch is None:break
                 out.append((index,batch));tail=(tail+batch['shots'])[-2:]
             return out
         with ThreadPoolExecutor(min(3,len(chains))) as pool:
             futures=[pool.submit(copy_context().run,run_chain,chain) for chain in chains]
             ordered=sorted(pair for future in futures for pair in future.result())
+        if cached_preview:
+            return compile_rehearsal(join_rehearsal_batches([batch for _,batch in ordered]),outline,script,settings,partial=True) if ordered else None
         report_rehearsal(dict(phase='assemble',state='validating',text='正在合并场次、校验整部排演',detail='逐镜核对导演镜号、机位、人物与道具衔接'))
         combined=join_rehearsal_batches([batch for _,batch in ordered])
-        out=compile_directed(combined)
+        out=compile_rehearsal(combined,outline,script,settings)
         if cache:shutil.rmtree(cache,ignore_errors=True)
         return out
 

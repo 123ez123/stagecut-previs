@@ -153,9 +153,13 @@ async function run(){
   temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
   const origin=await startService();
   if(process.argv.includes('--settings-voice-flow'))return require('./settings_voice_flow.cjs')({origin,browser:await startBrowser(executable),waitFor});
-  const rehearsal=process.argv.includes('--rehearsal-flow');
+  if(process.argv.includes('--partial-preview-copy')){
+    return require('./partial_preview_flow.cjs').checkCopy({origin,temporary,openBrowser:profile=>startBrowser(executable,profile),errors});
+  }
+  const partialOnly=process.argv.includes('--partial-preview-flow');
+  const rehearsal=partialOnly||process.argv.includes('--rehearsal-flow');
   if(rehearsal||process.argv.includes('--outline-flow')){
-    return require(rehearsal?'./rehearsal_browser_flow.cjs':'./outline_browser_flow.cjs')({origin,temporary,waitFor,errors,
+    return require(rehearsal?'./rehearsal_browser_flow.cjs':'./outline_browser_flow.cjs')({origin,temporary,waitFor,errors,partialOnly,
       restartService:async()=>{await stopChild(serviceProcess);await startService(new URL(origin).port);},
       openBrowser:profile=>startBrowser(executable,profile)});
   }

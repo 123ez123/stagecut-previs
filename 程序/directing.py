@@ -98,7 +98,7 @@ def fixture_kind(asset):
         for tag,label in [('书架','置物架'),('仓储架','置物架'),('窗洞','窗框'),('开启窗框','窗框'),('抽屉','抽屉柜')]:
             if tag in name.split('。')[0] and not (label=='窗框' and any(word in name.split('。')[0] for word in ('路面','地面','车道'))):return label
     return kind
-def apply_outline(project,plan,raw,script):
+def apply_outline(project,plan,raw,script,*,partial=False):
     project['beats']=plan['beats'];seen=set()
     kinds={a['name']:a for a in plan['cast']}
     for i,role in enumerate(project['roles']):
@@ -107,6 +107,7 @@ def apply_outline(project,plan,raw,script):
         role['color']=color if color and color not in seen else color_for(i,seen);seen.add(role['color'])
     for idx,asset in enumerate(plan['fixtures']):
         scene=next((s for s in project['sets'] if s['name']==asset['scene']),None)
+        if scene is None and partial:continue
         if scene is None:raise ValueError('拍摄时遗漏场景 '+asset['scene'])
         kind=fixture_kind(asset);default=CAT['fixtures'][kind];dims=asset['sizeMeters'] or default
         if kind=='平台' and asset['kind']=='其他' and not asset['sizeMeters']:dims=[4,.02,8]
@@ -116,7 +117,13 @@ def apply_outline(project,plan,raw,script):
         if kind=='窗框':block['y']=.78
         scene.setdefault('blocks',[]).append(block)
     covered=set();seen_shots=[]
+    positions={c['id']:i for i,c in enumerate(plan.get('cards',[]))} if partial else {}
+    last_position=None
     for s,spec in zip(project['shots'],raw['shots']):
+        if partial:
+            position=positions[spec['directorId']]
+            if last_position is None or position!=last_position+1:seen_shots.clear()
+            last_position=position
         idx=int(spec['beat'])-1
         if not 0<=idx<len(plan['beats']):raise ValueError('beat 必须是有效的节拍序号，从1开始')
         if not s.get('prop') and re.search(r'(?:把|将|拿起|捞起|递出|递给|握着)[^。；，]{0,6}(?:信封|钥匙)',s['source']):
@@ -147,13 +154,14 @@ def apply_outline(project,plan,raw,script):
                 for block in fixtures:
                     if block['name']==event['target']:block['signal']=True
             if event['target'] not in known:raise ValueError('镜头的互动对象未布置：'+event['target']+'。可用 '+str(known))
-    if covered!=set(range(len(plan['beats']))):raise ValueError('有剧本节拍没有进入镜头')
+    if not partial and covered!=set(range(len(plan['beats']))):raise ValueError('有剧本节拍没有进入镜头')
     lines=[line['text'] for s in project['shots'] for line in s['dialogue']]
     body=plain(script);cursor=0
     for line in lines:
         word=plain(line);at=body.find(word,cursor)
         if not word or at<0:raise ValueError('台词出现重复、改写或顺序倒置：'+line)
         cursor=at+len(word)
+    if partial:return project
     spoken=plain(''.join(lines))
     for quoted in re.findall(r'[“「]([^”」\n]+)[”」]',script):
         if plain(quoted) and plain(quoted) not in spoken:raise ValueError('漏掉原文对白：'+quoted)

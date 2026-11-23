@@ -25,7 +25,7 @@ function performed(index){
   }]};
 }
 
-module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,openBrowser}){
+module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,openBrowser,partialOnly=false}){
   const provider=await gatedProvider(),out=process.env.STAGECUT_QA_ARTIFACTS,report=[];
   let browser=await openBrowser('rehearsal-start');
   const query=expression=>browser.evaluate(expression);
@@ -103,10 +103,35 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     assert(outlineHasWaitingBar,'拆镜阶段也要有可见进度条');
     await until("document.querySelector('#taskCount')?.innerText.includes('2')");
     await geometry();assert.deepEqual(await metric(),['0','2']);
+    await until("document.querySelector('#taskTimingHost summary')?.textContent==='耗时明细'");
+    assert.equal(await query("document.querySelector('#taskTimingHost details').open"),false);
+    await click('#taskTimingHost summary');
+    await until("document.querySelector('#taskTimingHost details').innerText.includes('等待 AI 回复')");
+    await until("document.querySelector('#taskTimingHost details dd:last-child') && [...document.querySelectorAll('#taskTimingHost dl>div')].some(el=>el.innerText.includes('等待 AI 回复') && !el.lastChild.textContent.includes('不足'))");
+    assert.equal(await query("document.querySelector('#taskTimingHost details').open"),true);
+    await click('#taskTimingHost summary');
+    pass('用户点开耗时明细后看见实际 AI 等待秒数；连续轮询保持面板展开，再点可收起。');
     await shot('01-两组排演等待');
     batches.D002.finish(performed(1));
     await until("document.querySelector('#taskProgress')?.value===1 && document.querySelector('#taskProgress')?.max===2");
     assert.equal((await readProject()).shots.length,1,'占位镜不能被尚未完成的排演覆盖');
+    if(partialOnly){
+      const {checkStage} = require('./partial_preview_flow.cjs');
+      const draftBefore=await readProject();
+      await click('#dlgBody a[href*="page=stage"]');
+      await until("document.querySelector('#partialRail button[data-card-id=D002]')?.offsetHeight>0 && !document.querySelector('#dialog').open");
+      assert.equal(await apiCount(),1,'边排演边看已完成画面，无需重新下单');
+      assert.equal(await query("document.querySelector('#partialResume').textContent"),'查看排演进度');
+      batches.D001.finish(503);
+      await until("document.querySelector('#partialResume').textContent==='继续未完成的排演'");
+      await checkStage({browser,available:['D002'],missing:['D001'],expectedLast:'转向窗外'});
+      assert.deepEqual(await readProject(),draftBefore,'预览、切镜、播放、刷新不能改写正式工程');
+      assert.equal(provider.requests.length,8,'读旧镜头不能新增模型调用');
+      assert.equal(await apiCount(),1,'读旧镜头不能启动第二个排演任务');
+      assert.deepEqual(errors,[]);
+      pass('首镜失败、第二镜先完成，用户可直接播放第二镜；缺口保留。刷新后仍在，正式工程与模型请求数保持。');
+      return;
+    }
     for(const [width,height] of [[1360,860],[1024,700],[390,844]]){
       await browser.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
       await geometry();if(width!==1024)await shot('02-已完成一组-'+width);
@@ -172,6 +197,9 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     const saved=await readProject();
     assert.deepEqual(saved.shots.map(s=>s.name),['抬头看表','转向窗外']);
     assert.equal(saved.planDraft.outline.cards.length,2);
+    assert(saved.rehearsalTiming.rows.some(r=>r.id==='waiting'&&r.seconds>=1));
+    await until("document.querySelector('#planSheet details.taskTiming summary')?.textContent==='上次排演耗时'");
+    pass('网页重开后，已保存的导演单可回看上次排演耗时。');
     await click('#nav button[data-page=stage]');await until("document.querySelector('#play')?.offsetHeight>0");
     await click('#play');await until("document.querySelector('#time').textContent.startsWith('00:01')");
     await shot('04-排演后播放');

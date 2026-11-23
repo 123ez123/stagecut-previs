@@ -38,6 +38,10 @@ python3 -m unittest discover -s 程序/tests -p 'test_*.py'
 
 交付前用 `python3 tests/verify_running_workbench.py 18836` 核对用户打开的实际端口。程序会比较页面、已构建脚本、样式和后台拆镜能力，若运行的是旧服务会返回错误。
 
+遇到「已通过几镜，排镜页却是空的」时，加上 `--project 项目ID --episode 作品ID --expected-count 已通过镜数`。ID 可从当前作品的网址复制。检查会读取这份作品能播放的实际镜头、帧数和待排镜号。最后打开同一作品的「排镜头」，点首镜和另一镜，按播放，再刷新检查一次。
+
 ## 排演任务与进度条
 
 运行 `node tests/browser_smoke.cjs --rehearsal-flow`。真实 Chrome 从空项目输入两场戏，使用本地模拟模型让第二场提前完成。在三个屏宽下检查状态文字与进度条的位置，断线后重新连接，刷新并关闭所有窗口，再打开作品检查镜序和播放。测试还覆盖模型请求失败，以及通过工作台导出 144 帧的 MP4 和剪辑 XML。导出需要 FFmpeg。设置 `STAGECUT_QA_ARTIFACTS` 可保留界面截图与验收记录。
+
+运行 `node tests/browser_smoke.cjs --partial-preview-flow` 检查一组排演中断时，用户仍能进入排镜页查看和播放另一组已完成的镜头。
