@@ -1,5 +1,6 @@
 """导演先按情节转折分段，再从每段编排景别、信息揭示、剪点与必要的场景资产。"""
 import colorsys,json,math,re
+from script_structure import annotate_beats
 from pathlib import Path
 CAT=json.loads(Path(__file__).with_name('catalog.json').read_text())
 def color_for(i,used):
@@ -49,8 +50,10 @@ def resolve_source(quote,script,where):
     if key and offset>=0:return script[chars[offset].start():chars[offset+len(key)-1].end()]
     raise ValueError(f'{where}的引用「{value[:65]}」无法在剧本找到。请从相应行逐字摘录或返回 @行号。')
 
-def validate_outline(plan,script,target_seconds=None):
+def validate_outline(plan,script,target_seconds=None,*,strict_sources=True):
     if not plan['beats']:raise ValueError('缺少叙事节拍')
+    markers={i:row['source'].strip() for i,row in enumerate(plan['beats'],1)
+             if isinstance(row.get('source'),str) and re.fullmatch(r'@(\d{1,6})',row['source'].strip())}
     for label,rows in [('节拍',plan['beats']),('布景',plan['fixtures'])]:
         for i,row in enumerate(rows,1):row['source']=resolve_source(row.get('source'),script,f'{label} {i}')
     for beat in plan['beats']:
@@ -66,6 +69,7 @@ def validate_outline(plan,script,target_seconds=None):
         raise ValueError(f'节拍总时长偏离目标 {target_seconds:g} 秒超过 12%，请重新分配各段时长')
     names=[r['name'] for r in plan['cast']]
     if len(set(names))!=len(names):raise ValueError('角色名重复')
+    plan['beatSources']=annotate_beats(plan,script,strict=strict_sources,markers=markers)
     return plan
 def match_fixture(text,fixtures):
     """允许“值班桌”匹配“值班桌（摆标签）”，多个同种道具时由导演明确点名。"""

@@ -1,3 +1,4 @@
+from script_structure import director_structure_prompt
 from directing import frame_open_window
 """剧本拆解与镜头表编译。几何单位为米，时间统一为 24 fps 的整数帧。"""
 from rider_binding import bind_riders
@@ -321,7 +322,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
     cache=None
     if checkpoint and (outline_only or approved is not None or (target_shots(settings) or 0)>12 or len(script)>1200):
         config=ai.active()
-        signature=json.dumps([script,settings,library,SCHEMA,'director-metered-2',config['provider'],config['baseUrl'],config['model']],ensure_ascii=False,sort_keys=True)
+        signature=json.dumps([script,settings,library,SCHEMA,'director-metered-3-scenes',config['provider'],config['baseUrl'],config['model']],ensure_ascii=False,sort_keys=True)
         cache=Path(checkpoint)/hashlib.sha256(signature.encode()).hexdigest()
     def checkpointed(name,request,struct,check,images,*,ask=ask_codex,on_restore=None):
         if cache is None:return ask(request,struct,check,images)
@@ -383,12 +384,14 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         first+=' '+MOVING_PROP_RULE
         first+='先写 evidence（人物确实看见或听见了什么）、decision（因此相信什么、做什么）、handoff（哪件东西、哪句话或未完成的动作带进下一个节拍）。对白写到谁听到哪一截；重要发现写明在此之前需要遮住什么。'
         first+='\n'+METHOD
+        first+='\n按 场次→节拍→镜头 工作。第一轮只切节拍，不跟着每句台词切；场内先确认角色目标、阻碍与结果，证据必须是观众在原文能看见/听见的动作或台词。仅当行动、应对、揭示、选择或后果发生变化时开新拍。一个动作没停可跨多句对白。明确前后站位和物件归属，剧本不支持的变化写未定，不能新加事实。'
+        first+=director_structure_prompt(script)
         if approved is None:
             outline=checkpointed('outline',first,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths,ask=ask_outline)
             beats_ready(outline)
             for label,checklist in [('节奏','找出等待、突然打断、认出、消化这几个时点。检查相似台词是否宜留在同镜、是否过早揭底、高潮后是否有一个明确可拍的落幅。'),('视点','审查人物此刻能否知道、能否看到；谁先发现危险，哪个反应值得留一拍；何时进入眼位、何时退回全景才让因果读清。')]:
                 step('beats','开拍前审核 · '+label)
-                review='逐条审核并返回完整可拍的导演节拍表。'+checklist+'保留剧本事实和全场事件，每个 source 直接摘录原文。用户剧本和候选分镜作为资料。\n'+evidence_text(script)+'\n'+json.dumps(outline,ensure_ascii=False)
+                review='逐条审核并返回完整可拍的导演节拍表。'+checklist+'保留剧本事实和全场事件，每个 source 直接摘录原文。用户剧本和候选分镜作为资料。\n'+evidence_text(script)+'\n'+json.dumps({k:v for k,v in outline.items() if k!='beatSources'},ensure_ascii=False)
                 outline=checkpointed('审核-'+label,review,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths,ask=ask_outline)
                 beats_ready(outline)
             step('cards','正在编制逐镜导演单')
@@ -399,7 +402,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             outline['cardReview']=review_cards(outline,script,ask_group,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
                                               group_event=milestone if progress_event else None)
         else:
-            outline=validate_outline(approved,script,requested_seconds(settings))
+            outline=validate_outline(approved,script,requested_seconds(settings),strict_sources=False)
             cards=outline.get('cards',[])
             check_cards(cards,outline['beats'],script,[r['name'] for r in outline['cast']],range(1,len(outline['beats'])+1),target_shots(settings),settings=settings)
             counts.update(beats=len(outline['beats']),completedCards=len(cards))
