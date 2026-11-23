@@ -1,3 +1,4 @@
+import {frameMeter} from './metric-samples.js';
 // 在渲染器最终姿态上检查。先用包围盒排除远处物体，再用每个三角面测人物体积。
 // 车轮、车壳和带空洞的桌架不能简化成一个大方盒，否则坐在车上也会误报。
 import * as T from 'three';
@@ -42,7 +43,9 @@ function overlap(a,b){return a.isSphere?(b.isSphere?a.intersectsSphere(b):b.inte
 function visibleMeshes(root,owner,label,parts){if(root?.visible)root.traverseVisible(n=>{if(n.isMesh&&!n.isInstancedMesh)parts.push({owner,label,node:n});});}
 export async function scanClearance(p,st,shots,onProgress=()=>{}){
  const rows=[],uncovered=new Set(),sandContacts={};let frames=0;
+ const propReadings={};
  for(const s of shots){
+  const propMeter=frameMeter(p.fps||24);let propName=null,unfinished=null;
   st.prepare(p,s);await st.ready;const scene=p.sets.find(v=>v.id===s.scene),prev=new Map();
   for(let f=0;f<s.frames;f++){
    st.at(p,s,f/Math.max(1,s.frames-1),false);st.world.updateMatrixWorld(true);frames++;
@@ -78,7 +81,11 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
      else if(inSand&&depth>.035)sandContacts[label]=Math.max(depth,sandContacts[label]||0);
     }
    }
-   if(st.prop.visible)visibleMeshes(st.prop,'prop',s.prop?.name||'手持道具',parts);
+   if(st.prop.visible){
+    propName=s.prop?.name||'手持道具';
+    propMeter.add(f,st.prop.getWorldPosition(V()).toArray());if(st.prop.userData.unfinishedTransfer)unfinished=st.prop.userData.unfinishedTransfer;
+    visibleMeshes(st.prop,'prop',propName,parts);
+   }
    for(const {id,name,volume} of silhouettes){
     if(volume.bounds.min.y<(scene.coast?0:scene.floorOffset||0)-.012)marks.add(name+' / 地面');
     if(!(s.viewRig?.eyes&&s.viewRig.actor===id)&&volume.containsPoint(st.cam.position))marks.add('机位 / '+name);
@@ -96,6 +103,7 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
    for(const label of marks){let row=prev.get(label);if(!row||row.end!==f-1){row={id:s.id,label,start:f,end:f};rows.push(row);prev.set(label,row);}row.end=f;}
    if(f%12===0){onProgress(s.id,f);await new Promise(r=>setTimeout(r,0));}
   }
+  if(propName)propReadings[s.id]={object:propName,kind:'道具·世界轨迹',...propMeter.reading(),...(unfinished?{unfinishedTransfer:unfinished}:{})};
  }
- return {frames,rows,sandContacts,uncovered:[...uncovered]};
+ return {frames,rows,sandContacts,propReadings,uncovered:[...uncovered]};
 }

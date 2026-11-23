@@ -1,4 +1,4 @@
-import {inheritedFixture} from './fixture-motion.js';
+import {inheritedFixture,fixturePose,propTransfer,transferPhase} from './fixture-motion.js';
 import {raceCourse,drawRaceCourse,disposeRaceCourse,closestCourseFrame} from './race-course.js';
 import {applyTracking,cameraRoll} from './camera-kits.js';
 import {buildSilhouette,silhouetteBounds} from './silhouettes.js';
@@ -237,7 +237,15 @@ function architecture(set,route){
  return root;
 }
 // 在布景的局部平面上求接触点，旋转或缩放桌子后，物件仍停在同一处桌面。
-function fixturePoint(f,hand,height,marginX,marginZ,uv=null){
+function fixturePoint(f,hand,height,marginX,marginZ,uv=null,node=null){
+ if(node){
+  // 桌面有平移、侧倾或托在另一物体上时，先在它的局部空间定位，再投回舞台。
+  const local=node.worldToLocal(hand.clone());
+  local.x=uv?uv[0]*f.w:clamp(local.x,-f.w*marginX,f.w*marginX);
+  local.z=uv?uv[1]*f.d:clamp(local.z,-f.d*marginZ,f.d*marginZ);
+  local.y=(height-f.y)/f.scale;
+  return node.localToWorld(local);
+ }
  const a=rad(f.yaw),c=Math.cos(a),s=Math.sin(a),dx=hand.x-f.x,dz=hand.z-f.z;
  const width=f.w*f.scale,depth=f.d*f.scale;
  const u=uv?uv[0]*width:clamp(c*dx-s*dz,-width*marginX,width*marginX);
@@ -364,11 +372,9 @@ export class Stage{
     fixture.visible=!windows||windows.some(([lo,hi])=>lo<=t&&t<=hi);
     const track=shot.fixtureKeys?.[fixture.userData.fixture]||inheritedFixture(p,shot,fixture.userData.fixture);
     if(track?.length){
-      const hi=track.findIndex(k=>k[0]>=t),b=track[hi<0?track.length-1:hi],a=track[Math.max(0,hi<0?track.length-1:hi-1)];
-      const u=b[0]===a[0]?0:(t-a[0])/(b[0]-a[0]);
-      const v=i=>a[i]+(b[i]-a[i])*u;
-      fixture.position.copy(fixture.userData.origin).add(V(v(1),v(2),v(3)));
-      fixture.rotation.set(rad(v(4)),fixture.userData.yaw+rad(v(5)),rad(v(6)));
+      const [,x,y,z,rx,ry,rz]=fixturePose(track,t);
+      fixture.position.copy(fixture.userData.origin).add(V(x,y,z));
+      fixture.rotation.set(rad(rx),fixture.userData.yaw+rad(ry),rad(rz));
       fixture.userData.animated=true;
     }else if(fixture.userData.animated){
       fixture.position.copy(fixture.userData.origin);fixture.rotation.set(0,fixture.userData.yaw,0);fixture.userData.animated=false;
@@ -392,6 +398,7 @@ export class Stage{
    const authored=!a.teleport&&a.takeKeys?keySample(a,t*(shot.frames-1)/shot.frames):null;
    const yaw=authored?authored[4]:pose.yaw,vehicle=['汽车','赛车'].includes(role.profile),cat=role.profile==='大型猫科';
    const [wide,tall]=elasticScale(a.elastic,t*(shot.frames-1));
+   if(vehicle)n.p.userData.speedKph=sample.speed*3.6;
    n.p.visible=true;n.p.scale.setScalar(role.height*pose.scale);
    n.body.scale.set(wide,tall,wide);n.p.rotation.y=rad(yaw);n.p.position.set(x,air+pose.altitude,z);
    const angle=(field)=>{const [first,last]=poseKeys(a,field);return mix(first,last,smooth);};
@@ -517,30 +524,41 @@ export class Stage{
   if(shot.fieldCue&&!this.energy)this.energy=createField(this);
   if(this.energy)fieldFrame(this.energy,this.cast,shot.fieldCue,t,shot.frames);
   this.world.updateMatrixWorld(true);
-  const prop=shot.prop;this.prop.visible=false;
+  const prop=shot.prop;this.prop.visible=false;this.prop.userData.unfinishedTransfer=null;
   if(prop&&!prop.offscreen){
    this.prop.scale.setScalar(propSize(p,prop));
    const which=prop.shape||'环形';for(const [k,items] of Object.entries(this.propVariants))for(const item of items)item.visible=k===which;
    const a=this.cast[prop.fromActor],b=this.cast[prop.toActor];
    if(a?.p.visible||b?.p.visible){
     const hand=v=>v.contact.getWorldPosition(V());const from=a?.p.visible?hand(a):hand(b),to=b?.p.visible?hand(b):from;
-    this.prop.position.lerpVectors(from,to,T.MathUtils.smoothstep(t,Math.max(0,prop.at-.14),Math.min(1,prop.at+.14)));
+    let surfacePhase=null;
+    const fixtureNode=f=>this.set.children.find(node=>node.userData.fixture===f.id);
+    const shotSeconds=(shot.frames-1)/24;
+    const blendAt=(first,last,kind,anchor)=>{
+     const d=first.distanceTo(last),duration=propTransfer(d,kind,prop);
+     // 只在原镜最后一帧报告尚未走完的动作，正常切入的反应镜可以只看半次交接。
+     this.prop.userData.unfinishedTransfer=!prop.restOn&&t>=1-1e-7&&duration>shotSeconds+1/48?{meters:d,neededSeconds:duration,availableSeconds:shotSeconds}:null;
+     return transferPhase(t,anchor,shotSeconds,duration);
+    };
+    this.prop.position.lerpVectors(from,to,blendAt(from,to,'交接',prop.at));
     const ev=(shot.events||[]).find(e=>['取物','放下','滑动'].includes(e.kind));
     if(ev){const f=p.sets.find(v=>v.id===shot.scene).blocks?.find(b=>b.name===ev.target);
       if(f){const holder=this.cast[(ev.kind==='取物'?prop.toActor:prop.fromActor)]?.contact;
         if(holder){const hand=holder.getWorldPosition(V()),target=V(f.x,f.y+(f.kind==='浴缸'?.42:1)*f.h*f.scale+(f.kind==='浴缸'?0:.018),f.z);
           if(ev.kind==='滑动'){
             const startHand=this.cast[prop.fromActor]?.contact.getWorldPosition(V())||hand,endHand=this.cast[prop.toActor]?.contact.getWorldPosition(V())||hand;
-            const surfacePoint=(coords,hand)=>fixturePoint(f,hand,f.y+f.h*f.scale+.018,.42,.40,coords);
-            this.prop.position.lerpVectors(surfacePoint(prop.slideStart,startHand),surfacePoint(prop.slideEnd,endHand),T.MathUtils.smoothstep(t,ev.at-.22,ev.at+.22));
+            const surfacePoint=(coords,hand)=>fixturePoint(f,hand,f.y+f.h*f.scale+.018,.42,.40,coords,fixtureNode(f));
+            const first=surfacePoint(prop.slideStart,startHand),last=surfacePoint(prop.slideEnd,endHand);
+            surfacePhase=blendAt(first,last,ev.kind,ev.at);
+            this.prop.position.lerpVectors(first,last,surfacePhase);
           }else{
-          target.copy(fixturePoint(f,hand,target.y,.36,.32,prop.surfacePoint));
-          const blend=T.MathUtils.smoothstep(t,Math.max(0,ev.at-.09),Math.min(1,ev.at+.09));
+          target.copy(fixturePoint(f,hand,target.y,.36,.32,prop.surfacePoint,fixtureNode(f)));
+          const blend=blendAt(target,hand,ev.kind,ev.at);surfacePhase=blend;
           this.prop.position.lerpVectors(target,hand,ev.kind==='取物'?blend:1-blend);}}}
     }
     const surface=prop.restOn||((shot.events||[]).some(e=>e.kind==='滑动')?'slide':'');
     if(prop.restOn){const f=p.sets.find(v=>v.id===shot.scene).blocks?.find(b=>b.name===prop.restOn);
-     if(f)this.prop.position.copy(fixturePoint(f,to,f.y+f.h*f.scale+.018,.42,.40,prop.restPoint));}
+     if(f)this.prop.position.copy(fixturePoint(f,to,f.y+f.h*f.scale+.018,.42,.40,prop.restPoint,fixtureNode(f)));}
     this.prop.rotation.x=surface?-Math.PI/2:0;this.prop.position.y+=.006;this.prop.rotation.y=.1;this.prop.rotation.z=0;this.prop.visible=true;
     if(which==='信号旗'){
      // 旗杆的局部原点在握点。举旗与落旗共享两端姿态，便于让剪点对齐。
@@ -553,7 +571,7 @@ export class Stage{
     if(ev&&['滑动','取物'].includes(ev.kind)){
       const node=this.cast[ev.kind==='取物'?prop.toActor:prop.fromActor];
       if(node){
-        const reaching=ev.kind==='取物'?t>=ev.at-.11:t>=ev.at-.22&&t<=ev.at+.12;
+        const reaching=surfacePhase!==null&&(ev.kind==='取物'?surfacePhase>0:surfacePhase>0&&surfacePhase<.85);
         node.contact.visible=reaching;
         if(reaching){const pt=this.prop.position.clone();pt.x+=ev.kind==='滑动'?.08:.038;pt.y+=.015;
           node.contact.position.copy(node.body.worldToLocal(pt));node.contact.updateMatrixWorld(true);}
@@ -607,7 +625,8 @@ export class Stage{
     aim.copy(gaze.head.getWorldPosition(V())).add(manualAim.sub(original));
    }
    if(rig.eyes){
-    this.hiddenForView=(rig.hideCarrier?[subject.body]:[subject.head,subject.torso,subject.silhouette?.group].filter(Boolean)).map(n=>[n,n.visible]);
+    // 眼位隐藏整辆载具的可见部件。轮轴挂在根节点下，不在俯仰车壳内。
+    this.hiddenForView=(rig.hideCarrier?subject.p.children:[subject.head,subject.torso,subject.silhouette?.group].filter(Boolean)).map(n=>[n,n.visible]);
     for(const [n] of this.hiddenForView)n.visible=false;
    }
   }

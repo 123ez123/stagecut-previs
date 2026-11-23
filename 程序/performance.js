@@ -1,3 +1,4 @@
+import {directionIntent} from './direction-intent.js';
 import catalog from './catalog.json';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const ease=u=>u*u*(3-2*u);
@@ -25,7 +26,26 @@ export function elasticScale(effect,frame){
  }
  return [1/Math.sqrt(height),height];
 }
+// NHS《Walking for health》给出快走约 3 mph（1.34 m/s），对应模板的 1.35。
+// 汽车、动物、浮空及手持物参数是排演起点；湿地制动、不同物种与特技须按本片给定值校正。
+// 参照 https://www.nhs.uk/live-well/exercise/walking-for-health/
 export function physics(role){return catalog.profiles[role.profile]||catalog.profiles['人'];}
+// 路线用二次贝塞尔曲线。直接对原曲线求切线，停车时也能稳定地取到端点朝向。
+export function vehicleDirection(a,r,s){
+ if(!['汽车','赛车'].includes(r.profile)||a.takeKeys?.length||a.teleport||a.action==='转身')return 'manual';
+ const intent=directionIntent(a,r,s);
+ return intent==='reverse'?'reverse':intent==='forward'?'forward':'manual';
+}
+export function vehiclePathYaw(a,r,s,fraction){
+ const mode=vehicleDirection(a,r,s);if(mode==='manual')return null;
+ const [x0,z0]=a.start,[x1,z1]=a.end,dx=x1-x0,dz=z1-z0;
+ const [cx,cz]=a.via||[(x0+x1)/2,(z0+z1)/2];
+ const tx=dx+(1-2*fraction)*(2*cx-x0-x1),tz=dz+(1-2*fraction)*(2*cz-z0-z1);
+ // 停在原地的镜头仍然允许作者摆方向；端点切线退化时使用弦向。
+ if(Math.hypot(tx,tz)<1e-7&&Math.hypot(dx,dz)<1e-7)return null;
+ const yaw=Math.hypot(tx,tz)<1e-7?Math.atan2(dx,dz):Math.atan2(tx,tz);
+ return yaw*180/Math.PI+(mode==='reverse'?180:0);
+}
 export function turnPlan(a,role){
  const angle=Math.abs(((a.end[2]-a.start[2]+540)%360)-180);
  const gaze=a.look||[0,0],gazeAngle=Math.abs(((gaze[1]-gaze[0]+540)%360)-180);
@@ -38,6 +58,7 @@ export function jumpPlan(a){
  const [start,end]=a.groundLevels||[0,0];
  if(!a.jumpHeight)return {start,end,time:0,up:0};
  // 自由飞行段对地面使用同一个重力加速度，上台与下台分别求解到达时间。
+ // NASA GRC Motion of Free Falling Object：近地球面无空气阻力约 9.8 m/s²。
  const peak=Math.max(start,end)+a.jumpHeight,up=Math.sqrt(2*9.81*(peak-start));
  return {start,end,up,time:up/9.81+Math.sqrt(2*(peak-end)/9.81)};
 }
@@ -66,11 +87,13 @@ export function perform(a,r,s,t,plan){
    }
  }else altitude=flight.start+(flight.end-flight.start)*pos.fraction;
  const keys=a.scaleKeys||[1,1],growth=phase(a.scaleDelay??turn.delay,a.scaleSeconds??Math.min(1.25,Math.max(.15,(s.frames-1)/24-turn.delay)));
- return {pos,altitude,yaw:a.start[2]+(((a.end[2]-a.start[2]+540)%360)-180)*body,head,scale:keys[0]+(keys[1]-keys[0])*growth};
+ return {pos,altitude,yaw:vehiclePathYaw(a,r,s,pos.pathU??pos.fraction)??(a.start[2]+(((a.end[2]-a.start[2]+540)%360)-180)*body),head,scale:keys[0]+(keys[1]-keys[0])*growth};
 }
-export function minimumFrames(a,r){
+export function minimumFrames(a,r,s){
  if(a.teleport||a.takeKeys?.length>1)return 1; // 已采样的实拍轨迹在剪点截取，保留原帧长。
  const k=turnPlan(a,r),jump=jumpPlan(a);
+ // 车辆在移动中循路转向，首尾显示的角度不应再强加一段原地转身时间。
+ if(vehiclePathYaw(a,r,s,0)!==null)k.body=0;
  return 1+Math.ceil(24*Math.max((k.body||k.head)?k.delay+Math.max(k.body,k.head):0,jump.time));
 }
 export function eventState(p,s,name,t,kind){

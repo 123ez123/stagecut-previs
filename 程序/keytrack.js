@@ -25,7 +25,18 @@ export function takeMotion(s,a){
  const keys=a.takeKeys,sec=s.frames/24;
  function at(t){const k=keySample(a,t),dt=1/Math.max(1,s.frames),left=Math.max(0,t-dt),right=Math.min(1,t+dt),p=keySample(a,left),q=keySample(a,right);return {position:[k[1],k[3],k[2]],fraction:t,speed:Math.hypot(q[1]-p[1],q[2]-p[2],q[3]-p[3])/Math.max(1e-8,(right-left)*sec)};}
  let distance=0,peak=0;
- for(let i=1;i<keys.length;i++){const b=keys[i],v=keys[i-1],d=Math.hypot(b[1]-v[1],b[2]-v[2],b[3]-v[3]);distance+=d;peak=Math.max(peak,d/((b[0]-v[0])*sec));}
- if(a.takeTiming){distance=0;peak=0;let last=at(0).position;for(let f=1;f<=s.frames;f++){const cur=at(f/s.frames).position,d=Math.hypot(...cur.map((v,i)=>v-last[i]));distance+=d;peak=Math.max(peak,d*24);last=cur;}}
+ // 用户拖动了已采样表演的首尾位置后，面板也要量编辑后的空间曲线。
+ if(!a.takeTiming){
+   const first=keys[0],last=keys.at(-1);
+   const dx=(a.end[0]-last[1])-(a.start[0]-first[1]),dz=(a.end[1]-last[2])-(a.start[1]-first[2]);
+   for(let i=1;i<keys.length;i++){
+     const b=keys[i],v=keys[i-1],du=b[0]-v[0],dt=du*sec;
+     const d=Math.hypot(b[1]-v[1]+du*dx,b[2]-v[2]+du*dz,b[3]-v[3]);
+     distance+=d;if(dt>0)peak=Math.max(peak,d/dt);
+   }
+ }else{
+   let last=at(0).position;
+   for(let f=1;f<=s.frames;f++){const cur=at(f/s.frames).position,d=Math.hypot(...cur.map((v,i)=>v-last[i]));distance+=d;peak=Math.max(peak,d*24);last=cur;}
+ }
  return {at,frameAt:t=>at(t*(s.frames-1)/s.frames),distance,seconds:sec,time:sec,begin:0,minFrames:1,peak,acc:0,entry:at(0).speed,exit:at(1).speed,label:'连续表演',cap:peak};
 }

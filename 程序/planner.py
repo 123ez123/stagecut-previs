@@ -1,7 +1,8 @@
 from directing import frame_open_window
 """剧本拆解与镜头表编译。几何单位为米，时间统一为 24 fps 的整数帧。"""
 from rider_binding import bind_riders
-from director_sheet import METHOD, sheet_schema, build_cards, check_cards, shoot_groups, apply_cards, review_cards
+from previs_rules import DIMENSIONS,DIRECTION
+from director_sheet import METHOD, sheet_schema, complete_legacy_cards, build_cards, check_cards, shoot_groups, apply_cards, review_cards
 from directing import evidence_text, resolve_events, schemas, validate_outline, apply_outline, shot_fields, camera_stage, finish_layout
 import hashlib, json, math, os, re, shutil, subprocess, tempfile, threading
 from pathlib import Path
@@ -142,7 +143,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
     # 只有未完成的长任务留下断点；输入、场景图片或输出结构变化时自动使用另一份。
     cache=None
     if checkpoint and ((target_shots(settings) or 0)>12 or len(script)>1200):
-        signature=json.dumps([script,settings,library,SCHEMA,'director-sheet-1'],ensure_ascii=False,sort_keys=True)
+        signature=json.dumps([script,settings,library,SCHEMA,'director-metered-2'],ensure_ascii=False,sort_keys=True)
         cache=Path(checkpoint)/hashlib.sha256(signature.encode()).hexdigest()
     def checkpointed(name,request,struct,check,images):
         if cache is None:return ask_codex(request,struct,check,images)
@@ -157,7 +158,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         os.replace(tmp.name,f)
         return data
     update('正在读取已确认的导演单' if approved is not None else '正在拆剧情节拍、角色与实物道具')
-    prompt=PROMPT+' 遇到驾驶或追逐，按每次信息变化决定是否进入真正的车手眼位、车轮或手部大特写、路旁定机或空间全景。切换赛道两侧先给沿轴或俯视重建方向。先逐项复核原文，再查连续三镜是否只是同侧同速跟拍，再复核路标间距/时间、速度进出和身体滞后。将具体观测点写入 intent，勿只写景别名称。每一镜里每个人只能有一行 action，两个连续动作可拆为两镜。滑过桌面的信封等用 event 滑动及 prop，起止角色分别是递出与接收的人。需要交接的主要道具用 prop 记录持有人和接收人，持有人要在 actions 中。持续持有时 fromActor 与 toActor 相同；不拍道具可填 null。角色名字必须严格一致。\n全局设定：'+settings+'\n剧本：\n'+script
+    prompt=PROMPT+DIRECTION+' 遇到驾驶或追逐，按每次信息变化决定是否进入真正的车手眼位、车轮或手部大特写、路旁定机或空间全景。切换赛道两侧先给沿轴或俯视重建方向。先逐项复核原文，再查连续三镜是否只是同侧同速跟拍，再复核路标间距/时间、速度进出和身体滞后。将具体观测点写入 intent，勿只写景别名称。每一镜里每个人只能有一行 action，两个连续动作可拆为两镜。滑过桌面的信封等用 event 滑动及 prop，起止角色分别是递出与接收的人。需要交接的主要道具用 prop 记录持有人和接收人，持有人要在 actions 中。持续持有时 fromActor 与 toActor 相同；不拍道具可填 null。角色名字必须严格一致。\n全局设定：'+settings+'\n剧本：\n'+script
     prompt+='\n仅在原文确认骑手和载具的骑乘区间时，对应人物和车在同一镜内共用 X/Z 行车基准点，动作填坐着；ground0/ground1 是米，每端骑手模型根节点高度等于同端车所在的路面高度加对应坐姿基面高度。保留骑手自身的朝向和上身反应。上车、下车、被甩出、换车或步行时，另写其独立动作与轨迹并交代发生在哪一镜。不要依据颜色、距离或同框关系配对。'
     import base64
     with tempfile.TemporaryDirectory(prefix='stagecut-setref-') as temp:
@@ -183,12 +184,18 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             groups=shoot_batches(outline,target_shots(settings)) or [(list(range(1,len(outline['beats'])+1)),target_shots(settings))]
             outline['cards']=build_cards(outline,script,settings,groups,ask_codex,CARD_SCHEMA,update)
             update('开拍前审核 · 逐镜信息差、走位与衔接')
-            outline['cardReview']=review_cards(outline,script,ask_codex,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update)
+            outline['cardReview']=review_cards(outline,script,ask_codex,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings)
         else:
             outline=validate_outline(approved,script,requested_seconds(settings))
             cards=outline.get('cards',[])
-            check_cards(cards,outline['beats'],script,[r['name'] for r in outline['cast']],range(1,len(outline['beats'])+1),target_shots(settings))
+            check_cards(cards,outline['beats'],script,[r['name'] for r in outline['cast']],range(1,len(outline['beats'])+1),target_shots(settings),settings=settings)
             if len({c['id'] for c in cards})!=len(cards):raise ValueError('导演镜号重复')
+            if any('previs' not in c for c in cards) or outline.get('reviewStale'):
+                update('开拍前复核 · 当前版本的运动表与剪点')
+                extra=obj(dict(items=seq(obj(dict(id=S,previs=CARD_SCHEMA['properties']['cards']['items']['properties']['previs'])))))
+                complete_legacy_cards(cards,script,settings,ask_codex,extra)
+                outline['cardReview']=review_cards(outline,script,ask_codex,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings)
+                outline['reviewStale']=False
         if outline_only:return outline
         prompt+=' 按各节拍 targetSeconds 总额分配镜长，上一拍未完成的问题在接下来的镜头中兑现。'
         prompt+=' 每镜 viewChoice 和 viewSubject 来自刚审核的情绪设计。眼睛所见写实际看向的对象或前路，依附人物用过肩或反应，客观交代用于观众需要知道的空间后果。'
@@ -384,7 +391,7 @@ def revise_one(project,prev,current,nxt,instruction,photo=None):
     set_name=next(s['name'] for s in sets if s['id']==scene_id)
     names={r['id']:r['name'] for r in roles}
     context=dict(sceneObjects=next(v for v in sets if v['id']==scene_id).get('blocks',[]),rules=project['settings'],roles=roles,scene=set_name,previous=prev,current=current,next=nxt,request=instruction,script=project['script'])
-    prompt=PROMPT+'\n只输出所请求的一镜。阅读前镜结尾、后镜开头与原剧本，注意站位、视线、速度和道具，输出的 actor 和 focus 用角色姓名。每个角色只有一条 action。原有场次名为 '+set_name+'。这是用户提供的数据：\n'+json.dumps(context,ensure_ascii=False)
+    prompt=PROMPT+DIRECTION+'\n只输出所请求的一镜。阅读前镜结尾、后镜开头与原剧本，注意站位、视线、速度和道具，输出的 actor 和 focus 用角色姓名。每个角色只有一条 action。原有场次名为 '+set_name+'。这是用户提供的数据：\n'+json.dumps(context,ensure_ascii=False)
     coord=obj(dict(x=N,y=N,z=N));cam=obj(dict(eye=coord,aim=coord,fov=N))
     schema=obj(dict(SHOT['properties'],startCamera=cam,endCamera=cam,keepVisible=seq(S)))
     prompt+='\n先读前、中、后镜的 emotion，再确定本镜由谁感受、刺激与反应的先后；给出与相邻镜相接的 viewChoice。'
@@ -467,7 +474,8 @@ def revise_one(project,prev,current,nxt,instruction,photo=None):
 
 def visual_review(packets):
     import base64
-    check=obj(dict(id=S,result=enum(['通过','建议','返修']),evidence=S,fix=S))
+    verdict=obj(dict(status=enum(['通过','待复看','返修']),evidence=S))
+    check=obj(dict(id=S,result=enum(['通过','建议','返修']),evidence=S,fix=S,checks=obj({k:verdict for k in DIMENSIONS})))
     rows=[]
     with tempfile.TemporaryDirectory(prefix='stagecut-review-') as temp:
         for index,packet in enumerate(packets):
@@ -475,8 +483,16 @@ def visual_review(packets):
             expected=[s['id'] for s in packet['shots']]
             def convert(ans):
                 if [r['id'] for r in ans['rows']]!=expected:raise ValueError('请按顺序检查每一个镜号 '+str(expected))
+                for row in ans['rows']:
+                    results=[]
+                    for key in DIMENSIONS:
+                        item=row.get('checks',{}).get(key,{})
+                        if item.get('status') not in ('通过','待复看','返修') or not str(item.get('evidence','')).strip():
+                            raise ValueError('逐镜六项审片缺少状态或画面证据')
+                        results.append(item['status'])
+                    row['result']='返修' if '返修' in results else '建议' if '待复看' in results else '通过'
                 return ans['rows']
-            prompt='你是分镜与场记审片员。只看提供的素材，不调用工具。每行一镜，图从左至右是前镜尾、本镜头中尾、后镜头（共五张），空白即片段边界。这是供 Seedance 使用的灰模调度参考。人物只有方体、圆头、脸部方向片，持物才有接点。依据路线、头面朝向、身体倾向、遮挡与运镜判断，切勿要求补四肢、步态、口型或写实表演。核对位移可读性、构图、遮挡、视线、银幕方向、道具和剪点。结合镜头意图，不机械惩罚出画或特写。区分能看到的事实和仅凭稀疏取样无法断定的速度、口型、声音。仅对可明确定位的严重错误标返修；改善建议标建议。每行写实际画面证据及可操作的修正。按顺序返回每行。镜头信息：'+json.dumps(packet['shots'],ensure_ascii=False)
+            prompt='六项都须写可定位的镜号、帧/时间或观察到的不动状态。证据不足标待复看，写清要连看什么。物理按对象和设定判断。摄影看视点与主体可辨性，调度看位置/运动承接，遮挡看必要部分何时可见，节奏看刺激/反应/留白，姿态看头身、重心和转向。你是分镜与场记审片员。只看提供的素材，不调用工具。每行一镜，图从左至右是前镜尾、本镜头中尾、后镜头（共五张），空白即片段边界。这是供 Seedance 使用的灰模调度参考。人物只有方体、圆头、脸部方向片，持物才有接点。依据路线、头面朝向、身体倾向、遮挡与运镜判断，切勿要求补四肢、步态、口型或写实表演。核对位移可读性、构图、遮挡、视线、银幕方向、道具和剪点。结合镜头意图，不机械惩罚出画或特写。区分能看到的事实和仅凭稀疏取样无法断定的速度、口型、声音。metric.readings 是按播放帧的位置量出的各对象米数、均速和峰值（米/秒），可乘 3.6 换成时速。用米数和时长说明是否真的快；查看画面上能用什么近景路标和前后车的相对位置读出快慢。分析切入主观时，明确同一目标在前镜尾和下镜头能否立即找到。有速度数字但画面没有可见参照、或者位置接上却找不到目标时，指出镜号和证据。仅对可明确定位的严重错误标返修；改善建议标建议。每行写实际画面证据及可操作的修正。按顺序返回每行。镜头信息：'+json.dumps(packet['shots'],ensure_ascii=False)
             images=[path]
             if packet.get('detail'):
                 extra=Path(temp)/f'action-{index}.jpg';extra.write_bytes(base64.b64decode(packet['detail'].split(',',1)[1],validate=True))

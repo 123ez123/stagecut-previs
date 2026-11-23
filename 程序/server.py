@@ -8,12 +8,16 @@ import json,os,re,sys,uuid,time,shutil,struct,threading,subprocess,secrets,tempf
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from seedance import package as seedance_package
-from render_cache import render_keys,remember
+from render_cache import render_keys,remember,STYLE
 from voices import voice_shot,audio_tracks
 import minimax_voice as mm
 from planner import split_ai,manual,revise_one,visual_review,global_rule,reframe
 ROOT=Path(__file__).resolve().parent; HOME=Path(os.environ.get('STAGECUT_DATA_DIR',ROOT.parent));HOME.mkdir(exist_ok=True,parents=True); OUT=Path(os.environ.get('STAGECUT_OUTPUT_DIR',HOME/'交付')).resolve(); SAVE=HOME/'工程'; OUT.mkdir(exist_ok=True);SAVE.mkdir(exist_ok=True)
 PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); tasks={}; renders={};lock=threading.RLock()
+# 每次核验规则或渲染方式变化，旧的通过记录都须重算。
+import hashlib
+REVIEW_BUILD=hashlib.sha256(STYLE.encode()+b''.join((ROOT/name).read_bytes() for name in
+    ('qa.js','shot-continuity.js','production-review.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
 store=LocalProjectStore(SAVE/'项目库')
 def safe(name):return re.sub(r'[^\w\u4e00-\u9fff.-]+','-',name).strip('.-')[:55] or '工程'
 def unique():return uuid.uuid4().hex[:12]
@@ -128,6 +132,13 @@ class Render:
             # 达芬奇导入 XML 时有的版本只显示“音频 1”，按最终 XML 的真实顺序写出角色对照。
             tracks=ET.fromstring(xml).findall('sequence/media/audio/track')
             log.extend(['','声音轨道']+[f"A{i}　{track.findtext('name') or '对白'}" for i,track in enumerate(tracks,1)])
+            report=self.p.get('productionReview')
+            if isinstance(report,dict) and report.get('version')==2:
+                atomic(self.temp/'逐镜预演复核.json',report)
+                label='已通过六项复核' if report.get('accepted') else '工作预览 · 尚有待复核项'
+                log.extend(['','审片状态　'+label,'逐帧穿模已检查 '+str(report.get('scannedFrames',0))+' 帧，待处理 '+str(report.get('open',0))+' 项。详见《逐镜预演复核.json》。'])
+            else:
+                log.extend(['','审片状态　旧版工作预览 · 缺少六项复核'])
             (self.temp/'剪辑交接单.txt').write_text('\n'.join(log),encoding='utf8')
             (self.temp/'时间线.xml').write_bytes(xml);atomic(self.temp/'可编辑工程.json',self.p);self.temp.rename(self.final)
             return {'path':str(self.final),'xml':str(self.final/'时间线.xml')}
@@ -200,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:return self.reply({'projects':store.listing(),'legacy':[p.name for p in SAVE.glob('*.json') if '自动恢复' in p.name]})
         if path=='/api/mm-info':return self.reply(dict(model=mm.MODEL,emotions=mm.EMOTIONS,envKey=bool(os.getenv('MINIMAX_API_KEY'))))
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':1,'dialogueTracks':1,'cameraDesk':2})
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2})
         if path.startswith('/api/task/'):return self.reply(tasks.get(path.rsplit('/',1)[-1],{'state':'error','message':'任务已失效'}))
         if path.removeprefix('/api/') in DRAFTS and path.startswith('/api/'):
             f=draft_file(path.split('/')[-1],self.headers.get('X-Draft-Copy',''))

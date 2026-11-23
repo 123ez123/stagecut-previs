@@ -26,3 +26,28 @@ export function setFixtureKey(project,shot,id,frame,xyz,carry){
  (shot.fixtureKeys??={})[id]=keys;
  shot.fixtureCarry=(shot.fixtureCarry||[]).filter(x=>x!==id);if(carry)shot.fixtureCarry.push(id);
 }
+
+// 从静止出发再停稳的道具采用三次缓动。峰速为 1.5d/T，最大加速度为 6d/T²。
+// 默认数值是轻型手持道具的排演参数；作者写了实际用时或速度时优先采用。
+export function propTransfer(distance,kind,prop={}){
+ const sliding=kind==='滑动';
+ const speed=prop.targetMps>0?prop.targetMps:sliding?1.6:1.2;
+ const accel=prop.accel>0?prop.accel:sliding?5:4;
+ return prop.motionSeconds>0?prop.motionSeconds:Math.max(1.5*distance/speed,Math.sqrt(6*distance/accel));
+}
+export function transferPhase(t,anchor,shotSeconds,seconds){
+ if(seconds<1e-8)return t>=anchor?1:0;
+ // 镜头够长时使动作中点对准指定节拍。距离过长时不会强行压缩成不可能的速度。
+ const begin=Math.max(0,Math.min(shotSeconds-seconds,anchor*shotSeconds-seconds/2));
+ const u=Math.max(0,Math.min(1,(t*shotSeconds-begin)/seconds));
+ return u*u*(3-2*u);
+}
+export function prescribedSlide(p,shot){
+ const prop=shot.prop;
+ if(!prop?.slideStart||!prop.slideEnd||prop.restOn)return null;
+ const ev=shot.events?.find(e=>e.kind==='滑动');
+ const f=ev&&p.sets?.find(v=>v.id===shot.scene)?.blocks?.find(b=>b.name===ev.target);
+ if(!f)return null;
+ const d=Math.hypot((prop.slideEnd[0]-prop.slideStart[0])*f.w*f.scale,(prop.slideEnd[1]-prop.slideStart[1])*f.d*f.scale);
+ return {meters:d,seconds:propTransfer(d,'滑动',prop),anchor:ev.at};
+}

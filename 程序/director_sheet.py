@@ -1,7 +1,8 @@
 """可编辑的逐镜导演单。原文、导演选择和真实排演参数分别保存。"""
 from itertools import groupby
-from math import isfinite
+from math import hypot,isfinite
 from directing import resolve_source,evidence_text
+from previs_rules import DIRECTION,plan_schema,validate_plan
 
 FRAMES=['ECU','CU','MCU','MS','WS','EWS','OTS','POV','AERIAL','TWO_SHOT']
 SCALES={'ECU':'特写','CU':'近景','MCU':'近景','MS':'中景','WS':'全景','EWS':'远景','TWO_SHOT':'中景'}
@@ -11,9 +12,9 @@ METHOD='''按人物目的、阻力与关系改变划节拍。区分角色已知�
 
 def sheet_schema(obj,seq,enum,S,N):
     return obj(dict(cards=seq(obj(dict(beat=N,alsoCovers=seq(N),framing=enum(FRAMES),
-        view=enum(['眼睛所见','依附人物','客观交代']),owner=S,seconds=N,**{k:S for k in NOTES})))))
+        view=enum(['眼睛所见','依附人物','客观交代']),owner=S,seconds=N,previs=plan_schema(obj,seq,enum,S,N),**{k:S for k in NOTES})))))
 
-def check_cards(cards,beats,script,cast,ids,quota=None):
+def check_cards(cards,beats,script,cast,ids,quota=None,*,settings="",require_plan=False):
     if not cards or quota and len(cards)!=quota:raise ValueError(f'导演单镜数不符，目标 {quota or "至少一镜"}')
     covered=set();previous=0
     for c in cards:
@@ -25,6 +26,7 @@ def check_cards(cards,beats,script,cast,ids,quota=None):
         if any(not isinstance(c.get(k),str) or not c[k].strip() for k in NOTES+('owner',)):raise ValueError('导演镜头卡缺少观看目的、信息差、站位、接点或方案取舍')
         c['source']=resolve_source(c['source'],script,f'导演卡 {c.get("id",len(covered))}')
         if not isfinite(c['seconds']) or not .25<=c['seconds']<=120:raise ValueError('镜长超出范围')
+        if require_plan or 'previs' in c:validate_plan(c.get('previs'),c['seconds'],script,settings)
         if c['framing'] not in FRAMES or c['view'] not in ['眼睛所见','依附人物','客观交代']:raise ValueError('无效构图或观察视角')
         if (c['view']=='眼睛所见')!=(c['framing']=='POV'):raise ValueError('角色眼位和 POV 构图须一致')
         if c['view']=='眼睛所见' and c['owner'] not in cast:raise ValueError('眼位须属于已定义的角色')
@@ -36,13 +38,32 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None):
     for i,(subset,count) in enumerate(groups,1):
         if progress:progress(f'编制导演单 · 第 {i}/{len(groups)} 组 · 节拍 {subset[0]}–{subset[-1]}')
         brief=dict(beats={n:outline['beats'][n-1] for n in subset},cast=cast,previous=cards[-2:],settings=settings)
-        prompt=METHOD+'\n现在只做第一阶段导演拆镜。给以下节拍逐镜写导演卡。每张只用一条连续原文 source；purpose 写此镜观看目的，knowledge 写角色和观众的信息差，blocking 写站位与视线，entry 写入镜动作，cut 写看得见的切点，carry 写接往下一镜的状态，alternative 写备选及放弃原因（普通镜可写沿用的理由）。framing 是构图类型；只有实际从人物眼睛看才选 POV。秒数参考台词或动作。每镜一个主 beat，alsoCovers 填其余覆盖序号。'
+        prompt=METHOD+DIRECTION+'\n现在只做第一阶段导演拆镜。给以下节拍逐镜写导演卡。每张只用一条连续原文 source；purpose 写此镜观看目的，knowledge 写角色和观众的信息差，blocking 写站位与视线，entry 写入镜动作，cut 写看得见的切点，carry 写接往下一镜的状态，alternative 写备选及放弃原因（普通镜可写沿用的理由）。framing 是构图类型；只有实际从人物眼睛看才选 POV。秒数参考台词或动作。每镜一个主 beat，alsoCovers 填其余覆盖序号。'
+        if any(word in script for word in ('追车','赛车','发车格','车队追','车辆追逐')):
+            prompt+='对竞速段，先选观众此刻追哪辆车。切入车手主观前交代前车在画框哪边、两车距离怎样变；切出用同一个轮、标线或路桩接动作。给高速镜写出镜长内的米数、近处静止参照从何处掠过。允许整段做一个有充分变化的长镜；没有新动作、对白或信息的等候与滑行要给出保留理由。'
         if count:prompt+=f'本组共 {count} 镜。'
-        data=ask(prompt+'\n剧本：'+evidence_text(script)+'\n节拍：'+str(brief),schema,lambda data:{'cards':check_cards(data['cards'],outline['beats'],script,cast,subset,count)},[])
+        data=ask(prompt+'\n剧本：'+evidence_text(script)+'\n节拍：'+str(brief),schema,lambda data:{'cards':check_cards(data['cards'],outline['beats'],script,cast,subset,count,settings=settings,require_plan=True)},[])
         cards.extend(data['cards'])
     for i,c in enumerate(cards,1):c['id']=f'D{i:03d}'
-    check_cards(cards,outline['beats'],script,cast,ids)
+    check_cards(cards,outline['beats'],script,cast,ids,settings=settings,require_plan=True)
     return cards
+
+def complete_legacy_cards(cards,script,settings,ask,schema):
+    """旧工程仅在主动重拍时补运动表；保留已定镜号、机位选择和原文。"""
+    missing=[c for c in cards if 'previs' not in c]
+    for first in range(0,len(missing),8):
+        block=missing[first:first+8]
+        def validate(reply):
+            items=reply['items']
+            if [r['id'] for r in items]!=[c['id'] for c in block]:
+                raise ValueError('补录镜号或镜数与原导演单不一致')
+            for card,row in zip(block,items):
+                validate_plan(row['previs'],card['seconds'],script,settings)
+            return items
+        prompt=DIRECTION+' 为即将重拍的旧导演卡补齐运动表和六项检查点，保留原有镜号、时长和拍法。'
+        items=ask(prompt+'\n剧本：'+script+'\n设定：'+settings+'\n导演卡：'+str(block),schema,validate,[])
+        for card,row in zip(block,items):card['previs']=row['previs']
+    return bool(missing)
 
 def shoot_groups(cards,beats):
     groups=[]
@@ -55,13 +76,27 @@ def apply_cards(shots,cards):
     if [s.get('directorId') for s in shots]!=[c['id'] for c in cards]:raise ValueError('拍摄镜号与导演单错位，请按给定 id 原序逐镜实现')
     for s,c in zip(shots,cards):
         # 摄影、走位继续用第二阶段的米制参数，叙事选择来自已审核的导演单。
+        if 'previs' in c:
+            marked={row['object'] for row in c['previs']['motions'] if row['mode']=='特殊'}
+            for action in s.get('actions',[]):
+                rows=[m for m in c['previs']['motions'] if m['object']==action['actor']]
+                if action['actor'] not in marked and all(k in action for k in ('x0','z0','x1','z1')):
+                    # 两点间直线是实际路线的下界；弯路和折返不因端点距离短而误判。
+                    minimum=hypot(action['x1']-action['x0'],action['z1']-action['z0'])
+                    if minimum>.05 and not rows:
+                        raise ValueError(f"{c['id']} 中 {action['actor']} 移动了 {minimum:.2f} 米，导演运动表遗漏该对象")
+                    budget=sum(m['distanceM'] for m in rows)
+                    if minimum>budget+max(.35,budget*.25):
+                        raise ValueError(f"{c['id']} {action['actor']} 起止至少 {minimum:.2f} 米，超过导演预计的 {budget:.2f} 米，请重排起止位置")
+                if (action.get('teleport') or action.get('elastic')) and action['actor'] not in marked:
+                    raise ValueError(f"{c['id']} 的 {action['actor']} 需要给瞬移或弹性写明原文依据")
         s.update(beat=c['beat'],alsoCovers=c['alsoCovers'],source=c['source'],intent=c['purpose'],entry=c['entry'],exit=c['carry'],cut=c['cut'],seconds=c['seconds'],viewChoice=c['view'])
         s['perspective'].update(owner=c['owner'],view=c['view'])
         if c['framing'] in LENSES:s['lens']=LENSES[c['framing']]
         if c['framing'] in SCALES:s['scale']=SCALES[c['framing']]
         s['directorCard']=dict(c)
 
-def review_cards(outline,script,ask,schema,read,progress=None):
+def review_cards(outline,script,ask,schema,read,progress=None,settings=""):
     """逐镜稿写出后再查接缝。返修限于当前组，可同时看到组外前后镜。"""
     cards=outline['cards'];beats=outline['beats'];cast=[r['name'] for r in outline['cast']]
     notes=[];start=0
@@ -69,7 +104,7 @@ def review_cards(outline,script,ask,schema,read,progress=None):
     for i,block in enumerate(groups,1):
         if progress:progress(f"开拍前复核 · 第 {i}/{len(groups)} 组 · {block[0]['id']}–{block[-1]['id']}")
         end=start+len(block);ids={c['id'] for c in block}
-        context=dict(before=cards[start-1] if start else None,cards=cards[start:end],
+        context=dict(settings=settings,before=cards[start-1] if start else None,cards=cards[start:end],
                      after=cards[end] if end<len(cards) else None)
         def verify(result):
             edits=result['edits']
@@ -79,10 +114,10 @@ def review_cards(outline,script,ask,schema,read,progress=None):
             replacements={e['id']:e for e in edits}
             revised=[replacements.get(c['id'],c) for c in block]
             covered={n for c in block for n in [c['beat'],*c['alsoCovers']]}
-            check_cards(revised,beats,script,cast,covered,len(block))
+            check_cards(revised,beats,script,cast,covered,len(block),settings=settings,require_plan=True)
             return dict(cards=revised,checks={k:result[k] for k in ('knowledge','space','cut')},changed=list(replacements))
-        result=ask('审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。cut 核对每个切点是否有可见或可听的依据。引用镜号和可观察证据。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
+        result=ask(DIRECTION+'审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。追车戏请核对入主观前后的前车方位、两车距离和近景参照，写清弯中可感知的速度变化。cut 核对每个切点能否从上镜的动作或声音找到下镜的对象，以及是否连续几秒都在重复已知信息。引用镜号和可观察证据。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
         cards[start:end]=result['cards'];notes.append(dict(first=block[0]['id'],last=block[-1]['id'],**result['checks'],changed=result['changed']))
         start=end
-    check_cards(cards,beats,script,cast,range(1,len(beats)+1))
+    check_cards(cards,beats,script,cast,range(1,len(beats)+1),settings=settings,require_plan=True)
     return notes

@@ -1,7 +1,8 @@
+import {prescribedSlide} from './fixture-motion.js';
 import {span} from './audio-timeline.js';
 // 所有运动均在场景米制坐标中计算，播放与导出共享同一条轨迹。
-import {takeMotion} from './keytrack.js';
-import {physics,minimumFrames} from './performance.js';
+import {keySample,takeMotion} from './keytrack.js';
+import {physics,minimumFrames,perform} from './performance.js';
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fps=24;
 function point(a,role,u){
@@ -34,10 +35,13 @@ function track(a,r){
 function limits(a,r,path){
  const preset=physics(r);
  const running=a.action==='跑'||a.action==='跳越';
- const nominal=a.targetMps??((r.float?r.floatMps:running?r.runMps:r.walkMps)??(r.float?1.8:running?preset.run:preset.walk));
- const fullAccel=Math.min(r.accel??(r.float?2.2:preset.acc),preset.acc*3);
- // 弯道分出一部分加速度给转向，避免控制点很近的急弯仍高速通过。
- return {v:Math.min(clamp(nominal*(a.speed||1),.05,preset.cap),path.curve>.001?Math.sqrt(.6*fullAccel/path.curve):Infinity),acc:fullAccel*(path.curve>.001?.8:1)};
+ const explicit=a.targetMps??(r.float?r.floatMps:running?r.runMps:r.walkMps);
+ const nominal=explicit??(r.float?1.8:running?preset.run:preset.walk);
+ // 类型上限只约束默认排演。已经给出米/秒或米/秒²的实测值时，保留工程设定；
+ // 不论选哪一种，仍要根据本段弯曲程度、路程和可用加速度求真实峰速。
+ const fullAccel=Number.isFinite(r.accel)&&r.accel>0?r.accel:(r.float?2.2:preset.acc);
+ const ceiling=Math.max(preset.cap,Number.isFinite(explicit)?explicit:0);
+ return {v:Math.min(clamp(nominal*(a.speed||1),.05,ceiling),path.curve>.001?Math.sqrt(.6*fullAccel/path.curve):Infinity),acc:fullAccel*(path.curve>.001?.8:1)};
 }
 function edgeSpeed(p,s,a,r,path,enter){
  if((enter?a.holdIn:a.holdOut)>0)return 0;
@@ -101,12 +105,33 @@ function vehicleBoundary(p,shot,act,role){
   if(b.teleport||b.rideOn)return 0;
   if(!b.takeKeys?.length)return boundary;
   // 特制关键帧路线不能被自动改写；只读取其端点实际运动方向和速度作为邻接约束。
-  const sample=takeMotion(s,b),dt=1/Math.max(1,s.frames);
-  const first=sample.at(enter?1-dt:0),last=sample.at(enter?1:dt);
-  const tangent=delta(last.position,first.position),ours=enter?seg.path.entry:seg.path.exit;
-  const q=enter?last.position:first.position,mark=enter?seg.a.start:seg.a.end;
-  if(Math.hypot(q[0]-mark[0],q[2]-mark[1])>.12||!length(tangent)||!length(ours)||dot(tangent,ours)/(length(tangent)*length(ours))<.92)return 0;
-  return Math.min(request(seg,enter?'start':'end',true,true),enter?sample.exit:sample.entry);
+  let sample=takeMotion(s,b),step=1/Math.max(1,s.frames),end=enter?1:0;
+  let pick=t=>sample.at(t);
+  const {takeWindow:win,...editable}=b;
+  if(win&&JSON.stringify(editable)===win.baseline&&!win.source.rideOn&&!win.source.teleport){
+   // 反应镜保存的是最后“曝光”的一帧，数学剪点在下一帧。回到冻结的原表演，
+   // 即使稀疏代理关键帧最后两行相同，也能读到真正的入/出速度。
+   const sourceShot={...s,frames:win.frames,actions:[win.source]};
+   sample=motion({...p,shots:[]},sourceShot,win.source);
+   step=1/Math.max(1,win.frames-1);end=(enter?win.end:win.start)*step;
+   pick=t=>sample.frameAt(t);
+  }
+  const q=pick(end),other=pick(Math.max(0,Math.min(1,end+(enter?-step:step))));
+  const tangent=enter?delta(q.position,other.position):delta(other.position,q.position);
+  const ours=enter?seg.path.entry:seg.path.exit,mark=enter?seg.a.start:seg.a.end;
+  const gap=[mark[0]-q.position[0],0,mark[1]-q.position[2]];
+  const len=length(tangent),ourLen=length(ours);
+  if(!len||!ourLen||dot(tangent,ours)/(len*ourLen)<.92)return 0;
+  // 只接受重合或与实际方向/一帧路程吻合的端点，侧向跳位、倒向与两帧以上的漏段仍须停。
+  let speed=q.speed;
+  if(length(gap)>.12){
+   if(!enter)return 0;
+   const next=pick(end+step),advance=delta(next.position,q.position);
+   const predicted=length(advance)>.001?advance:tangent;
+   if(length(delta(gap,predicted))>.12)return 0;
+   speed=next.speed||speed;
+  }
+  return Math.min(request(seg,enter?'start':'end',true,true),speed);
  }
  const cuts=[external(before,line[0],true,leftStop)];
  for(let i=1;i<line.length;i++){
@@ -163,9 +188,14 @@ export function motion(p,s,a){
  if(seat){
   // 骑手由座位带动。沿用载具的速度、加速段和时长，而非以人的奔跑上限重算。
   const carrier=motion(p,s,seat),r=p.roles.find(v=>v.id===seat.actor);
-  function attach(fn,t){const v=fn(t),[dx,dy,dz]=a.rideOn.offset,yaw=(seat.start[2]+(seat.end[2]-seat.start[2])*t)*Math.PI/180;
-   return {...v,position:[v.position[0]+r.height*(dx*Math.cos(yaw)+dz*Math.sin(yaw)),v.position[1]+r.height*dy,v.position[2]+r.height*(dz*Math.cos(yaw)-dx*Math.sin(yaw))]};}
-  return {...carrier,at:t=>attach(carrier.at,t),frameAt:t=>attach(carrier.frameAt,t),label:'随载具移动'};
+  function attach(fn,t,exposure){
+   const v=fn(t),[dx,dy,dz]=a.rideOn.offset;
+   const phase=exposure?t:t*s.frames/Math.max(1,s.frames-1);
+   const angle=seat.takeKeys?.length?keySample(seat,exposure?t*(s.frames-1)/s.frames:t)[4]:perform(seat,r,s,phase,carrier).yaw;
+   const yaw=angle*Math.PI/180;
+   return {...v,position:[v.position[0]+r.height*(dx*Math.cos(yaw)+dz*Math.sin(yaw)),v.position[1]+r.height*dy,v.position[2]+r.height*(dz*Math.cos(yaw)-dx*Math.sin(yaw))]};
+  }
+  return {...carrier,at:t=>attach(carrier.at,t,false),frameAt:t=>attach(carrier.frameAt,t,true),label:'随载具移动'};
  }
 
  if(a.teleport){
@@ -211,7 +241,7 @@ export function motion(p,s,a){
    let lo=0,hi=path.divisions;
    while(hi-lo>1){const mid=(lo+hi)>>1;if(path.dist[mid]<dist)lo=mid;else hi=mid;}
    const fraction=(lo+(dist-path.dist[lo])/Math.max(1e-9,path.dist[hi]-path.dist[lo]))/path.divisions;
-   return {position:point(a,role,fraction),fraction:d>1e-7?dist/d:0,speed};
+   return {position:point(a,role,fraction),pathU:fraction,fraction:d>1e-7?dist/d:0,speed};
  }
  const label=d<.005?'原地':role.float?'悬浮移动':a.action==='跑'&&peak<2?'短距起动':a.action==='跑'?'快速移动':'移动';
  const frameAt=t=>at(w>0?t*(s.frames-1)/s.frames:t);
@@ -225,7 +255,8 @@ export function conform(p,{recordInitial=false}={}){
  for(let pass=0;pass<Math.max(4,p.shots.length+1);pass++){
    let changed=false;
    for(const s of p.shots){
-     const need=Math.max(s.frames,...s.actions.map(a=>Math.max(motion(p,s,a).minFrames,minimumFrames(a,p.roles.find(r=>r.id===a.actor)))),...(s.dialogue||[]).filter(l=>!Number.isInteger(l.timelineFrame)&&!l.manualFrame&&!l.throughCut).map(l=>(l.frame||0)+span(l).frames+(l.throughCut?0:4)));
+     const slide=s.takeWindows?.scene?null:prescribedSlide(p,s);
+     const need=Math.max(s.frames,slide?1+Math.ceil(slide.seconds*fps):0,...s.actions.map(a=>Math.max(motion(p,s,a).minFrames,minimumFrames(a,p.roles.find(r=>r.id===a.actor),s))),...(s.dialogue||[]).filter(l=>!Number.isInteger(l.timelineFrame)&&!l.manualFrame&&!l.throughCut).map(l=>(l.frame||0)+span(l).frames+(l.throughCut?0:4)));
      if(need>14400)throw Error(s.id+' 的路线超出 10 分钟单镜上限，请缩短路线或提高角色速度。');
      if(need>s.frames){s.frames=need;adjusted.add(s.id);changed=true;}
    }

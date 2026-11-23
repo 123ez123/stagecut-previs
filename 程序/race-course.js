@@ -1,13 +1,15 @@
 // 从每辆车的米制轨迹生成同一条连续路面。路标、边线和路面共用截面和累计里程。
-import {BufferGeometry,Float32BufferAttribute,Mesh,MeshStandardMaterial} from 'three';
+import {BoxGeometry,BufferGeometry,DataTexture,Float32BufferAttribute,InstancedMesh,LinearFilter,
+ LinearMipmapLinearFilter,Matrix4,Mesh,MeshStandardMaterial,RepeatWrapping,SRGBColorSpace} from 'three';
 const kind=/赛道|赛车测试场|试车场|赛车场|赛车试验场|封闭测试场/;
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const mix=(a,b,t)=>a+(b-a)*t;
 const cache=new WeakMap();let generation=0;
 const materials=new Map();
-function material(color){
- if(!materials.has(color))materials.set(color,new MeshStandardMaterial({color,roughness:1,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));
- return materials.get(color);
+function material(color,paint=true){
+ const key=color+'|'+paint;
+ if(!materials.has(key))materials.set(key,new MeshStandardMaterial({color,roughness:1,polygonOffset:paint,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));
+ return materials.get(key);
 }
 function trace(a){
  if(a.takeKeys?.length>1){
@@ -32,9 +34,14 @@ function dense(points){
 function preparePath(points,cloud){
  const extend=(a,b)=>{
   const len=distance(a,b),dx=(a[0]-b[0])/len,dz=(a[1]-b[1])/len;
-  let beyond=0;
-  // 包含另一辆车在起点后或终点前多开的直线距离；平行的异侧车道单独处理。
-  for(const q of cloud){const x=q.p[0]-a[0],z=q.p[1]-a[1];if(Math.abs(x*dz-z*dx)<25)beyond=Math.max(beyond,x*dx+z*dz);}
+  let beyond=0;const continuation=[];
+  // 云中的路线已每三米加密。只沿连续覆盖的车迹延长，跳剪到同一方向的远端不能把两处空地铺成一条直道。
+  for(const q of cloud){
+   const x=q.p[0]-a[0],z=q.p[1]-a[1],along=x*dx+z*dz;
+   if(along>0&&Math.abs(x*dz-z*dx)<13)continuation.push(along);
+  }
+  continuation.sort((x,y)=>x-y);
+  for(const along of continuation){if(along-beyond>6)break;beyond=along;}
   return [a[0]+(24+beyond)*dx,a[1]+(24+beyond)*dz];
  };
  const pts=dense([extend(points[0],points[1]),...points,extend(points.at(-1),points.at(-2))]);
@@ -65,6 +72,30 @@ export function closestCourseFrame(course,x,z){
  const {i,t,path}=hit,a=path[i],b=path[i+1];
  return {x:hit.x,z:hit.z,dx:hit.dx,dz:hit.dz,s:mix(a.s,b.s,t),left:mix(a.left,b.left,t),right:mix(a.right,b.right,t)};
 }
+function joinsAtCut(points,sample,role){
+ const last=points.at(-1),first=sample[0],gap=distance(last,first);
+ if(gap<=.15)return true;
+ // 连续行驶的剪点相隔一帧，车辆的中心可能已经走过一米。只接合一个车身长度内、且沿原行驶方向的缝隙。
+ if(gap>Math.max(.6,role.height*2.8*(role.depthScale||1)))return false;
+ const previous=points.at(-2),next=sample[1],dx=first[0]-last[0],dz=first[1]-last[1];
+ const agrees=(a,b)=>((b[0]-a[0])*dx+(b[1]-a[1])*dz)/(gap*distance(a,b))>.55;
+ return !!(previous||next)&&(!previous||agrees(previous,last))&&(!next||agrees(first,next));
+}
+function uncoveredRuns(points,paths){
+ if(!paths.length)return [points];
+ const runs=[];let from=-1;
+ // 共用一段直道的路线也可能在弯后分开。只去掉已覆盖的部分，保留真正分岔的支线。
+ for(let i=0;i<=points.length;i++){
+  const uncovered=i<points.length&&nearest(paths,...points[i]).distance>13;
+  if(uncovered&&from<0)from=i;
+  if(!uncovered&&from>=0){
+   const run=points.slice(Math.max(0,from-1),Math.min(points.length,i+1));
+   if(run.length>1)runs.push(run);
+   from=-1;
+  }
+ }
+ return runs;
+}
 export function raceCourse(project,set){
  if(!kind.test(set.name)||set.coast||set.assets?.some(a=>['model','glb'].includes(a.type)))return null;
  const cars=project.roles.filter(r=>['汽车','赛车'].includes(r.profile)),shots=project.shots.filter(s=>s.scene===set.id);
@@ -82,7 +113,7 @@ export function raceCourse(project,set){
    const sample=a.teleport?[a.start,a.end]:dense(trace(a));
    for(const p of sample)cloud.push({p,margin});
    if(a.teleport){finish();continue;}
-   if(pts.length&&distance(pts.at(-1),sample[0])>.15)finish();
+   if(pts.length&&!joinsAtCut(pts,sample,r))finish();
    for(const p of sample){
     const d=pts.length?distance(pts.at(-1),p):0;
     if(!pts.length||d>.015){pts.push(p);length+=d;}
@@ -94,9 +125,8 @@ export function raceCourse(project,set){
  const paths=[];
  if(routes[0]?.length>=25){
   for(const r of routes){
-   // 空间上真正分离的第二条路线单独画，剪辑跳切不会生成跨场的斜道。
-   if(paths.length&&r.points.some(p=>nearest(paths,p[0],p[1]).distance<28))continue;
-   paths.push(preparePath(r.points,cloud));
+   const primary=paths.length===0;
+   for(const run of uncoveredRuns(r.points,paths))paths.push(preparePath(run,primary?cloud:[]));
   }
   for(const {p,margin} of cloud){
    const hit=nearest(paths,p[0],p[1]),offset=(p[1]-hit.z)*hit.dx-(p[0]-hit.x)*hit.dz;
@@ -121,7 +151,7 @@ function atStation(path,s){
  const a=path[l],b=path[r],t=(s-a.s)/(b.s-a.s);
  return Object.fromEntries(['x','z','nx','nz','left','right','s'].map(k=>[k,mix(a[k],b[k],t)]));
 }
-function ribbon(root,strips,edgeA,edgeB,height,color,name){
+function ribbon(root,strips,edgeA,edgeB,height,color,name,paint=true){
  const vertices=[],indices=[];
  for(const path of strips){
  const base=vertices.length/3;
@@ -131,23 +161,74 @@ function ribbon(root,strips,edgeA,edgeB,height,color,name){
  }
  }
  const geo=new BufferGeometry();geo.setAttribute('position',new Float32BufferAttribute(vertices,3));geo.setIndex(indices);geo.computeVertexNormals();
- const mesh=new Mesh(geo,material(color));mesh.name=name;mesh.receiveShadow=true;mesh.userData.generatedRoad=true;root.add(mesh);return mesh;
+ const mesh=new Mesh(geo,material(color,paint));mesh.name=name;mesh.receiveShadow=true;mesh.userData.generatedRoad=true;root.add(mesh);return mesh;
+}
+const curbMaterials=new Map(),postGeometry=new BoxGeometry(1,1,1);
+function curbMaterial(side){
+ if(curbMaterials.has(side))return curbMaterials.get(side);
+ // 颜色随真实里程重复。贴图带多级缩小过滤，远处的条块自然合并成路缘，
+ // 比逐块绘制数百个细色片更不易在低机位/高速横移时闪烁。
+ const pixels=new Uint8Array(64*4),dark=side===1?[110,62,52]:[43,75,84],light=[228,225,210];
+ for(let i=0;i<64;i++)pixels.set([...(i<32?dark:light),255],4*i);
+ const bands=new DataTexture(pixels,64,1);
+ bands.wrapS=RepeatWrapping;bands.colorSpace=SRGBColorSpace;bands.generateMipmaps=true;
+ bands.magFilter=LinearFilter;bands.minFilter=LinearMipmapLinearFilter;bands.anisotropy=4;bands.needsUpdate=true;
+ const result=new MeshStandardMaterial({map:bands,roughness:.96});curbMaterials.set(side,result);return result;
+}
+function courseCurb(root,path,side,ground){
+ const vertices=[],uv=[],indices=[];
+ for(const [i,p] of path.entries()){
+  const width=side===1?p.left:p.right;
+  const inner=cross(p,side*(width-.02)),outer=cross(p,side*(width+.66));
+  // 低矮路缘向外展开；顶面和外立面用同一纹理，贴地与鸟瞰都能辨认。
+  const section=[inner,outer,outer],height=[ground+.042,ground+.042,ground-.11];
+  for(let j=0;j<3;j++){
+   vertices.push(section[j][0],height[j],section[j][1]);uv.push(p.s/8+(side===1?0:.5),j/2);
+  }
+  if(i===0)continue;
+  for(let j=0;j<2;j++){
+   const a=(i-1)*3+j,b=a+3;
+   if(side===1)indices.push(a,a+1,b,b,a+1,b+1);else indices.push(a,b,a+1,b,b+1,a+1);
+  }
+ }
+ const geometry=new BufferGeometry();geometry.setAttribute('position',new Float32BufferAttribute(vertices,3));
+ geometry.setAttribute('uv',new Float32BufferAttribute(uv,2));geometry.setIndex(indices);geometry.computeVertexNormals();
+ const mesh=new Mesh(geometry,curbMaterial(side));mesh.receiveShadow=true;mesh.userData.generatedRoad=true;
+ mesh.name=side===1?'左侧米制路缘':'右侧米制路缘';root.add(mesh);
+}
+function mileagePosts(root,path,side,ground){
+ const marks=[],end=path.at(-1).s;
+ for(let s=0;s<end;s+=24){
+  const p=atStation(path,s),[x,z]=cross(p,side*(1.28+(side===1?p.left:p.right)));
+  marks.push({s,x,z,major:s%72===0});
+ }
+ const transform=new Matrix4();
+ // 24米处用矮桩，72米处用略高的桩。白色反光带在暖色地面与暗背景下都能读出。
+ for(const [part,color] of [['柱','#303d43'],['反光带','#eceadc'],['顶面',side===1?'#7b453c':'#365663']]){
+  const mesh=new InstancedMesh(postGeometry,material(color),marks.length);
+  marks.forEach(({x,z,major},i)=>{
+   const height=major?.92:.58,width=major?.36:.27;
+   const start=part==='柱'?-.12:part==='反光带'?height*.51:height*.84;
+   const top=part==='柱'?height*.51:part==='反光带'?height*.84:height;
+   transform.makeScale(width,top-start,width).setPosition(x,ground+(start+top)/2,z);mesh.setMatrixAt(i,transform);
+  });
+  mesh.name='里程桩·'+part;mesh.receiveShadow=true;mesh.userData.generatedRoadInstances=true;mesh.userData.marks=marks;root.add(mesh);
+ }
 }
 export function drawRaceCourse(root,course,group,box,set={}){
  for(const path of course.paths){
   const ground=set.floorOffset||0;
-  ribbon(root,[path],a=>a.left,a=>-a.right,ground,'#59656b','赛道路面');
+  // 沥青是实体基准面；只给漆线做深度偏移。低机位看向远处时，沥青向镜头偏移会把高 1.2 厘米的终点棋盘盖住。
+  ribbon(root,[path],a=>a.left,a=>-a.right,ground,'#59656b','赛道路面',false);
   for(const side of [1,-1]){
    const outer=a=>side*(side===1?a.left:a.right);
-   ribbon(root,[path],a=>outer(a)-side*.32+.07,a=>outer(a)-side*.32-.07,ground+.014,'#d3d5c8','连续边线');
+   ribbon(root,[path],a=>outer(a)-side*.32+.085,a=>outer(a)-side*.32-.085,ground+.014,'#d3d5c8','连续边线');
+   courseCurb(root,path,side,ground);mileagePosts(root,path,side,ground);
   }
   const end=path.at(-1).s,mid=a=>(a.left-a.right)/2,dashes=[];
   for(let s=0;s<end;s+=8){
    const to=Math.min(s+2.4,end),section=[atStation(path,s),...path.filter(p=>p.s>s&&p.s<to),atStation(path,to)];
    dashes.push(section);
-   if(s%24===0){const a=section[0];for(const off of [a.left+.35,-a.right-.35]){
-    const [x,z]=cross(a,off);box(root,'#e6d7a7',x,ground+.48,z,.17,.96,.18).userData.mileage=s;
-   }}
   }
   ribbon(root,dashes,a=>mid(a)+.06,a=>mid(a)-.06,ground+.018,'#c2c9c7','中心虚线');
  }
@@ -162,5 +243,8 @@ export function drawRaceCourse(root,course,group,box,set={}){
 }
 
 export function disposeRaceCourse(root){
- for(const n of root?.children||[])if(n.userData.generatedRoad)n.geometry.dispose();
+ for(const n of root?.children||[]){
+  if(n.userData.generatedRoad)n.geometry.dispose();
+  if(n.userData.generatedRoadInstances)n.dispose();
+ }
 }

@@ -20,7 +20,7 @@ function section(shot,part){
  const local=pick(shot,fields),stored=shot.takeWindows?.[part];
  return stored && signature(local)===stored.baseline?stored:{start:0,end:shot.frames-1,frames:shot.frames,source:local};
 }
-function actorSignature(a){const {takeWindow,...rest}=a;return signature(rest);}
+function actorSignature(a){const {takeWindow,motionException,...rest}=a;return signature(rest);}
 function originalActor(p,shot,actor){
  const stored=actor.takeWindow;
  if(stored && actorSignature(actor)===stored.baseline)return stored;

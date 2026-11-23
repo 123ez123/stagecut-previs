@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {dimensions,buildProductionReport,reviewVersion} from '../程序/production-review.js';
+const checks=Object.fromEntries(Object.keys(dimensions).map(k=>[k,{status:'通过',evidence:'镜内帧已逐项检查'}]));
+const p={shots:[{id:'A',name:'推门',frames:48}],visualReview:{version:reviewVersion,rows:[{id:'A',checks}]}},clear={frames:48,rows:[],uncovered:[]};
+const metered=()=>({issues:[],readings:[]});
+let review=(issues=[],c=clear,measure=metered)=>buildProductionReport(p,issues,c,measure);
+assert.ok(review().accepted);
+assert.ok(!review([],null).accepted);
+assert.ok(!review([],{...clear,uncovered:['未采样模型']}).accepted);
+p.visualReview.stale=true;assert.equal(review().open,6);delete p.visualReview.stale;
+p.visualReview.version=1;assert.equal(review().open,6);p.visualReview.version=reviewVersion;
+let rows=[{id:'A',level:'遮挡',msg:'杯子被手遮住'}];
+let report=review(rows);assert.equal(report.open,1);assert.equal(report.shots[0].findings[0].area,'occlusion');
+p.reviewSignoffs={[report.shots[0].findings[0].key]:'第12帧遮杯口、下一帧露出，是刻意延迟揭示。'};
+assert.ok(review(rows).accepted);
+assert.ok(!review([{...rows[0],severity:'repair'}]).accepted);
+assert.ok(!review([],clear,()=>({issues:[{severity:'repair',object:'杯',message:'坐标异常'}],readings:[]})).accepted);
+console.log('通过：旧审核、六项缺证、未查穿模及严重问题不会产生已验收结果；有依据的局部遮挡可签核。');
