@@ -119,3 +119,11 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
 .saveRecovery{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:.55rem .8rem;margin-bottom:.6rem;border-radius:.55rem;border:1px solid var(--border);border-inline-start:3px solid var(--gold);background:var(--surface);color:var(--ink)}
 .saveRecovery .row{gap:.48rem;flex-wrap:wrap}
 .saveRecovery button{min-height:32px}
+
+.deliveryChecklist{list-style:none;padding:0;margin:0;display:grid;gap:.4rem}
+.deliveryChecklist li{border-top:1px solid var(--border);padding:.5rem 0;display:grid;grid-template-columns:1fr auto;gap:.2rem .7rem;align-items:baseline}
+.deliveryChecklist li div{display:flex;align-items:baseline;gap:.65rem}
+.deliveryChecklist li p{grid-column:1;color:var(--muted)}
+.deliveryChecklist li button{grid-column:2;grid-row:1/3;min-height:36px}
+.deliveryChecklist .checkState-ok{color:var(--lime)}
+.deliveryChecklist .checkState-blocked{color:var(--gold)}

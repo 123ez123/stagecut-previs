@@ -1,3 +1,4 @@
+import {deliveryChecklist} from './delivery-checklist.js';
 import {timelineIndex,canApplyThumbnail} from './timeline-index.js';
 import {skipRepeatedFrame} from './preview-scheduler.js';
 import {saveRecoveryDecision} from './save-recovery.js';
@@ -80,7 +81,7 @@ function bindHex(id,target,current){
 }
 const select=(name,id,html)=>'<label>'+name+'<select id="'+id+'">'+html+'</select></label>';
 const button=(id,text)=>'<button id="'+id+'">'+text+'</button>';
-let draftRevision=null, projectMeta=null, restoredView=null, outlinePatch=null;
+let draftRevision=null, projectMeta=null, restoredView=null, outlinePatch=null, lastExportRevision=null;
 let durableRehearsal=false, recoverRehearsal=null, rehearsalIssue=null;
 function rehearsalProblem(task){
  const evidence=task.progress||{},parts=[task.message||'排演未完成。'];
@@ -1615,7 +1616,7 @@ async function repairReviewedShots(){
 }
 async function exportFilm(single=false){
  if(!stage.hasWebGL)return status('浏览器不支持 WebGL，无法导出视频。');
- if(busy)return;pause();busy=true;thumbToken++;abortExport=false;const project=clone(p);let id=null,rend=null,done=0;
+ if(busy)return;pause();busy=true;thumbToken++;abortExport=false;const project=clone(p),exportRevision=rev;let id=null,rend=null,done=0;
  if(single===true){const selected=project.shots[idx];
    for(const a of selected.actions){const m=motion(p,shot(),shot().actions.find(v=>v.actor===a.actor));a.entryMps=m.entry;a.exitMps=m.exit;}
    selected.entryDamage=(set().blocks||[]).filter(b=>eventState(p,shot(),b.name,-1,'损坏')).map(b=>b.name);
@@ -1664,7 +1665,7 @@ async function exportFilm(single=false){
   if(abortExport)throw Error('已取消本次导出。');
   $('cancelExport').disabled=true;
   taskStep('正在合成预览视频并写入时间线…',{detail:'已渲染 '+total+' 帧画面'});
-  const res=await api('finish',{id,observations,speeds});id=null;lastOut=res.path;
+  const res=await api('finish',{id,observations,speeds});id=null;lastOut=res.path;lastExportRevision=single===true?null:exportRevision;
   dialog('参考包已导出',(res.preview?'<video id="finalPlayback" controls playsinline preload="metadata" style="width:100%;max-height:54vh;background:#111" src="'+esc(res.preview)+'"></video>':'')+'<p>'+project.shots.length+' 段视频 · '+total+ ' 帧 · 24 fps</p><p>'+esc(project.productionReview.accepted?'六项复核通过':'工作预览 · '+project.productionReview.open+' 项待复核')+'</p><p class="hint">'+esc(res.path)+'</p><p>用「Seedance参考」里的 MP4 和同名提示词，也可配合定妆图、场景图。全片可播放「全片预览.mp4」。</p><p>在达芬奇「文件 → 导入 → 时间线」选择时间线.xml。</p><div class="row">'+button('reveal','在访达中显示')+'</div>');$('reveal').onclick=()=>api('reveal',{path:res.path});status('导出完成。');
  }catch(e){if(id)await api('abort',{id}).catch(()=>{});dialog('导出结束','<p>'+esc(e.message)+'</p>');status(e.message);}
  finally{stopProgress();rend?.dispose();busy=false;scheduleThumbs();}
@@ -1754,6 +1755,20 @@ function wire(){
  $('libraryBack').onclick=()=>leaveEditor(inEpisode?'/?project='+projectId:'/');
  $('themeChoice').value=document.documentElement.dataset.theme;
  $('themeChoice').onchange=()=>changeTheme($('themeChoice').value);
+ $('deliveryChecklist').onclick=()=>{
+  const input=inputForOutline(),hasCurrentShots=!awaitingRehearsal()&&p.script?.trim()===input.script&&
+    (p.settings||'').trim()===input.settings;
+  const rows=deliveryChecklist({script:!!input.script,plan:!!currentPlan()?.cards?.length,
+    shots:hasCurrentShots?p.shots.length:0,review:hasCurrentShots?productionReport:null,
+    webgl:stage.hasWebGL,exported:lastExportRevision===rev});
+  const caption={ok:'已有',next:'待做',unknown:'待核验',blocked:'这里不可用'};
+  const sectionNames={script:'拆剧本',stage:'排镜头',review:'审片',preflight:'导出前检查'};
+  dialog('当前工程验收清单','<ol class="deliveryChecklist">'+rows.map(row=>'<li><div><b>'+esc(row.label)+'</b><small class="checkState-'+row.state+'">'+caption[row.state]+'</small></div><p>'+esc(row.message)+'</p><button type="button" data-check-section="'+row.section+'">'+sectionNames[row.section]+'</button></li>').join('')+'</ol>');
+  for(const action of $('dlgBody').querySelectorAll('[data-check-section]'))action.onclick=()=>{
+   const where=action.dataset.checkSection;closeDialog();
+   if(where==='preflight')$('exportPreflight').click();else showPage(where);
+  };
+ };
  $('exportPreflight').onclick=()=>{
   const check=clone(p);dialog('导出前检查','<p role="status" id="preflightText">正在核对镜头总帧、对白与剪点…</p>');
   const message=$('preflightText');
