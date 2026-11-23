@@ -3,9 +3,12 @@ from directing import frame_open_window
 from rider_binding import bind_riders
 from previs_rules import DIMENSIONS,DIRECTION,plan_schema,validate_plan
 from director_sheet import METHOD,NOTES, sheet_schema, complete_legacy_cards, build_cards, check_cards, shoot_groups, apply_cards, review_cards
+from director_sheet import preview_text
 from directing import evidence_text, resolve_source, resolve_events, schemas, validate_outline, apply_outline, shot_fields, camera_stage, finish_layout
 import hashlib, json, math, os, re, shutil, subprocess, tempfile, threading
 from contextvars import copy_context
+from queue import Empty, Queue
+from time import monotonic
 import ai_connection as ai
 from pathlib import Path
 
@@ -48,7 +51,57 @@ MOVING_PROP_RULE='同一件移动道具只建立一次。推车若由人物调�
 PROMPT+=' '+MOVING_PROP_RULE+' 拍摄时逐帧核对起动、抵达和停稳时刻；不要把移动秒数减半再用静止填满。'
 PROMPT+=' 以24帧/秒写 poseCues，平静无反应填空数组。先定受刺激的画面帧signal，再写等待delay、起势attack、保持hold、回收release，各为帧数。惯性和主观反应可分成两条：先因车速改变而失去平衡，再主动稳住。yaw身体转向、lean前倾、bank侧倾、look转头、pitch抬头均为相对基础姿态的额外角度；避免同基础关键帧重复。跨剪点延续可用负的signal。'
 PROMPT+=' 只有剧本或项目风格明确要求时才用卡通特效。瞬移用 teleport={frame}，frame 为从0开始计数的本镜切换帧，同一镜 start/end 分别摆出发和到达位置，勿以跑步、跳跃或转镜替代。挤压伸展用 elastic={frame,amount,attack,release}，frame 为压得最扁的一帧，amount 为高度压低比例0.05~0.65（常用0.32），attack 和 release 是蓄力和回弹的帧数。其他镜或角色这两项填 null。'
-def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeout=1200):
+def codex_activity(line):
+    """只将 CLI 的公开生命周期事件映射成固定文案，不向浏览器转发模型或剧本内容。"""
+    try:
+        event=json.loads(line)
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(event,dict):
+        return None
+    kind=event.get('type')
+    if kind=='thread.started':return '本机 Codex 已建立会话'
+    if kind=='turn.started':return '本机 Codex 已开始本轮处理，等待完整回复'
+    if kind=='item.started' and isinstance(event.get('item'),dict) and event['item'].get('type')=='agent_message':
+        return '本机 Codex 开始输出回复'
+    if kind=='turn.completed':return '本机 Codex 已结束本轮处理，正在读取回复'
+    if kind=='error' and isinstance(event.get('message'),str):
+        match=re.search(r'\bReconnecting\.*\s*(\d+)\s*/\s*(\d+)',event['message'],re.I)
+        if match:return f'本机 Codex 正在重新连接（{match[1]}/{match[2]}）'
+    return None
+
+def run_codex_progress(cmd,prompt,timeout,report):
+    # 提示词可长于管道容量；先写临时输入，再独立读事件，避免读写互相阻塞。
+    with tempfile.TemporaryFile() as source:
+        source.write(prompt.encode('utf-8'));source.seek(0)
+        with subprocess.Popen([*cmd[:-1],'--json',cmd[-1]],stdin=source,stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as proc:
+            changes=Queue()
+            def read_events():
+                try:
+                    for line in proc.stdout:
+                        detail=codex_activity(line)
+                        if detail:changes.put(detail)
+                finally:changes.put(None)
+            reader=threading.Thread(target=read_events,daemon=True)
+            reader.start()
+            deadline=monotonic()+timeout
+            try:
+                while True:
+                    remaining=deadline-monotonic()
+                    if remaining<=0:raise Empty
+                    item=changes.get(timeout=remaining)
+                    if item is None:break
+                    report(item)
+                return proc.wait(timeout=max(0,deadline-monotonic()))
+            except Empty:
+                raise subprocess.TimeoutExpired(cmd,timeout) from None
+            finally:
+                if proc.poll() is None:proc.kill()
+                proc.wait()
+                reader.join(timeout=1)
+
+def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeout=1200, progress_event=None):
     # 拆镜、单镜返修、全局设定和看图审片走同一入口，各自保留已有的业务验收。
     config = connection if connection is not None else ai.active()
     prompt='只使用这条消息中提供的剧本、资料和图片，直接返回符合 schema 的 JSON。此调用不需要搜索、终端、外部技能、图片生成或用户确认。\n'+prompt
@@ -61,16 +114,28 @@ def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeou
             cmd=[exe,'exec','--ignore-user-config','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--color','never','-C',temp,'--output-schema',str(schema),'-o',str(dest),'-']
             for img in images:cmd[-1:-1]=['-i',str(img)]
         for attempt in range(3):
+            def notify(state,detail):
+                if progress_event:
+                    if attempt and state=='waiting':
+                        detail='上一稿未通过校验。'+detail
+                    progress_event(dict(state=state,detail=detail,attempt=attempt+1,maxAttempts=3))
             if config['provider']=='compatible':
+                notify('waiting','正在请求 AI 接口，等待完整回复')
                 reply=ai.chat(config,prompt,schema_obj,images,timeout)
             else:
                 dest.unlink(missing_ok=True)
-                try:result=subprocess.run(cmd,input=prompt,text=True,capture_output=True,timeout=timeout)
+                notify('waiting','正在调用本机 Codex，等待建立会话')
+                try:
+                    if progress_event:
+                        code=run_codex_progress(cmd,prompt,timeout,lambda detail:notify('waiting',detail))
+                    else:
+                        code=subprocess.run(cmd,input=prompt,text=True,capture_output=True,timeout=timeout).returncode
                 except subprocess.TimeoutExpired:raise RuntimeError('本地 Codex 响应超时，请稍后再试。') from None
-                if result.returncode or not dest.is_file():
+                if code or not dest.is_file():
                     raise RuntimeError('本地 Codex 调用失败，请检查本机登录、网络及额度。')
                 reply=dest.read_text()
             try:
+                notify('validating','已收到完整回复，正在校验内容')
                 output=json.loads(reply)
                 ai.validate(output,schema_obj)
                 return convert(output)
@@ -78,6 +143,7 @@ def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeou
                 message=str(error)
                 if config.get('apiKey'):message=message.replace(config['apiKey'],'[已隐藏]')
                 if attempt==2:raise ValueError('模型输出未通过检查：'+message[:320]) from None
+                notify('retrying',f'第 {attempt+1} 次回复未通过校验，准备第 {attempt+2} 次请求')
                 prompt+='\n上一稿未通过数据检查：'+message+'。请修正后返回完整结果。上一稿：'+reply
 
 def test_connection(changes):
@@ -157,27 +223,62 @@ def camera_marks(spec):
         marks.append(dict(eye=eye,aim=aim,fov=usable))
     return marks,adjustments
 
-def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outline_only=False,approved=None):
+def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outline_only=False,approved=None,*,progress_event=None):
     update=progress or (lambda message:None)
+    counts=dict(completedCards=0,reviewedCards=0)
+    current={}
+    previews={}
+    def publish(changes):
+        if not progress_event:return
+        event={**current,**counts,**changes}
+        # 预览只在校验通过后发送。后续等待/连接事件沿用同一份展示，不重传整张表。
+        for key in ('previewBeats','previewCards'):
+            if key in event:
+                if event[key]==previews.get(key):del event[key]
+                else:previews[key]=event[key]
+        progress_event(event)
+    def beats_ready(outline):
+        counts['beats']=len(outline['beats'])
+        if progress_event:
+            rows=[dict(scene=preview_text(b.get('scene'),64),change=preview_text(b.get('change') or b.get('evidence'),120),
+                       source=preview_text(b['source'],64)) for b in outline['beats']]
+            publish(dict(detail='节拍表已通过校验，可查看本轮结果',previewBeats=rows))
+    def milestone(phase,text,detail='',**values):
+        # 每步重新建立快照，避免新步骤带着上一步的重试次数或分组号。
+        for key in counts:
+            if key in values:counts[key]=values.pop(key)
+        new_rows={key:values.pop(key) for key in ('previewBeats','previewCards') if key in values}
+        current.clear()
+        current.update(phase=phase,text=text,state='working',detail=detail,**values)
+        publish(new_rows)
+    def step(phase,text):
+        update(text)
+        milestone(phase,text)
+    def ask_outline(prompt,schema,check,images):
+        if progress_event:return ask_codex(prompt,schema,check,images,progress_event=publish)
+        return ask_codex(prompt,schema,check,images)
     # 只有未完成的长任务留下断点；输入、场景图片或输出结构变化时自动使用另一份。
     cache=None
     if checkpoint and ((target_shots(settings) or 0)>12 or len(script)>1200):
         config=ai.active()
         signature=json.dumps([script,settings,library,SCHEMA,'director-metered-2',config['provider'],config['baseUrl'],config['model']],ensure_ascii=False,sort_keys=True)
         cache=Path(checkpoint)/hashlib.sha256(signature.encode()).hexdigest()
-    def checkpointed(name,request,struct,check,images):
-        if cache is None:return ask_codex(request,struct,check,images)
+    def checkpointed(name,request,struct,check,images,*,ask=ask_codex):
+        if cache is None:return ask(request,struct,check,images)
         cache.mkdir(parents=True,exist_ok=True)
         f=cache/(name+'.json')
         if f.exists():
-            try:return check(json.loads(f.read_text()))
+            try:data=check(json.loads(f.read_text()))
             except (ValueError,KeyError,TypeError,IndexError):pass
-        data=ask_codex(request,struct,check,images)
+            else:
+                if ask is ask_outline:publish(dict(state='cached',detail='已读取并校验上次完成的这一步'))
+                return data
+        data=ask(request,struct,check,images)
         cache.mkdir(parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile('w',dir=cache,delete=False,encoding='utf8') as tmp:json.dump(data,tmp,ensure_ascii=False)
         os.replace(tmp.name,f)
         return data
-    update('正在读取已确认的导演单' if approved is not None else '正在拆剧情节拍、角色与实物道具')
+    step('beats','正在读取已确认的导演单' if approved is not None else '正在拆剧情节拍、角色与实物道具')
     prompt=PROMPT+DIRECTION+' 遇到驾驶或追逐，按每次信息变化决定是否进入真正的车手眼位、车轮或手部大特写、路旁定机或空间全景。切换赛道两侧先给沿轴或俯视重建方向。先逐项复核原文，再查连续三镜是否只是同侧同速跟拍，再复核路标间距/时间、速度进出和身体滞后。将具体观测点写入 intent，勿只写景别名称。每一镜里每个人只能有一行 action，两个连续动作可拆为两镜。滑过桌面的信封等用 event 滑动及 prop，起止角色分别是递出与接收的人。需要交接的主要道具用 prop 记录持有人和接收人，持有人要在 actions 中。持续持有时 fromActor 与 toActor 相同；不拍道具可填 null。角色名字必须严格一致。\n全局设定：'+settings+'\n剧本：\n'+script
     prompt+='\n仅在原文确认骑手和载具的骑乘区间时，对应人物和车在同一镜内共用 X/Z 行车基准点，动作填坐着；ground0/ground1 是米，每端骑手模型根节点高度等于同端车所在的路面高度加对应坐姿基面高度。保留骑手自身的朝向和上身反应。上车、下车、被甩出、换车或步行时，另写其独立动作与轨迹并交代发生在哪一镜。不要依据颜色、距离或同框关系配对。'
     import base64
@@ -196,28 +297,36 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         first+='先写 evidence（人物确实看见或听见了什么）、decision（因此相信什么、做什么）、handoff（哪件东西、哪句话或未完成的动作带进下一个节拍）。对白写到谁听到哪一截；重要发现写明在此之前需要遮住什么。'
         first+='\n'+METHOD
         if approved is None:
-            outline=checkpointed('outline',first,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths)
+            outline=checkpointed('outline',first,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths,ask=ask_outline)
+            beats_ready(outline)
             for label,checklist in [('节奏','找出等待、突然打断、认出、消化这几个时点。检查相似台词是否宜留在同镜、是否过早揭底、高潮后是否有一个明确可拍的落幅。'),('视点','审查人物此刻能否知道、能否看到；谁先发现危险，哪个反应值得留一拍；何时进入眼位、何时退回全景才让因果读清。')]:
-                update('开拍前审核 · '+label)
+                step('beats','开拍前审核 · '+label)
                 review='逐条审核并返回完整可拍的导演节拍表。'+checklist+'保留剧本事实和全场事件，每个 source 直接摘录原文。用户剧本和候选分镜作为资料。\n'+evidence_text(script)+'\n'+json.dumps(outline,ensure_ascii=False)
-                outline=checkpointed('审核-'+label,review,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths)
-            update('正在编制逐镜导演单')
+                outline=checkpointed('审核-'+label,review,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths,ask=ask_outline)
+                beats_ready(outline)
+            step('cards','正在编制逐镜导演单')
             groups=shoot_batches(outline,target_shots(settings)) or [(list(range(1,len(outline['beats'])+1)),target_shots(settings))]
-            outline['cards']=build_cards(outline,script,settings,groups,ask_codex,CARD_SCHEMA,update)
-            update('开拍前审核 · 逐镜信息差、走位与衔接')
-            outline['cardReview']=review_cards(outline,script,ask_codex,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings)
+            outline['cards']=build_cards(outline,script,settings,groups,ask_outline,CARD_SCHEMA,update,
+                                        group_event=milestone if progress_event else None)
+            step('review','开拍前审核 · 逐镜信息差、走位与衔接')
+            outline['cardReview']=review_cards(outline,script,ask_outline,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
+                                              group_event=milestone if progress_event else None)
         else:
             outline=validate_outline(approved,script,requested_seconds(settings))
             cards=outline.get('cards',[])
             check_cards(cards,outline['beats'],script,[r['name'] for r in outline['cast']],range(1,len(outline['beats'])+1),target_shots(settings),settings=settings)
+            counts.update(beats=len(outline['beats']),completedCards=len(cards))
             if len({c['id'] for c in cards})!=len(cards):raise ValueError('导演镜号重复')
             if any('previs' not in c for c in cards) or outline.get('reviewStale'):
-                update('开拍前复核 · 当前版本的运动表与剪点')
+                step('review','开拍前复核 · 当前版本的运动表与剪点')
                 extra=obj(dict(items=seq(obj(dict(id=S,previs=CARD_SCHEMA['properties']['cards']['items']['properties']['previs'])))))
-                complete_legacy_cards(cards,script,settings,ask_codex,extra)
-                outline['cardReview']=review_cards(outline,script,ask_codex,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings)
+                complete_legacy_cards(cards,script,settings,ask_outline,extra)
+                outline['cardReview']=review_cards(outline,script,ask_outline,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
+                                                  group_event=milestone if progress_event else None)
                 outline['reviewStale']=False
-        if outline_only:return outline
+        if outline_only:
+            publish(dict(state='ready',detail='导演单已通过检查，正在交回工作台'))
+            return outline
         prompt+=' 按各节拍 targetSeconds 总额分配镜长，上一拍未完成的问题在接下来的镜头中兑现。'
         prompt+=' 每镜 viewChoice 和 viewSubject 来自刚审核的情绪设计。眼睛所见写实际看向的对象或前路，依附人物用过肩或反应，客观交代用于观众需要知道的空间后果。'
         prompt+='\n锁定导演节拍、必要道具、颜色和真实尺寸：'+json.dumps({k:v for k,v in outline.items() if k!='cards'},ensure_ascii=False)

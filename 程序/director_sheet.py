@@ -34,10 +34,22 @@ def check_cards(cards,beats,script,cast,ids,quota=None,*,settings="",require_pla
     if covered!=set(ids):raise ValueError('导演单存在未覆盖的节拍')
     return cards
 
-def build_cards(outline,script,settings,groups,ask,schema,progress=None):
+def preview_text(text,limit):
+    value=' '.join(str(text or '').split())
+    return value if len(value)<=limit else value[:limit-1]+'…'
+
+def preview_cards(cards):
+    # 初稿在整批通过后才正式编号；预览用同一顺序推得镜号，不改下一组收到的上下文。
+    return [dict(id=c.get('id') or f'D{i:03d}',framing=c['framing'],purpose=preview_text(c['purpose'],120))
+            for i,c in enumerate(cards,1)]
+
+def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_event=None):
     cards=[];ids=set(range(1,len(outline['beats'])+1));cast=[r['name'] for r in outline['cast']]
     for i,(subset,count) in enumerate(groups,1):
-        if progress:progress(f'编制导演单 · 第 {i}/{len(groups)} 组 · 节拍 {subset[0]}–{subset[-1]}')
+        title=f'编制导演单 · 第 {i}/{len(groups)} 组 · 节拍 {subset[0]}–{subset[-1]}'
+        if progress:progress(title)
+        milestone=dict(phase='cards',text=title,group=i,groups=len(groups))
+        if group_event:group_event(**milestone,completedCards=len(cards))
         brief=dict(beats={n:outline['beats'][n-1] for n in subset},cast=cast,previous=cards[-2:],settings=settings)
         prompt=METHOD+DIRECTION+'\n现在只做第一阶段导演拆镜。给以下节拍逐镜写导演卡。每张只用一条连续原文 source；purpose 写此镜观看目的，knowledge 写角色和观众的信息差，blocking 写站位与视线，entry 写入镜动作，cut 写看得见的切点，carry 写接往下一镜的状态，alternative 写备选及放弃原因（普通镜可写沿用的理由）。framing 是构图类型；只有实际从人物眼睛看才选 POV。秒数参考台词或动作。每镜一个主 beat，alsoCovers 填其余覆盖序号。'
         if any(word in script for word in ('追车','赛车','发车格','车队追','车辆追逐')):
@@ -45,6 +57,9 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None):
         if count:prompt+=f'本组共 {count} 镜。'
         data=ask(prompt+'\n剧本：'+evidence_text(script)+'\n节拍：'+str(brief),schema,lambda data:{'cards':check_cards(data['cards'],outline['beats'],script,cast,subset,count,settings=settings,require_plan=True)},[])
         cards.extend(data['cards'])
+        if group_event:
+            group_event(**milestone,completedCards=len(cards),detail='本组镜头卡已通过校验',
+                        previewCards=preview_cards(cards))
     for i,c in enumerate(cards,1):c['id']=f'D{i:03d}'
     check_cards(cards,outline['beats'],script,cast,ids,settings=settings,require_plan=True)
     return cards
@@ -100,13 +115,16 @@ def apply_cards(shots,cards):
         if c['framing'] in SCALES:s['scale']=SCALES[c['framing']]
         s['directorCard']=dict(c)
 
-def review_cards(outline,script,ask,schema,read,progress=None,settings=""):
+def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,group_event=None):
     """逐镜稿写出后再查接缝。返修限于当前组，可同时看到组外前后镜。"""
     cards=outline['cards'];beats=outline['beats'];cast=[r['name'] for r in outline['cast']]
     notes=[];start=0
     groups=shoot_groups(cards,beats)
     for i,block in enumerate(groups,1):
-        if progress:progress(f"开拍前复核 · 第 {i}/{len(groups)} 组 · {block[0]['id']}–{block[-1]['id']}")
+        title=f"开拍前复核 · 第 {i}/{len(groups)} 组 · {block[0]['id']}–{block[-1]['id']}"
+        if progress:progress(title)
+        milestone=dict(phase='review',text=title,group=i,groups=len(groups))
+        if group_event:group_event(**milestone,reviewedCards=start)
         end=start+len(block);ids={c['id'] for c in block}
         context=dict(settings=settings,before=cards[start-1] if start else None,cards=cards[start:end],
                      after=cards[end] if end<len(cards) else None)
@@ -123,5 +141,9 @@ def review_cards(outline,script,ask,schema,read,progress=None,settings=""):
         result=ask(DIRECTION+'审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。追车戏请核对入主观前后的前车方位、两车距离和近景参照，写清弯中可感知的速度变化。cut 核对每个切点能否从上镜的动作或声音找到下镜的对象，以及是否连续几秒都在重复已知信息。引用镜号和可观察证据。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
         cards[start:end]=result['cards'];notes.append(dict(first=block[0]['id'],last=block[-1]['id'],**result['checks'],changed=result['changed']))
         start=end
+        if group_event:
+            revised_preview={'previewCards':preview_cards(cards)} if result['changed'] else {}
+            group_event(**milestone,reviewedCards=end,detail='本组镜头的视点、走位与剪点已通过复核',
+                        **revised_preview)
     check_cards(cards,beats,script,cast,range(1,len(beats)+1),settings=settings,require_plan=True)
     return notes

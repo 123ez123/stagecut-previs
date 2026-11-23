@@ -2,7 +2,7 @@ from project_store import LocalProjectStore, Conflict
 from voicefiles import append_tracks
 """只监听本机的工作台服务：持久化工程、调度拆镜任务、逐帧编码和 XML 交接。"""
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
-from urllib.parse import urlparse,quote,unquote
+from urllib.parse import urlparse,quote,unquote,parse_qs
 import hmac
 import json,os,re,sys,uuid,time,shutil,struct,threading,subprocess,secrets,tempfile,webbrowser,mimetypes
 from pathlib import Path
@@ -31,17 +31,48 @@ def valid(p):
     return p
 def atomic(path,data):
     tmp=path.with_suffix('.'+unique()+'.tmp');tmp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf8');os.replace(tmp,path)
-def task(fn,report=False,model_job=False):
-    key=unique();tasks[key]=dict(state='working')
+# 一个作品可能在多个窗口打开。只为同一作品、同一版剧本与设定查找进行中的拆镜。
+outline_jobs={}
+def outline_key(request):
+    if not request.get('project') or not request.get('episode'):return None
+    store.episode(request['project'],request['episode'])
+    source=[request['script'].strip(),request['settings'],request.get('rulesVersion')]
+    digest=hashlib.sha256(json.dumps(source,ensure_ascii=False).encode()).hexdigest()
+    return request['project'],request['episode'],digest
+
+def task(fn,report=False,model_job=False,outline=None,assets=None):
+    with lock:
+        previous=tasks.get(outline_jobs.get(outline),{})
+        if outline and previous.get('state')=='working' and previous['assets']==assets:
+            return {'job':outline_jobs[outline],'startedAt':previous['startedAt']}
+        key=unique()
+        started=time.time()
+        tasks[key]=dict(state='working',startedAt=started)
+        if outline:
+            outline_jobs[outline]=key
+            tasks[key]['assets']=assets
     def work():
+        def update(message):
+            with lock:
+                record=tasks[key]
+                if isinstance(message,dict):
+                    previous=record.get('progress',{})
+                    # 模型等待、重试和校验事件仅更新状态，已校验的节拍和导演卡始终可打开。
+                    drafts={k:previous[k] for k in ('previewBeats','previewCards') if k in previous}
+                    record['progress']={**drafts,**message,'updatedAt':time.time(),'seq':previous.get('seq',0)+1}
+                    record['message']=message.get('text','')
+                else:
+                    record['message']=message
         try:
-            def update(message):tasks[key]=dict(state='working',message=message)
             if model_job:
                 with ai.session():value=fn(update) if report else fn()
             else:value=fn(update) if report else fn()
-            tasks[key]=dict(state='done',value=value)
-        except Exception as e:tasks[key]=dict(state='error',message=str(e))
-    threading.Thread(target=work,daemon=True).start();return {'job':key}
+            with lock:tasks[key].update(state='done',value=value)
+        except Exception as e:
+            with lock:tasks[key].update(state='error',message=str(e))
+    threading.Thread(target=work,daemon=True).start()
+    return {'job':key,'startedAt':started}
+
 def tool(name):
     p=shutil.which(name)
     if not p:
@@ -230,8 +261,15 @@ class Handler(BaseHTTPRequestHandler):
             try:return self.reply(mm.public_settings())
             except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2})
-        if path.startswith('/api/task/'):return self.reply(tasks.get(path.rsplit('/',1)[-1],{'state':'error','message':'任务已失效'}))
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':1})
+        if path.startswith('/api/task/'):
+            since=parse_qs(urlparse(self.path).query).get('since',[None])[0]
+            with lock:
+                state={k:v for k,v in tasks.get(path.rsplit('/',1)[-1],{}).items() if k!='assets'}
+                progress=state.get('progress')
+                if progress and state['state']=='working' and since==str(progress['seq']):
+                    state={'state':'working','startedAt':state['startedAt'],'unchanged':True}
+            return self.reply(state or {'state':'error','message':'服务已找不到这次任务记录，请重新发起操作。'})
         if path.removeprefix('/api/') in DRAFTS and path.startswith('/api/'):
             f=draft_file(path.split('/')[-1],self.headers.get('X-Draft-Copy',''))
             with lock:return self.reply(f.read_bytes() if f.exists() else None,headers={'X-Draft-Revision':revision(f)})
@@ -276,17 +314,25 @@ class Handler(BaseHTTPRequestHandler):
                     atomic(dest,valid(d))
                     return self.reply({'ok':True,'copy':copy},headers={'X-Draft-Revision':revision(dest)})
             elif action=='empty-episode':result=manual('待排镜','')
-            elif action in ('outline','split'):
+            elif action in ('outline','outline-current','split'):
                 if d.get('project'):
                     with lock:d['settings']=store.director_settings(d['project'],d.get('rulesVersion'),d.get('localSettings',''))
                 if not d.get('script','').strip():raise ValueError('请输入剧本')
+                scope=outline_key(d) if action in ('outline','outline-current') else None
+                if action=='outline-current':
+                    with lock:
+                        key=outline_jobs.get(scope)
+                        entry=tasks.get(key,{})
+                        return self.reply({'job':key,'startedAt':entry['startedAt'],'state':entry['state']} if entry.get('state') in ('working','done') else {'job':None})
                 def make(update):
                     if d.get('manual'):return manual(d['script'],d.get('settings',''))
-                    project=split_ai(d['script'],d.get('settings',''),d.get('library',[]),update,SAVE/'.拆镜断点',outline_only=action=='outline',approved=d.get('outline'))
+                    project=split_ai(d['script'],d.get('settings',''),d.get('library',[]),update,SAVE/'.拆镜断点',outline_only=action=='outline',approved=d.get('outline'),progress_event=update if action=='outline' else None)
                     if action=='outline':return project
                     update('正在按镜合成参考对白')
                     return with_voices(project)
-                result=task(make,report=True,model_job=not d.get('manual'))
+                # 场景参考改变后，用户主动生成时应开启新任务。恢复查询只依赖作品与已保存的文字。
+                assets=hashlib.sha256(json.dumps(d.get('library',[]),sort_keys=True,ensure_ascii=False).encode()).hexdigest() if scope else None
+                result=task(make,report=True,model_job=not d.get('manual'),outline=scope,assets=assets)
             elif action=='revise':result=task(lambda:revise_request(d),model_job=True)
             elif action=='mm-cast':
                 speaker=str(d.get('speaker','')).strip()

@@ -23,3 +23,23 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
 #breakdown .handoffToggle input{width:auto;min-width:0;margin:0;accent-color:var(--lime)}
 #breakdown .shotHandoff{display:none}
 #breakdown.withHandoffs .shotHandoff:not(:empty){display:grid;gap:2px;margin-top:6px;padding-top:6px;border-top:1px solid var(--border);font-size:12px;color:var(--muted)}
+
+#dlgBody .outlineProgress{display:grid;gap:12px;min-width:0;line-height:1.55;overflow-wrap:anywhere}
+.outlineProgress ol[aria-label]{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));list-style:none;padding:0;margin:0 0 4px;gap:6px}
+.outlineProgress ol[aria-label]>li{display:flex;align-items:center;gap:5px;min-width:0;font-size:12px;color:var(--muted);border-top:2px solid var(--border);padding-top:7px}
+.outlineProgress li.current,.outlineProgress li.complete{border-color:var(--lime);color:var(--ink)}
+.outlineProgress li.current{font-weight:700}
+.outlineProgress ol[aria-label]>li span{font-variant-numeric:tabular-nums}
+.outlineProgress strong{display:block;font-size:16px}
+#dlgBody .outlineProgress p{margin:4px 0 0}
+.outlineProgress [data-field="detail"],.outlineProgress [data-field="counts"],.outlineProgress [data-field="contact"],.outlineClock{font-size:13px;color:var(--muted)}
+.outlineClock{display:flex;flex-wrap:wrap;gap:4px 18px;font-variant-numeric:tabular-nums;border-top:1px solid var(--border);padding-top:10px}
+.outlineProgress button{justify-self:start}
+@media(max-width:480px){.outlineProgress ol[aria-label]{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.outlineDraft{border:1px solid var(--border);border-radius:7px;padding:8px 10px}
+.outlineDraft summary{cursor:pointer;font-size:13px;font-weight:600}
+.outlineDraft summary span{display:block;font-weight:400;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.outlineDraft ol{display:grid;gap:8px;list-style:none;padding:3px;margin:10px 0 0;max-height:min(30vh,230px);overflow-y:auto;overscroll-behavior:contain}
+.outlineDraft li{display:grid;gap:2px;font-size:13px}
+.outlineDraft li b{color:var(--muted);font-size:12px}
