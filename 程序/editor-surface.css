@@ -26,6 +26,8 @@
 #inspector .cameraResetMenu{margin:0;padding:0;border:0}.cameraResetMenu[open] button{display:block;font-size:12px;margin:4px 0}
 @supports (appearance:base-select){
  #takeSubject,#takeSubject::picker(select){appearance:base-select}
+ /* 名称占剩余宽度，原生下拉箭头始终在同一行的右侧。 */
+ #takeSubject{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:6px;white-space:nowrap}
  #takeSubject::picker(select){background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:6px}
  #takeSubject option{padding:5px 9px}
  #takeSubject option[data-role-color]::before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--role-dot);margin-right:5px}

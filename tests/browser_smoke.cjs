@@ -139,6 +139,19 @@ async function run(){
   const executable=findChrome();
   temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
   const origin=await startService(),{send,evaluate,until,click}=await startBrowser(executable);
+  async function checkSubjectArrow(){
+    if(!await evaluate("CSS.supports('appearance','base-select')"))return;
+    // 箭头是浏览器绘制的伪元素；量实际位置，能发现外层样式把它挤到下一行的问题。
+    const {root}=await send('DOM.getDocument',{depth:0});
+    const {nodeId}=await send('DOM.querySelector',{nodeId:root.nodeId,selector:'#takeSubject'});
+    const {node}=await send('DOM.describeNode',{nodeId,pierce:true,depth:1});
+    const arrow=node.pseudoElements.find(e=>e.pseudoType==='picker-icon');
+    const {model}=await send('DOM.getBoxModel',{backendNodeId:arrow.backendNodeId});
+    const [left,top,,,right,bottom]=model.border;
+    const box=await evaluate("document.getElementById('takeSubject').getBoundingClientRect().toJSON()");
+    const gap=box.right-right;
+    assert(gap>=0 && gap<20 && left>box.x+box.width/2 && Math.abs((top+bottom-box.top-box.bottom)/2)<2,'拍谁的箭头应在右端同一行居中');
+  }
   await send('Page.navigate',{url:origin});
   await until("document.body.dataset.ready==='true' && !!document.querySelector('.createTile')",'空项目库');
 
@@ -211,10 +224,12 @@ async function run(){
   await click('[data-page="stage"]');
   await send('Emulation.setDeviceMetricsOverride',{width:1024,height:700,deviceScaleFactor:1,mobile:false});
   await click('[data-tab="quick"]');
+  await checkSubjectArrow();
   assert(await evaluate("!!document.querySelector('#takeSubject') && !document.querySelector('#orbit') && !document.querySelector('#camEase')"));
   await click('[data-tab="speed"]');
   assert(await evaluate("!document.querySelector('#orbit') && !document.querySelector('#takeSubject') && !document.querySelector('#cameraPath')"));
   await click('[data-tab="shot"]');
+  await checkSubjectArrow();
   await until("(()=>{const panel=document.getElementById('inspector'),orbit=document.getElementById('orbit');const r=orbit.getBoundingClientRect();return panel.scrollTop===0 && r.bottom<=panel.getBoundingClientRect().bottom && orbit.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()","小窗口机位首屏能直接点拖机位");
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
   console.log('通过：后退、前进、刷新回到同一制作阶段，拖机位仅在机位页，1024 像素宽可直接点击。');

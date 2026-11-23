@@ -4029,6 +4029,8 @@ void main() {
 #inspector .cameraResetMenu{margin:0;padding:0;border:0}.cameraResetMenu[open] button{display:block;font-size:12px;margin:4px 0}
 @supports (appearance:base-select){
  #takeSubject,#takeSubject::picker(select){appearance:base-select}
+ /* \u540D\u79F0\u5360\u5269\u4F59\u5BBD\u5EA6\uFF0C\u539F\u751F\u4E0B\u62C9\u7BAD\u5934\u59CB\u7EC8\u5728\u540C\u4E00\u884C\u7684\u53F3\u4FA7\u3002 */
+ #takeSubject{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:6px;white-space:nowrap}
  #takeSubject::picker(select){background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:6px}
  #takeSubject option{padding:5px 9px}
  #takeSubject option[data-role-color]::before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--role-dot);margin-right:5px}
