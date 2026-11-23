@@ -229,7 +229,7 @@ def finish_layout(project):
             if f['kind']=='标线':
                 under=next((b for b in scene.get('blocks',[]) if b['kind']=='平台' and abs(f['z']-b['z'])<=b['d']/2 and abs(f['x']-b['x'])<=b['w']/2),None)
                 if under:f['y']=under['h']+.002
-        if any(k in scene['name'] for k in ('赛道','公路','赛车场','高速路','赛车场地','街道')) and any(lib[a['actor']]['profile'] in ('汽车','赛车') for s in same for a in s['actions']):
+        if any(k in scene['name'] for k in ('赛道','公路','赛车测试场','试车场','赛车试验场','封闭测试场','赛车场','高速路','赛车场地','街道')) and any(lib[a['actor']]['profile'] in ('汽车','赛车') for s in same for a in s['actions']):
             pts=[a[k] for s in same for a in s['actions'] for k in ('start','end')]
             scene['road']=[min(a[0] for a in pts)-5,max(a[0] for a in pts)+5,min(a[1] for a in pts)-14,max(a[1] for a in pts)+14]
     axes={}

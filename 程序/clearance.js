@@ -1,6 +1,7 @@
 // 在渲染器最终姿态上检查。先用包围盒排除远处物体，再用每个三角面测人物体积。
 // 车轮、车壳和带空洞的桌架不能简化成一个大方盒，否则坐在车上也会误报。
 import * as T from 'three';
+import {prismVolume} from './silhouettes.js';
 import {OBB} from 'three/addons/math/OBB.js';
 const V=()=>new T.Vector3(), tol=.007;
 const cube=new T.Box3(V().setScalar(-.5),V().setScalar(.5));
@@ -22,6 +23,7 @@ function hitsMesh(vol,broad,node){
  // 对开放网格（车架、桌架）仍按真实三角面判断，保留空腔。
  const center=node.worldToLocal(vol.center.clone()),par=g.parameters;
  if(g.type==='BoxGeometry'&&g.boundingBox.containsPoint(center))return true;
+ if(g.userData.prism?.planes.every(([n,d])=>n.dot(center)>d))return true;
  if(g.type==='SphereGeometry'&&par.thetaLength>=Math.PI&&par.phiLength>=2*Math.PI&&center.length()<par.radius)return true;
  transform.copy(node.matrixWorld);
  if(!vol.isSphere){
@@ -44,10 +46,17 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
   st.prepare(p,s);await st.ready;const scene=p.sets.find(v=>v.id===s.scene),prev=new Map();
   for(let f=0;f<s.frames;f++){
    st.at(p,s,f/Math.max(1,s.frames-1),false);st.world.updateMatrixWorld(true);frames++;
-   const marks=new Set(),people=[],parts=[];
+   const marks=new Set(),people=[],parts=[],silhouettes=[];
    for(const a of s.actions){
     const n=st.cast[a.actor];if(!n?.p.visible)continue;
     const name=p.roles.find(r=>r.id===a.actor)?.name||a.actor;
+    if(n.silhouette){
+     for(const piece of n.silhouette.group.children){
+      silhouettes.push({id:a.actor,name,volume:prismVolume(piece,tol)});
+      parts.push({owner:a.actor,label:name,node:piece});
+     }
+     continue;
+    }
     if(n.model){visibleMeshes(n.model,a.actor,name,parts);continue;}
     people.push({id:a.actor,label:name+'·躯干',v:boxOf(n.torso)});
     people.push({id:a.actor,label:name+'·头部',v:new T.Sphere(n.head.getWorldPosition(V()),(.16*(n.helmet.visible?1:0)||.14)*n.p.scale.x-tol)});
@@ -70,6 +79,13 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
     }
    }
    if(st.prop.visible)visibleMeshes(st.prop,'prop',s.prop?.name||'手持道具',parts);
+   for(const {id,name,volume} of silhouettes){
+    if(volume.bounds.min.y<(scene.coast?0:scene.floorOffset||0)-.012)marks.add(name+' / 地面');
+    if(!(s.viewRig?.eyes&&s.viewRig.actor===id)&&volume.containsPoint(st.cam.position))marks.add('机位 / '+name);
+    for(const part of parts)if(part.owner!==id&&volume.intersects(part.node)){
+     const label=[name,part.label].sort().join(' / ');marks.add(label);
+    }
+   }
    for(const [i,a] of people.entries()){
     const bb=bounds(a.v),floor=scene.coast?0:scene.floorOffset||0;
     if(bb.min.y<floor-.012)marks.add(a.label+' / 地面');

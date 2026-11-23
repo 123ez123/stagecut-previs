@@ -1,4 +1,6 @@
+import {raceCourse,drawRaceCourse} from './race-course.js';
 import {applyTracking,cameraRoll} from './camera-kits.js';
+import {buildSilhouette,silhouetteBounds} from './silhouettes.js';
 import {pickSceneTarget} from './framing-target.js';
 import {stageSection,stageActor} from './reaction.js';
 import {cameraEye,cameraProgress} from './camera-path.js';
@@ -28,8 +30,14 @@ function puppet(scene,role){
  ball(head,'#e8e5d9',0,0,0,.14);
  const face=mesh(head,shape('face-patch',()=>new T.SphereGeometry(.1415,28,10,0,Math.PI*2,0,.55).rotateX(Math.PI/2)),'#647671',0,0,0,1,1,1);
  face.castShadow=false;face.receiveShadow=false;
+ const silhouette=!role.model&&buildSilhouette(role.silhouette,role.color);
  let axles=null;
- if(!role.model&&['汽车','赛车'].includes(role.profile)){
+ if(silhouette){
+  body.add(silhouette.group);torso.visible=false;
+  head.children.forEach(node=>node.visible=false);
+  // 一小块正面标记提供视线方向，保留头部注视点供瞄准与主观机位使用。
+  box(head,'#4c5859',0,0,silhouette.faceZ,.103,.05,.022);
+ }else if(!role.model&&['汽车','赛车'].includes(role.profile)){
    torso.position.y=.35;head.position.set(0,.7,-.12);head.children.forEach(c=>c.visible=false);
    box(head,role.color,0,.06,0,.93,.48,1.32);
    box(head,'#536c70',0,.09,.66,.78,.28,.025);
@@ -73,7 +81,7 @@ function puppet(scene,role){
   box(helmet,'#ffd064',0,.145,0,.045,.012,.095);
   for(const side of [-1,1]){const palm=ball(grips,'#e0ad76',side*.127,.37,.261,.037,.032,.043);palm.userData.side=side;}
  }
- return {p,body,torso,head,face,contact,glints,helmet,grips,axles};
+ return {p,body,torso,head,face,contact,glints,helmet,grips,axles,silhouette};
 }
 // 布景按实际摆位做成独立体块；每块有稳定编号，用场次共享的倍率以底面中心为基准缩放。
 export function setPieces(kind){
@@ -94,9 +102,10 @@ export function setPieces(kind){
  }
  return parts;
 }
-function architecture(set){
+function architecture(set,route){
  const root=new T.Group();
- if(set.road){const [x0,x1,z0,z1]=set.road,x=(x0+x1)/2,z=(z0+z1)/2;
+ if(route)drawRaceCourse(root,route,group,box);
+ else if(set.road){const [x0,x1,z0,z1]=set.road,x=(x0+x1)/2,z=(z0+z1)/2;
    box(root,'#6e777a',x,-.025,z,x1-x0,.05,z1-z0);
    for(let k=z0+2;k<z1;k+=9)box(root,'#b9bdac',x,.004,k,.12,.01,3);
    // 连续的米制路标提供近景视差。相机与车辆同速时，观众仍能从路边判断速度。
@@ -278,12 +287,12 @@ export class Stage{
  }
  cameraData(){return {eye:this.cam.position.toArray(),aim:(this.orbit?.target||this.cameraAim).toArray(),fov:this.cam.fov};}
  prepare(p,shot){
-  const set=p.sets.find(v=>v.id===shot.scene);const signature=set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor])+'|'+set.kind+'|'+JSON.stringify(set.blocks||[])+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
+  const set=p.sets.find(v=>v.id===shot.scene);const route=raceCourse(p,set);const signature=JSON.stringify(route)+'|'+set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor])+'|'+set.kind+'|'+JSON.stringify(set.blocks||[])+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
   if(signature!==this.sceneSignature){
     this.world.background.set(set.sky||'#adb7ac');
     const ambient=this.world.getObjectByProperty('type','HemisphereLight'),sun=this.world.getObjectByProperty('type','DirectionalLight');
-    ambient.color.set(set.sky?'#edf6ff':'#fff1da');ambient.groundColor.set(set.sky?'#778eaa':'#94969c');sun.color.set(set.sky?'#ffefdb':'#ffdfa5');this.world.fog.color.set(set.sky||'#b6bcae');this.world.fog.density=set.sky?.015:set.road?.002:.026;this.sceneSignature=signature;const serial=++this.serial;if(this.set)this.world.remove(this.set);
-    this.set=architecture(set);this.world.add(this.set);
+    ambient.color.set(set.sky?'#edf6ff':'#fff1da');ambient.groundColor.set(set.sky?'#778eaa':'#94969c');sun.color.set(set.sky?'#ffefdb':'#ffdfa5');this.world.fog.color.set(set.sky||'#b6bcae');this.world.fog.density=route?.002:set.sky?.015:set.road?.002:.026;this.sceneSignature=signature;const serial=++this.serial;if(this.set)this.world.remove(this.set);
+    this.set=architecture(set,route);this.world.add(this.set);
     this.coast=set.coast?buildCoast(this.set,set.coast):null;
     if(this.coast){this.world.fog.density=.0048;this.cam.near=.06;}else this.cam.near=.012;
     this.sceneReady=Promise.all([...(this.set.userData.texturesReady||[]),...(set.assets||[]).map(async asset=>{
@@ -291,7 +300,7 @@ export class Stage{
       item.userData.auditAsset=asset.name||"场景模型";item.position.set(asset.x,asset.y,asset.z);item.scale.setScalar(asset.scale);item.rotation.y=rad(asset.yaw);this.set.add(item);
     })]);
   }
-  const actors=p.roles.map(r=>[r.id,r.color,r.profile,r.trim,r.glasses,r.model?.id].join('~')).join('|');
+  const actors=p.roles.map(r=>[r.id,r.color,r.profile,r.silhouette,r.trim,r.glasses,r.model?.id].join('~')).join('|');
   if(actors!==this.actorSignature){
    Object.values(this.cast).forEach(r=>this.world.remove(r.p));this.cast=Object.fromEntries(p.roles.map(r=>[r.id,puppet(this.world,r)]));this.actorSignature=actors;
    // 自包含角色模型和场景资产共用加载器，导出首帧之前等待两者就绪。
@@ -362,6 +371,10 @@ export class Stage{
    n.torso.scale.x=(vehicle?1.226:cat?.46:.31)*(role.widthScale??1);n.torso.scale.z=(vehicle?2.993:cat?1.5:.22)*(role.depthScale??1);
    if(a.mount){const u=sample.fraction;n.torso.scale.y=mix(.72,.39,u);n.torso.position.y=mix(.36,.45,u);}
    if(!vehicle&&!cat)n.head.position.y=a.mount?mix(.86,.79,sample.fraction):a.action==='坐着'?.79:.86;
+   if(n.silhouette){
+    n.silhouette.group.scale.set(role.widthScale??1,1,role.depthScale??1);
+    n.head.position.set(0,n.silhouette.faceY,0);n.head.scale.z=role.depthScale??1;
+   }
    if(a.dismount&&!vehicle&&!cat){
     // 车手下车时先保留坐姿，髋部离开坐垫后才展开身体，避免切镜即立起穿过车壳。
     const u=T.MathUtils.smoothstep(t,a.dismount[0],a.dismount[1]);
@@ -375,7 +388,7 @@ export class Stage{
     n.head.rotation.y=rad(mix(first.yaw,b.yaw,g));n.head.rotation.x=-rad(mix(first.pitch,b.pitch,g));
    }
    n.grips.visible=!!(authored&&role.racingSuit&&authored[9]>.02);
-   n.helmet.visible=!!(role.racingSuit&&shot.coastCue?.helmet!==false);
+   n.helmet.visible=!!(!n.silhouette&&role.racingSuit&&shot.coastCue?.helmet!==false);
    if(authored){
     n.body.rotation.set(rad(authored[5]),0,-rad(authored[6]));
     n.head.rotation.y=rad(authored[7]);n.head.rotation.x=-rad(authored[8]);
@@ -408,7 +421,12 @@ export class Stage{
    n.glints.visible=!!a.eyeLight&&t>=a.eyeLight[0]&&t<=a.eyeLight[1];
    // 倾斜时托起最低角，避免长方体穿进地面。静止时底面恰好落地。
    const floorOffset=(n.torso.scale.x*Math.abs(Math.sin(n.body.rotation.z))+n.torso.scale.z*Math.abs(Math.sin(n.body.rotation.x)))/2;
-   n.body.position.set(0,n.model||n.axles?0:floorOffset*wide,0);
+   n.body.position.set(0,n.model||n.axles||n.silhouette?0:floorOffset*wide,0);
+   if(n.silhouette&&(n.body.rotation.x||n.body.rotation.z)){
+    // 树根、星尖等轮廓各不相同。倾斜后用实际最低点保持接地或悬浮高度。
+    const bottom=silhouetteBounds(n.silhouette.group).min.y;
+    n.body.position.y=(n.p.position.y-bottom)/n.p.scale.y;
+   }
    if(a.hipPivot){
     // 坐姿下以躯干底面中心为髋点；原先绕脚旋转，会让上身在提速时扫进车壳。
     const hip=V(0,n.torso.position.y-n.torso.scale.y/2,0);
@@ -544,7 +562,7 @@ export class Stage{
     aim.copy(gaze.head.getWorldPosition(V())).add(manualAim.sub(original));
    }
    if(rig.eyes){
-    this.hiddenForView=(rig.hideCarrier?[subject.body]:[subject.head,subject.torso]).map(n=>[n,n.visible]);
+    this.hiddenForView=(rig.hideCarrier?[subject.body]:[subject.head,subject.torso,subject.silhouette?.group].filter(Boolean)).map(n=>[n,n.visible]);
     for(const [n] of this.hiddenForView)n.visible=false;
    }
   }

@@ -1,13 +1,20 @@
 """每镜的画面缓存。台词与导演笔记可单独改动，影响画面的空间、速度和前场状态均参与签名。"""
 from pathlib import Path
-import hashlib,json,os,shutil,tempfile
+import hashlib,json,os,shutil,tempfile,re
 
 ROOT=Path(__file__).parent
-STYLE=hashlib.sha256(b'1280x720/24/mjpeg91/x264crf17'+b''.join((ROOT/n).read_bytes() for n in ('stage.js','reaction.js','camera-path.js','camera-kits.js','coast.js','keytrack.js','posebeats.js','motion.js','performance.js','catalog.json','package-lock.json'))).hexdigest()
+STYLE=hashlib.sha256(b'1280x720/24/mjpeg91/x264crf17'+b''.join((ROOT/n).read_bytes() for n in ('stage.js','silhouettes.js','reaction.js','camera-path.js','camera-kits.js','coast.js','race-course.js','keytrack.js','posebeats.js','motion.js','performance.js','catalog.json','package-lock.json'))).hexdigest()
 def digest(data):
     return hashlib.sha256(json.dumps(data,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
 def render_keys(p):
     scenes={v['id']:digest(v) for v in p['sets']};cast={r['id']:r for r in p['roles']};damaged={};signals={};out=[]
+    # 赛道由全场车辆轨迹生成，远处某镜改弯也会改变本镜里能看见的路面。
+    for scene in p['sets']:
+        if re.search('赛道|赛车测试场|试车场|赛车场|赛车试验场|封闭测试场',scene.get('name','')):
+            paths=[[a['actor'],a.get('start'),a.get('via'),a.get('end'),a.get('teleport')]
+                   for s in p['shots'] if s['scene']==scene['id'] for a in s['actions']
+                   if cast[a['actor']].get('profile') in ('汽车','赛车')]
+            scenes[scene['id']]=digest([scenes[scene['id']],paths])
     # 数值运动会继承上下镜的剪点速度。相邻镜的机位或笔记编辑可以继续复用本镜。
     for i,s in enumerate(p['shots']):
         neighbors=[]
