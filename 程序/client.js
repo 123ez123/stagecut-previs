@@ -1,3 +1,4 @@
+import {scriptWorkflow,handleFlowShortcut} from './script-workflow.js';
 import {createSceneReferences,sceneReferenceSummary} from './scene-reference.js';
 import {runMeter,taskMarkup,pollTask,renderTaskTiming} from './task-progress.js';
 import {outlineProgress,outlineSignature,watchOutline} from './outline-progress.js';
@@ -339,13 +340,27 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  $('split').disabled=!active||monitoring||busy;$('manual').disabled=monitoring||busy;$('split').title=active?'使用当前导演单生成镜头':'先生成与当前剧本一致的导演单';
  const ready=Boolean(active?.cards?.length),hasScript=Boolean($('scriptInput').value.trim());
  const lookup=outlineLookup&&sameOutline(input,outlineLookup.input)?outlineLookup:null;
- $('planShots').disabled=lookup?.state==='checking';
+ const freshShots=hasScript&&!awaitingRehearsal()&&p.script?.trim()===input.script&&
+    (p.settings||'').trim()===input.settings;
+ $('planShots').disabled=lookup?.state==='checking'||(busy&&!monitoring)||!hasScript;
  $('planShots').textContent=lookup?(lookup.state==='checking'?'正在查询原任务…':'重新查询原任务'):monitoring||pendingOutline&&sameOutline(inputForOutline(),pendingOutline.input)?'查看拆镜进度':'生成导演单';
- $('planShots').classList.toggle('lime',!ready);
- $('split').classList.toggle('lime',ready);
+ const flow=scriptWorkflow({hasScript,hasPlan:ready,hasFreshShots:freshShots,monitoring,rehearsing,
+   lookupBusy:lookup?.state==='checking',pendingLookup:!!lookup||!!(pendingOutline&&sameOutline(input,pendingOutline.input)),busy});
+ for(const marker of $('scriptPage').querySelectorAll('[data-flow]')){
+  if(marker.dataset.flow===flow.step)marker.setAttribute('aria-current','step');else marker.removeAttribute('aria-current');
+  marker.classList.toggle('complete',flow.complete.includes(marker.dataset.flow));
+ }
+ const outline=$('planShots'),split=$('split'),preview=$('openPreparedShots');
+ preview.hidden=!freshShots;preview.disabled=busy;
+ const tools={outline,rehearse:split,preview};
+ for(const [key,b] of Object.entries(tools)){
+  b.classList.toggle('lime',key===flow.primary);
+  if(key===flow.primary)b.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');else b.removeAttribute('aria-keyshortcuts');
+ }
+ $('scriptPage').dataset.primaryAction=tools[flow.primary]?.id||'';
  const retry=!!active&&rehearsalIssue?.plan===active;
  $('split').textContent=rehearsing?'正在排演…':retry?'继续未完成的排演':'按导演单排演';
- $('scriptNext').textContent=lookup?(lookup.state==='checking'?'正在核对本作品的拆镜记录。':'请先重新查询原任务。'):monitoring?'正在拆镜，可在导演镜头表查看进度与阶段稿。':rehearsing?'正在排演这版导演单。可继续阅读；修改草稿不会被本次结果覆盖。':ready?'核对逐镜方案后，点「按导演单排演」。':
+ $('scriptNext').textContent=lookup?(lookup.state==='checking'?'正在核对本作品的拆镜记录。':'请先重新查询原任务。'):monitoring?'正在拆镜，可在导演镜头表查看进度与阶段稿。':rehearsing?'正在排演这版导演单。可继续阅读；修改草稿不会被本次结果覆盖。':freshShots?'当前剧本的镜头已保存，可以进入排镜。':ready?'核对逐镜方案后，点「按导演单排演」。':
   plan?'剧本或设定已有更新，重新生成导演单后即可排演。':
   hasScript?(p.script?.trim()===$('scriptInput').value.trim()&&!awaitingRehearsal()?'点已排演镜头进入拍摄，也可从剧本生成导演单。':'剧本已就绪，可生成导演单。'):'粘贴场次、动作和对白后生成导演单。';
  if(retry&&!monitoring&&!lookup&&!rehearsing)$('scriptNext').textContent=rehearsalIssue.summary;
@@ -1783,6 +1798,11 @@ function wire(){
  });
  for(const id of ['scriptInput','rulesInput'])$(id).oninput=()=>{$('scriptInput').dataset.dirty='yes';p.scriptDraft=$('scriptInput').value;p.settingsDraft=$('rulesInput').value;detachChangedOutline();rev++;saveSoon();directorSheet();};
  $('planShots').onclick=()=>runOutline(inputForOutline());
+ $('openPreparedShots').onclick=()=>showPage('stage');
+ $('scriptPage').addEventListener('keydown',event=>{
+  if(!event.target.matches('#scriptInput,#rulesInput'))return;
+  handleFlowShortcut(event,$($('scriptPage').dataset.primaryAction));
+ });
  function split(manual,existingJob=null){
   const script=$('scriptInput').value.trim(),settings=projectSettings($('rulesInput').value.trim());if(!script)return status('请输入剧本。');
   const persistent=durableRehearsal&&inEpisode&&!manual;
