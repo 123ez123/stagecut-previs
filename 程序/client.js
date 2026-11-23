@@ -1754,6 +1754,14 @@ function wire(){
  $('libraryBack').onclick=()=>leaveEditor(inEpisode?'/?project='+projectId:'/');
  $('themeChoice').value=document.documentElement.dataset.theme;
  $('themeChoice').onchange=()=>changeTheme($('themeChoice').value);
+ $('exportPreflight').onclick=()=>{
+  const check=clone(p);dialog('导出前检查','<p role="status" id="preflightText">正在核对镜头总帧、对白与剪点…</p>');
+  const message=$('preflightText');
+  void api('export-preflight',check,AbortSignal.timeout(8000)).then(result=>{
+   message.textContent='输入通过：'+result.shots+' 镜，'+result.frames+' 帧，'+result.dialogue+' 句已备对白。'+
+    (stage.hasWebGL?'实际文件和 XML 将在渲染后再检查。':'当前浏览器不支持 WebGL，实际文件与 XML 尚未生成。');
+  }).catch(error=>{message.textContent='暂不能导出：'+error.message;});
+ };
  $('copyFrameLink').disabled=!inEpisode;
  $('copyFrameLink').onclick=async()=>{
   if(!inEpisode)return;

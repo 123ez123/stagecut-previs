@@ -1,3 +1,4 @@
+from timeline_preflight import preflight_inputs, check_timeline
 from project_store import LocalProjectStore, Conflict
 from outline_store import OutlineStore
 from rehearsal_store import RehearsalStore
@@ -284,6 +285,9 @@ class Render:
             seedance_package(self.p,self.names,self.temp,tool('ffmpeg'),observations,speeds)
             audio_tracks(self.p,self.temp,self.names,tool('ffmpeg'))
             xml=xml_out(self.p,self.final,self.names)
+            checked=check_timeline(self.p,xml,self.final,self.temp,tool('ffprobe'))
+            atomic(self.temp/'交付自检.json',checked)
+            log.append(f"时间线引用及全片预览已自检：{checked['previewFrames']} 帧，{checked['audioTracks']} 条轨，{checked['audioClips']} 个声音片段。")
             # 达芬奇导入 XML 时有的版本只显示“音频 1”，按最终 XML 的真实顺序写出角色对照。
             tracks=ET.fromstring(xml).findall('sequence/media/audio/track')
             log.extend(['','声音轨道']+[f"A{i}　{track.findtext('name') or '对白'}" for i,track in enumerate(tracks,1)])
@@ -477,7 +481,10 @@ class Handler(BaseHTTPRequestHandler):
             elif action=='visual':result=task(lambda update:visual_review(d['packets'],update),report=True,model_job=True)
             elif action=='global':result=task(lambda update:global_rule(d['project'],d['role'],d['rule'],update),report=True,model_job=True)
             elif action=='reframe':result=reframe(d['shot'],d['roles'])
+            elif action=='export-preflight':
+                result=preflight_inputs(valid(d))
             elif action=='begin':
+                preflight_inputs(valid(d)) # 在任何绘制或编码前提示缺少对白等可修正项目问题。
                 r=Render(d);renders[r.key]=r;result={'id':r.key,'cached':[f.is_file() for f in r.cache]}
             elif action=='reuse':result=renders[d['id']].reuse(d['index'])
             elif action=='finish':
