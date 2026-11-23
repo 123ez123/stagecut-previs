@@ -16,7 +16,27 @@ export function taskDuration(seconds){
 }
 const show=(node,value)=>{if(node.textContent!==value)node.textContent=value;node.hidden=!value;};
 
-export const taskMarkup='<section class="taskMeter" aria-label="任务进度"><div class="taskHeading"><strong role="status" id="taskTime"></strong><span id="taskCount"></span></div><p id="taskGroups" hidden></p><p id="taskDetail" hidden></p><progress id="taskProgress" aria-labelledby="taskTime" aria-describedby="taskGroups taskDetail taskCount"></progress><p id="taskClock"></p><p id="taskConnection" role="status" hidden></p><button id="reconnectTask" type="button" hidden>立即重新连接</button></section>';
+export function renderTaskTiming(host,data,caption='耗时明细'){
+ const rows=(data?.rows||[]).filter(row=>typeof row.label==='string'&&Number.isFinite(row.seconds)&&row.seconds>=0);
+ let details=host.querySelector('details.taskTiming');
+ if(!rows.length){details?.remove();return;}
+ if(!details){
+  details=document.createElement('details');details.className='taskTiming';
+  const summary=document.createElement('summary'),dl=document.createElement('dl'),note=document.createElement('p');
+  summary.textContent=caption;details.append(summary,dl,note);host.append(details);
+ }
+ // 轮询只更新有变化的行；用户展开的面板和键盘焦点都留在原处。
+ const list=details.querySelector('dl');
+ rows.forEach((row,i)=>{
+  let pair=list.children[i];
+  if(!pair){pair=document.createElement('div');pair.append(document.createElement('dt'),document.createElement('dd'));list.append(pair);}
+  show(pair.firstChild,row.label);show(pair.lastChild,row.seconds<1?'不足 1 秒':taskDuration(row.seconds));
+ });
+ while(list.children.length>rows.length)list.lastChild.remove();
+ show(details.querySelector('p'),'按后台实际经过时间统计，并行阶段只计一次。'+(data.retries?' 已观察到 '+data.retries+' 次分组重试。':''));
+}
+
+export const taskMarkup='<section class="taskMeter" aria-label="任务进度"><div class="taskHeading"><strong role="status" id="taskTime"></strong><span id="taskCount"></span></div><p id="taskGroups" hidden></p><p id="taskDetail" hidden></p><progress id="taskProgress" aria-labelledby="taskTime" aria-describedby="taskGroups taskDetail taskCount"></progress><p id="taskClock"></p><p id="taskConnection" role="status" hidden></p><button id="reconnectTask" type="button" hidden>立即重新连接</button><div id="taskTimingHost"></div></section>';
 
 export function runMeter(root){
  const by=id=>root.querySelector('#'+id);
@@ -54,7 +74,7 @@ export function runMeter(root){
   key=next;
   currentTitle=heading;show(title,connection?'正在重新连接后台…':heading);show(detail,line);show(count,performing&&measured?'已校验 '+measured:measured);tick();
  }
- function startJob(){lastSignal=null;key=null;updated=Date.now()/1000;}
+ function startJob(){by('taskTimingHost').replaceChildren();lastSignal=null;key=null;updated=Date.now()/1000;}
  function signal(started){
   if(Number.isFinite(started))began=Math.min(began,started);
   lastSignal=Date.now()/1000;connection='';retry.hidden=true;show(title,currentTitle);tick();
@@ -64,7 +84,7 @@ export function runMeter(root){
   show(title,'正在重新连接后台…');retry.hidden=false;retry.onclick=reconnect;tick();
  }
  const timer=setInterval(tick,1000);
- return {update,startJob,signal,lost,stop(){stopped=true;clearInterval(timer);retry.onclick=null;}};
+ return {update,startJob,signal,lost,timing:data=>renderTaskTiming(by('taskTimingHost'),data),stop(){stopped=true;clearInterval(timer);retry.onclick=null;}};
 }
 
 // 网络断开后保持原调用栈和任务号，恢复的是同一次轮询。按钮只唤醒下一次查询。
@@ -85,7 +105,12 @@ export async function pollTask(get,job,label,meter,base={}){
    continue;
   }
   failures=0;meter.signal(state.startedAt);
-  if(state.state==='error')throw Error(state.message||'任务执行失败');
+  if(state.timing)meter.timing?.(state.timing);
+  if(state.state==='error'){
+   const error=Error(state.message||'任务执行失败');
+   error.taskState=state;
+   throw error;
+  }
   if(state.state==='done')return state.value;
   if(!state.unchanged){
    const p=state.progress||{};

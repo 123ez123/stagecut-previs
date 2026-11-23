@@ -61,7 +61,12 @@ class RehearsalStore:
         data = read(self.parent(project, episode))['data'] or {}
         if data.get('rehearsalJob') == job or not self.matches(record['rehearsal'], data):
             return {'job': None}
-        return {'job': job, 'state': record['state'], 'message': record.get('message', '')}
+        found = {'job': job, 'state': record['state'], 'message': record.get('message', '')}
+        if record['state'] == 'error' and record.get('progress'):
+            found['progress'] = record['progress']
+            if record.get('timing'):
+                found['timing'] = record['timing']
+        return found
 
     def commit(self, request, load, validate):
         job = request['job']

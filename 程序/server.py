@@ -1,6 +1,7 @@
 from project_store import LocalProjectStore, Conflict
 from outline_store import OutlineStore
 from rehearsal_store import RehearsalStore
+from rehearsal_timing import RehearsalTiming
 from voicefiles import append_tracks
 """只监听本机的工作台服务：持久化工程、调度拆镜任务、逐帧编码和 XML 交接。"""
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
@@ -37,6 +38,7 @@ def atomic(path,data):
     tmp=path.with_suffix('.'+unique()+'.tmp');tmp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf8');os.replace(tmp,path)
 # 一个作品可能在多个窗口打开。只为同一作品、同一版剧本与设定查找进行中的拆镜。
 outline_jobs={}
+rehearsal_clocks={}
 def outline_key(request):
     if not request.get('project') or not request.get('episode'):return None
     store.episode(request['project'],request['episode'])
@@ -68,14 +70,17 @@ def load_task(key):
     tasks[key]=record
     return record
 
-def public_task(record,since=None):
+def public_task(record,since=None,clock=None):
     if not record:return {'state':'error','message':'服务已找不到这次任务记录，请重新发起操作。'}
     progress=record.get('progress')
     if progress and record['state']=='working' and since==str(progress['seq']):
-        return {'state':'working','startedAt':record['startedAt'],'unchanged':True}
-    return {k:v for k,v in record.items() if k not in ('source','assets','rehearsal')}
+        response={'state':'working','startedAt':record['startedAt'],'unchanged':True}
+    else:
+        response={k:v for k,v in record.items() if k not in ('source','assets','rehearsal')}
+    if clock and (timing:=clock.snapshot()):response['timing']=timing
+    return response
 
-def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,rehearsal=None):
+def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,rehearsal=None,measure_rehearsal=False):
     with lock:
         if rehearsal:
             current=rehearsals.current(rehearsal['project'],rehearsal['episode'],load_task)
@@ -98,11 +103,21 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,re
             record['rehearsal']=rehearsal
             rehearsals.register(key,record)
         tasks[key]=record
+        clock=RehearsalTiming() if measure_rehearsal else None
+        if clock:rehearsal_clocks[key]=clock
+    def finish_clock(record):
+        if clock:
+            clock.switch(None)
+            rehearsal_clocks.pop(key,None)
+            if timing:=clock.snapshot():record['timing']=timing
     def work():
         def update(message):
             with lock:
                 record=tasks[key]
                 if isinstance(message,dict):
+                    if clock:
+                        clock.update(message)
+                        if timing:=clock.snapshot():record['timing']=timing
                     previous=record.get('progress',{})
                     # 模型等待、重试和校验事件仅更新状态，已校验的节拍和导演卡始终可打开。
                     drafts={k:previous[k] for k in ('previewBeats','previewCards') if k in previous}
@@ -118,6 +133,9 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,re
             else:value=fn(update) if report else fn()
             with lock:
                 record=tasks[key]
+                finish_clock(record)
+                if clock and 'timing' in record and isinstance(value,dict):
+                    value['rehearsalTiming']=record['timing']
                 if source:
                     record.update(state='saving',value=value)
                     outline_store.remember(key,record)
@@ -128,6 +146,7 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,re
         except Exception as e:
             with lock:
                 record=tasks[key]
+                finish_clock(record)
                 if source and 'value' in record and isinstance(e,OSError):
                     record.update(state='error',reason='save_failed',canRetrySave=True,
                                   message='导演单已生成，拆镜记录写盘失败。请检查磁盘后重试保存。')
@@ -352,11 +371,12 @@ class Handler(BaseHTTPRequestHandler):
             try:return self.reply(mm.public_settings())
             except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':2})
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':3})
         if path.startswith('/api/task/'):
             since=parse_qs(urlparse(self.path).query).get('since',[None])[0]
             try:
-                with lock:state=public_task(load_task(path.rsplit('/',1)[-1]),since)
+                key=path.rsplit('/',1)[-1]
+                with lock:state=public_task(load_task(key),since,rehearsal_clocks.get(key))
                 return self.reply(state)
             except (ValueError,OSError):return self.reply({'error':'读取拆镜记录失败，请检查工程磁盘后重连。'},code=503)
         if path.removeprefix('/api/') in DRAFTS and path.startswith('/api/'):
@@ -438,7 +458,8 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     source=outline_store.context(scope,d) if scope else None
                     rehearsal=rehearsals.source(d) if action=='split' and d.get('episode') and not d.get('manual') else None
-                    result=task(make,report=True,model_job=not d.get('manual'),outline=scope,assets=assets,source=source,rehearsal=rehearsal)
+                    result=task(make,report=True,model_job=not d.get('manual'),outline=scope,assets=assets,source=source,rehearsal=rehearsal,
+                                measure_rehearsal=action=='split' and not d.get('manual'))
             elif action=='revise':result=task(lambda update:revise_request(d,update),report=True,model_job=True)
             elif action=='mm-cast':
                 speaker=str(d.get('speaker','')).strip()

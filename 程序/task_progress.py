@@ -7,14 +7,14 @@ class RehearsalProgress:
         self.groups = groups
         self.emit = emit
         self.total = sum(map(len, groups))
+        self.spans = [g[0]['id'] if len(g)==1 else g[0]['id']+'–'+g[-1]['id'] for g in groups]
         self.finished = set()
         self.active = {}
         self.lock = Lock()
 
     def report(self, index, event=None, finished=False):
         # 三个场景可能同时回话；在同一把锁内计数并发布，较迟的模型心跳不能盖掉已完成批次。
-        group = self.groups[index]
-        span = group[0]['id'] if len(group) == 1 else group[0]['id']+'–'+group[-1]['id']
+        span = self.spans[index]
         with self.lock:
             if index in self.finished:
                 return
@@ -34,5 +34,6 @@ class RehearsalProgress:
             self.emit(dict(phase='rehearse', text=f'排演镜头 · 已校验 {completed}/{self.total} 镜',
                            completed=completed,total=self.total,unit='镜',groups=len(self.groups),
                            completedGroups=len(self.finished), activeGroups=running,
+                           pendingGroups=[dict(group=i+1,range=span) for i,span in enumerate(self.spans) if i not in self.finished],
                            state='waiting' if running and all(r['state']=='waiting' for r in running) else 'working',
                            detail='；'.join(descriptions) or ('本组已校验，继续排演' if completed < self.total else '所有镜头已通过本批检查')))

@@ -79,6 +79,30 @@ class BoundedRehearsalTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'密钥无效'):planner.split_ai(SOURCE,approved=fixture(),checkpoint=folder)
             self.assertEqual(model.call_count,1)
 
+    def test_compact_and_legacy_build_the_same_project(self):
+        cards=fixture()['cards']
+        full=[shot(c) for c in cards]
+        compact=[{k:v for k,v in sh.items() if k not in planner.CARD_OWNED_FIELDS} for sh in full]
+        self.assertEqual(sum(map(len,full))-sum(map(len,compact)),36)
+        frames=[]
+        for rows in (full,compact):
+            def chat(config,prompt,schema,images,timeout):
+                self.assertEqual(schema,planner.REHEARSAL_SCHEMA)
+                self.assertIn('按 directorId 填回',prompt)
+                self.assertFalse(set(schema['properties']['shots']['items']['required']) & planner.CARD_OWNED_FIELDS)
+                return json.dumps(dict(title='等灯',shots=rows,roles=[dict(name='阿宁',height=1.7,floating=False,lift=0,rule='')]))
+            with patch.object(planner.ai,'active',return_value=CONFIG),patch.object(planner.ai,'chat',side_effect=chat) as model:
+                frames.append(planner.split_ai(SOURCE,approved=fixture()))
+                self.assertEqual(model.call_count,1)
+        self.assertEqual(frames[0],frames[1])
+        required=set(planner.SHOT['properties'])-set(planner.REHEARSAL_SHOT['properties'])
+        self.assertEqual(required,{'beat','alsoCovers','source','intent','entry','exit','cut','seconds','viewChoice'})
+        for missing in ('startCamera','endCamera','actions','perspective','performance','dialogue','directorId'):
+            for sh in (full[0],compact[0]):
+                reply=dict(title='等灯',roles=[],shots=[{k:v for k,v in sh.items() if k!=missing}])
+                with self.subTest(field=missing,legacy='source' in sh),self.assertRaises(ValueError):
+                    planner.validate_rehearsal_reply(reply)
+
     def test_retry_prompt_uses_only_the_last_reply_and_masks_cause(self):
         events=[];prompts=[]
         def chat(config,prompt,schema,images,timeout):

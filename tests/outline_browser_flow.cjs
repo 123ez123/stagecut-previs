@@ -161,6 +161,11 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await answer(8,503);await until("document.querySelector('#dlgTitle').textContent==='操作未完成'");
     assert.equal((await savedData()).planDraft.outline.cards.length,1);
     passed('从已有导演单进入排演会显示拍摄阶段；排演接口失败仍可保留已审导演单。');
+    await until("document.querySelector('#dlgBody button.lime')?.textContent==='继续未完成的排演'");
+    await browser.send('Page.reload',{ignoreCache:true});
+    await until("document.querySelector('#split')?.textContent==='继续未完成的排演' && document.querySelector('#scriptNext')?.textContent.includes('HTTP 503')");
+    assert.equal(provider.requests.length,8);
+    passed('失败时显示可继续排演的入口，刷新后保留实际错误原因，不自动重发模型请求。');
     assert.deepEqual(errors,[]);
   } finally{
     if(out){await fs.mkdir(out,{recursive:true});await fs.writeFile(path.join(out,'用户链路验收.txt'),log.join('\n')+'\n');}

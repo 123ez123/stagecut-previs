@@ -1,4 +1,4 @@
-import {runMeter,taskMarkup,pollTask} from './task-progress.js';
+import {runMeter,taskMarkup,pollTask,renderTaskTiming} from './task-progress.js';
 import {outlineProgress,outlineSignature,watchOutline} from './outline-progress.js';
 import {renderSpeedInspector} from './speed-inspector.js';
 import {isSignalTransfer} from './signal-transfer.js';
@@ -69,7 +69,16 @@ function bindHex(id,target,current){
 const select=(name,id,html)=>'<label>'+name+'<select id="'+id+'">'+html+'</select></label>';
 const button=(id,text)=>'<button id="'+id+'">'+text+'</button>';
 let draftRevision=null, projectMeta=null, restoredView=null, outlinePatch=null;
-let durableRehearsal=false, recoverRehearsal=null;
+let durableRehearsal=false, recoverRehearsal=null, rehearsalIssue=null;
+function rehearsalProblem(task){
+ const evidence=task.progress||{},parts=[task.message||'排演未完成。'];
+ if(evidence.unit==='镜'&&Number.isFinite(evidence.completed)&&evidence.total>0){
+  parts.push('已通过 '+evidence.completed+' / '+evidence.total+' 镜。');
+  const remaining=(evidence.pendingGroups||evidence.activeGroups||[]).map(group=>group.range).filter(Boolean);
+  if(remaining.length)parts.push('待完成 '+remaining.join('、')+'。');
+ }
+ return parts.join(' ');
+}
 function samePlan(a,b){return a===b||JSON.stringify(a??null)===JSON.stringify(b??null);}
 function acceptOutlinePatch(previous,plan){
  if(!samePlan(p.planDraft,previous))return;
@@ -331,9 +340,12 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  $('planShots').textContent=lookup?(lookup.state==='checking'?'正在查询原任务…':'重新查询原任务'):monitoring||pendingOutline&&sameOutline(inputForOutline(),pendingOutline.input)?'查看拆镜进度':'生成导演单';
  $('planShots').classList.toggle('lime',!ready);
  $('split').classList.toggle('lime',ready);
+ const retry=!!active&&rehearsalIssue?.plan===active;
+ $('split').textContent=retry?'继续未完成的排演':'按导演单排演';
  $('scriptNext').textContent=lookup?(lookup.state==='checking'?'正在核对本作品的拆镜记录。':'请先重新查询原任务。'):monitoring?'正在拆镜，可在导演镜头表查看进度与阶段稿。':ready?'核对逐镜方案后，点「按导演单排演」。':
   plan?'剧本或设定已有更新，重新生成导演单后即可排演。':
   hasScript?(p.script?.trim()===$('scriptInput').value.trim()&&!awaitingRehearsal()?'点已排演镜头进入拍摄，也可从剧本生成导演单。':'剧本已就绪，可生成导演单。'):'粘贴场次、动作和对白后生成导演单。';
+ if(retry&&!monitoring&&!lookup)$('scriptNext').textContent=rehearsalIssue.summary;
 }
 async function recoverJobs(){
  if(busy)return;
@@ -352,6 +364,8 @@ function directorSheet(){
  }
  const reports=(plan.cardReview||[]).map(r=>'<details class="checkNotes"><summary>'+esc(r.first+' – '+r.last)+' · '+(plan.reviewStale?'修改前复核':'开拍前复核')+'</summary>'+[['knowledge','视点'],['space','空间'],['cut','剪点']].map(([k,n])=>'<p><b>'+n+'　</b>'+esc(r[k])+'</p>').join('')+'</details>').join('');
  host.innerHTML=reports+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt">'+composition(c.framing)+'</span><span><small>'+esc(c.id+' · '+framingNames[c.framing]+' · '+c.owner)+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody"><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ const lastTiming=(rehearsalIssue?.plan===active&&rehearsalIssue?.timing)||p.rehearsalTiming;
+ if(lastTiming)renderTaskTiming(host,lastTiming,'上次排演耗时');
  // 更换项目设定后仍可翻看当时的导演单，重新生成后才能按新设定拍摄。
  if(!active){
   const hint=document.createElement('p');hint.className='hint';hint.textContent='上次的导演单 · 剧本或设定已有更新';host.prepend(hint);
@@ -1204,10 +1218,10 @@ function startProgress(title,msg,extra=''){
  activeTaskMeter=runMeter($('dlgBody'));taskStep(msg);
 }
 function stopProgress(){activeTaskMeter?.stop();activeTaskMeter=null;}
-async function working(title,fn){
+async function working(title,fn,onError){
  if(busy)return;pause();busy=true;thumbToken++;startProgress(title,'正在准备'+title+'…');
  try{await fn();closeDialog();}
- catch(e){dialog('操作未完成','<p role="alert">'+esc(e.message)+'</p>');status(e.message);}
+ catch(e){dialog('操作未完成','<p role="alert">'+esc(e.message)+'</p>');status(e.message);onError?.(e);}
  finally{stopProgress();busy=false;scheduleThumbs();}
 }
 function connectCandidate(project,index){
@@ -1753,9 +1767,18 @@ function wire(){
     draftRevision=saved.revision;
     loadProject(saved.data||fresh,'生成时');clearTimeout(autoTimer);$('saved').textContent='已自动保存';
    }else{loadProject(fresh,'生成时');await saveNow();}
-   showPage('script');
+   rehearsalIssue=null;showPage('script');
    const pending=fresh.shots.flatMap(v=>v.dialogue||[]).filter(l=>l.voicePending);
    status('已保存 '+fresh.shots.length+' 个排演镜头。'+(pending.length?pending.length+' 句对白待配。'+pending[0].voicePending:'点「排镜头」查看画面。'));
+  },e=>{
+   if(manual||!inEpisode||!durableRehearsal||!e.taskState)return;
+   const summary=rehearsalProblem(e.taskState);
+   rehearsalIssue={plan:currentPlan(),summary,timing:e.taskState.timing};directorSheet();
+   $('dlgBody').querySelector('[role=alert]').textContent=summary;
+   if(e.taskState.timing)renderTaskTiming($('dlgBody'),e.taskState.timing);
+   const retry=document.createElement('button');retry.type='button';retry.className='lime';
+   retry.textContent='继续未完成的排演';retry.onclick=()=>{closeDialog();split(false);};
+   $('dlgBody').append(retry);
   });
  }
  recoverRehearsal=async()=>{
@@ -1764,7 +1787,10 @@ function wire(){
   try{
    const found=await api('rehearsal-current',{project:projectId,episode:episodeId},AbortSignal.timeout(8000));
    if(!found.job||busy||generation!==rev||$('dialog').open)return false;
-   if(found.state==='error'){status('上次排演未完成。'+found.message);return false;}
+   if(found.state==='error'){
+    const summary=rehearsalProblem(found);rehearsalIssue={plan:currentPlan(),summary,timing:found.timing};
+    directorSheet();status(summary);return true;
+   }
    if(found.job===p.rehearsalJob)return false;
    await split(false,found.job);return true;
   }catch{status('暂时无法查询上次排演。重新打开作品后会再查，导演单仍可查看。');return false;}

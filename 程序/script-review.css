@@ -77,3 +77,12 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
 #dlgBody .taskBackground{display:inline-flex;align-items:center;min-height:34px;margin-top:9px;padding-inline:3px;color:var(--muted);text-underline-offset:3px;font-size:13px}
 #dlgBody .taskBackground:hover,#dlgBody .taskBackground:focus-visible{color:var(--ink)}
 #dlgBody .taskBackground:focus-visible{outline:2px solid var(--lime);outline-offset:2px;border-radius:3px}
+
+#taskTimingHost:empty{display:none}
+.taskTiming{border-top:1px solid var(--border);padding-top:5px;font-size:13px;color:var(--muted)}
+.taskTiming summary{cursor:pointer;width:fit-content;padding:3px 0;color:inherit}
+.taskTiming summary:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.taskTiming dl{margin:5px 0}
+.taskTiming dl>div{display:flex;justify-content:space-between;gap:12px;padding:2px 0}
+.taskTiming dd{margin:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+#dlgBody .taskTiming p,.taskTiming p{margin:4px 0 0;color:var(--muted);font-size:12px}
