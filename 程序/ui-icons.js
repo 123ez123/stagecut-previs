@@ -18,3 +18,31 @@ export function setIcons(){
   b.title=name;b.setAttribute('aria-label',name);b.innerHTML=icon(b.dataset.tab||b.id);
  }
 }
+
+// 鼠标沿用浏览器的中文提示；键盘用户聚焦图标时，在按钮旁显示同样的动作名。
+export function enableToolHints(){
+ const hint=document.createElement('div');
+ hint.className='keyToolHint';hint.setAttribute('aria-hidden','true');hint.hidden=true;document.body.append(hint);
+ function buttonName(node){
+  const button=node.closest?.('button,[role="button"]');
+  if(!button)return null;
+  const name=button.title||button.getAttribute('aria-label');
+  if(!name)return null;
+  if(!button.title)button.title=name;
+  return {button,name};
+ }
+ document.addEventListener('pointerover',e=>buttonName(e.target),{passive:true});
+ document.addEventListener('focusin',e=>{
+  hint.hidden=true;
+  const item=buttonName(e.target);
+  if(!item||!item.button.matches(':focus-visible')||item.button.textContent.trim()===item.name)return;
+  const rect=item.button.getBoundingClientRect();
+  hint.textContent=item.name;hint.hidden=false;
+  const w=hint.offsetWidth,h=hint.offsetHeight;
+  hint.style.left=Math.max(4,Math.min(window.innerWidth-w-4,rect.left+rect.width/2-w/2))+'px';
+  hint.style.top=(rect.bottom+h+8<window.innerHeight?rect.bottom+4:Math.max(4,rect.top-h-4))+'px';
+ });
+ const hide=()=>{hint.hidden=true;};
+ document.addEventListener('focusout',hide);document.addEventListener('pointerdown',hide);
+ document.addEventListener('scroll',hide,true);window.addEventListener('resize',hide);
+}

@@ -1,0 +1,20 @@
+/* 缩小的是景别标志，整行仍保持可点。展开时以原句对照导演意图。 */
+#planSheet .directionCard{margin:0;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0}
+#planSheet .directionCard summary{gap:10px;padding:9px 6px;cursor:pointer}
+#planSheet .directionCard summary .frameArt{width:26px}
+#planSheet .directionCard summary small{font-size:11px;color:var(--muted)}
+#planSheet .directionCard summary b{font-size:13px;line-height:1.5}
+#planSheet .directionCard[open]{background:var(--surface)}
+#planSheet .directionCard summary:hover,.performedList>summary:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+#planSheet .sheetBody{padding-left:18px}
+#planSheet .sheetBody blockquote{padding:8px 12px;border-left:2px solid var(--lime);background:color-mix(in srgb,var(--lime) 5%,transparent)}
+.performedList>summary{padding:9px 0;cursor:pointer;font-weight:600}
+.keyToolHint{position:fixed;z-index:1000;pointer-events:none;background:var(--ink);color:var(--bg);border-radius:5px;padding:5px 9px;font-size:12px;box-shadow:0 3px 12px #0003}
+#reviewFilter{display:flex;gap:4px;border-bottom:1px solid var(--border);padding:6px 0 12px}
+#reviewFilter[hidden],.keyToolHint[hidden]{display:none}
+#reviewFilter button{font-size:12px;color:var(--muted);background:transparent;border-color:transparent}
+#reviewFilter button[aria-pressed=true]{color:var(--ink);background:var(--surface);border-color:var(--border)}
+#reviewList .reviewcard{padding:12px;border-radius:8px}
+#reviewList .reviewcard:focus{outline:2px solid var(--lime);outline-offset:2px}
+#reviewList .reviewEmpty{padding:20px 0;color:var(--muted)}
+#reviewPage .strip{flex-wrap:wrap}#reviewPage .strip .row{flex-wrap:wrap}

@@ -1,5 +1,5 @@
 // 从导演单指定的拍摄对象找实物，避免在钟面、仪表等插入镜里误把持有者当主体。
-import {Vector2, Vector3, Raycaster} from 'three';
+import {Box3, Sphere, Vector2, Vector3, Raycaster} from 'three';
 
 export function detailFixture(p,shot){
  const blocks=p.sets.find(s=>s.id===shot.scene)?.blocks||[];
@@ -83,4 +83,76 @@ export function fitFreshFixture(p,s,spec,stage){
   }))return true;
  }
  s.cameras=original;return false;
+}
+
+// 只列出实际模型节点。自定义角色无需为了使用「拍谁」预先声明每一个部件。
+export function wheelTargets(stage,shot,project){
+ const result=[];
+ for(const action of shot.actions){
+  const model=stage.cast[action.actor]?.model;if(!model)continue;
+  const role=project.roles.find(r=>r.id===action.actor);
+  for(const [name,label] of [['wheel_front','前轮'],['wheel_back','后轮']]){
+   if(model.getObjectByName(name))result.push({actor:action.actor,name,label:(role?.name||'车')+' · '+label});
+  }
+ }
+ return result;
+}
+export function partHit(stage,actor,name){
+ const part=stage.cast[actor]?.model?.getObjectByName(name);if(!part)return null;
+ part.updateWorldMatrix(true,true);
+ const sphere=new Box3().setFromObject(part,true).getBoundingSphere(new Sphere());
+ if(!Number.isFinite(sphere.radius)||sphere.radius<=0)return null;
+ const aim=sphere.center.toArray();return {aim,surface:aim,radius:sphere.radius};
+}
+
+// 沿取景画面发射射线，保留最近可见表面的所属角色。点中轮辐时使用整只轮子的范围。
+export function pickSceneTarget(stage,clientX,clientY){
+ const rect=stage.r.domElement.getBoundingClientRect(),ray=new Raycaster();
+ if(!rect.width||!rect.height)return null;
+ ray.setFromCamera(new Vector2(2*(clientX-rect.left)/rect.width-1,1-2*(clientY-rect.top)/rect.height),stage.cam);
+ const owners=new Map(Object.entries(stage.cast).map(([id,r])=>[r.p,id]));
+ const surfaces=[stage.set,stage.prop,...owners.keys()].filter(Boolean);
+ for(const hit of ray.intersectObjects(surfaces,true)){
+  if(!hit.object.isMesh||!shown(hit))continue;
+  let actor=null,wheel=null;
+  for(let node=hit.object;node;node=node.parent){
+   if(!wheel&&['wheel_front','wheel_back'].includes(node.name))wheel=node.name;
+   if(owners.has(node)){actor=owners.get(node);break;}
+  }
+  if(wheel&&actor){
+   const part=partHit(stage,actor,wheel);
+   if(part)return {...part,actor,part:'part:'+actor+':'+wheel};
+  }
+  const bounds=new Box3().setFromObject(hit.object,true),sphere=bounds.getBoundingSphere(new Sphere());
+  const center=sphere.radius<3?sphere.center:hit.point;
+  return {aim:center.toArray(),radius:Math.max(.035,Math.min(1.2,sphere.radius)),surface:hit.point.toArray(),actor};
+ }
+ return null;
+}
+
+// 轮子的侧面比正前方更易读。两侧都试拍，避开被车壳或另一辆车遮住的一侧。
+// 只在用户点选时测六根射线，沿用原来朝向的一侧优先，播放和拖动无需重复计算。
+export function wheelCloseupEye(stage,actor,name,hit,fov){
+ const wheel=stage.cast[actor]?.model?.getObjectByName(name);if(!wheel)return null;
+ const aim=new Vector3(...hit.aim),axis=new Vector3(1,0,0).transformDirection(wheel.matrixWorld);
+ const previous=stage.cam.position.clone().sub(aim);
+ if(axis.dot(previous)<0)axis.negate();
+ const distance=hit.radius*1.12/Math.sin(fov*Math.PI/360);
+ const nodes=[stage.set,stage.prop,...Object.values(stage.cast).map(n=>n.p)].filter(Boolean);
+ const vertical=new Vector3(0,1,0),across=vertical.clone().cross(axis).normalize();
+ if(across.lengthSq()<.01)return null;
+ let best=null,bestReads=-1;
+ for(const side of [1,-1]){
+  const eye=aim.clone().addScaledVector(axis,side*distance).addScaledVector(vertical,distance*.13);
+  let reads=0;
+  for(const [x,y] of [[0,0],[-.38,0],[.38,0],[0,-.38],[0,.38],[.34,.34]]){
+   const sample=aim.clone().addScaledVector(across,x*hit.radius).addScaledVector(vertical,y*hit.radius);
+   const ray=new Raycaster(eye,sample.sub(eye).normalize(),0,distance+hit.radius);
+   const first=ray.intersectObjects(nodes,true).find(shown);
+   for(let node=first?.object;node;node=node.parent)if(node===wheel){reads++;break;}
+  }
+  if(reads>bestReads){best=eye;bestReads=reads;}
+  if(reads===6)break;
+ }
+ return best?.toArray();
 }

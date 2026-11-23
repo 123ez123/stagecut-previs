@@ -27,8 +27,14 @@ async function drawWave(canvas,line,decode){
   ctx.moveTo(x,h*(.5-.48*peak));ctx.lineTo(x,h*(.5+.48*peak));
  }ctx.stroke();
 }
-let selection=null,lastProject=null, waveObserver=null;
-export function ensembleTrack(host,project,{edit,decode,preview,stop,seek,frame,scale,snap,status}){
+let selection=null,lastProject=null, waveObserver=null,expandedTiming=null;
+export function clearVoiceSelection(){
+ selection=null;
+ const panel=document.getElementById('voiceEditPanel');
+ if(panel)panel.hidden=true;
+ document.querySelector('#voiceTrack .mixClip.selected')?.classList.remove('selected');
+}
+export function ensembleTrack(host,project,{edit,decode,preview,stop,seek,frame,scale,snap,status,onSelect}){
  const scrollTop=host.scrollTop;waveObserver?.disconnect();host.replaceChildren();
  const scroller=document.getElementById('cutScroller'),controls=document.getElementById('voiceEditPanel'),ruler=document.getElementById('editRuler');
  const total=project.shots.reduce((n,s)=>n+s.frames,0),entries=dialogueEvents(project),tracks=[...new Set([...(project.dialogueTracks||[]),...entries.map(e=>e.track)])];
@@ -38,34 +44,42 @@ export function ensembleTrack(host,project,{edit,decode,preview,stop,seek,frame,
   for(const r of records){if(!r.isIntersecting)continue;const task=pendingWave.get(r.target);waveObserver.unobserve(r.target);if(task)task();}
  },{root:scroller,rootMargin:'96px'});
  const cuts=[0];for(const s of project.shots)cuts.push(cuts.at(-1)+s.frames);
- if(lastProject!==project){selection=null;lastProject=project;}
+ if(lastProject!==project){selection=expandedTiming=null;lastProject=project;}
  const setPosition=(e,at)=>{if(Number.isInteger(e.line.timelineFrame)||at<e.offset||at+e.frames>e.offset+e.shot.frames)e.line.timelineFrame=at;else{e.line.frame=at-e.offset;e.line.manualFrame=true;}};
  const commit=fn=>edit(fn,{visual:false,retime:false});
  function editor(){
   controls.replaceChildren();const e=entries.find(e=>e.line===selection);controls.hidden=!e;if(!e)return;
   const {line}=e;
-  const btn=(text,title,fn)=>{const b=el('button',text);b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;controls.append(b);return b;};
-  const info=el('b',line.speaker+' · '+line.text);info.title=line.text;controls.append(info);
-  btn('▶','试听这句',()=>preview(line).catch(err=>status(err.message))).disabled=!line.clip;
-  btn('■','停止试听',stop);
-  function field(name,key,value,min,max,apply){
-   const l=el('label',name),input=el('input');Object.assign(input,{type:'number',min,max,step:1,value});input.dataset.voice=key;
-   input.onchange=()=>{if(!Number.isFinite(input.valueAsNumber)){input.value=value;return;}commit(()=>apply(clamp(Math.round(input.valueAsNumber),min,max)));};l.append(input);controls.append(l);
+  const top=el('div',undefined,'voiceTop'),caption=el('h3','对白'),close=el('button','×');
+  close.type='button';close.title='返回镜头属性';close.setAttribute('aria-label',close.title);close.onclick=clearVoiceSelection;
+  top.append(caption,close);controls.append(top,el('small',line.speaker,'voiceSpeaker'),el('p',line.text,'voiceTranscript'));
+  const actions=el('div',undefined,'voiceActions'),basic=el('div',undefined,'voiceBasic');
+  const timing=el('details'),summary=el('summary','精确剪点');timing.append(summary);
+  // 每次改值都会重绘时间线，记住用户展开的参数页，连续修剪时不用重复展开。
+  timing.open=expandedTiming&&expandedTiming===line;
+  timing.ontoggle=()=>{if(!timing.isConnected)return;if(timing.open)expandedTiming=line;else if(expandedTiming===line)expandedTiming=null;};
+  controls.append(actions,basic,timing);
+  const btn=(parent,text,title,fn)=>{const b=el('button',text);b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;parent.append(b);return b;};
+  btn(actions,'试听','试听这句对白',()=>preview(line).catch(err=>status(err.message))).disabled=!line.clip;
+  btn(actions,'停止','停止试听',stop).disabled=!line.clip;
+  btn(actions,line.muted?'取消静音':'静音',line.muted?'取消此句静音':'将此句静音',()=>commit(()=>line.muted=!line.muted));
+  function field(parent,name,key,value,min,max,apply){
+   const label=el('label',name),input=el('input');Object.assign(input,{type:'number',min,max,step:1,value});input.dataset.voice=key;
+   input.onchange=()=>{if(!Number.isFinite(input.valueAsNumber)){input.value=value;return;}commit(()=>apply(clamp(Math.round(input.valueAsNumber),min,max)));};label.append(input);parent.append(label);
   }
-  field('入点 f','frame',e.start,0,Math.max(0,total-e.frames),v=>setPosition(e,v));
+  const label=el('label','轨道'),which=el('select');which.setAttribute('aria-label','对白轨道');
+  for(const name of tracks)which.add(new Option(name,name,name===e.track,name===e.track));which.onchange=()=>commit(()=>line.track=which.value);label.append(which);basic.append(label);
+  if(line.clip)field(basic,'音量 · dB','gainDb',line.gainDb||0,-48,12,v=>line.gainDb=v);
+  field(timing,'时间线入点 · 帧','frame',e.start,0,Math.max(0,total-e.frames),v=>setPosition(e,v));
   if(line.clip){
-   field('句首 f','trimHead',e.head,Math.max(0,e.head-e.start),sourceFrames(line)-e.tail-1,v=>{setPosition(e,e.start+v-e.head);line.trimHead=v;});
-   field('句尾 f','trimTail',e.tail,Math.max(0,sourceFrames(line)-e.head-total+e.start),sourceFrames(line)-e.head-1,v=>line.trimTail=v);
-   field('增益 dB','gainDb',line.gainDb||0,-48,12,v=>line.gainDb=v);
+   field(timing,'句首裁剪 · 帧','trimHead',e.head,Math.max(0,e.head-e.start),sourceFrames(line)-e.tail-1,v=>{setPosition(e,e.start+v-e.head);line.trimHead=v;});
+   field(timing,'句尾裁剪 · 帧','trimTail',e.tail,Math.max(0,sourceFrames(line)-e.head-total+e.start),sourceFrames(line)-e.head-1,v=>line.trimTail=v);
   }
-  const linked=!Number.isInteger(line.timelineFrame),link=btn(linked?'随镜':'独立','切换随镜移动或固定在时间线',()=>commit(()=>{
+  const linked=!Number.isInteger(line.timelineFrame),link=btn(timing,linked?'跟随原镜头':'固定在时间线','切换随镜移动或固定在时间线',()=>commit(()=>{
    if(linked)line.timelineFrame=e.start;
    else{line.frame=e.start-e.offset;line.manualFrame=true;delete line.timelineFrame;}
   }));link.disabled=!linked&&(e.start<e.offset||e.end>e.offset+e.shot.frames);
-  const l=el('label','轨道'),which=el('select');which.setAttribute('aria-label','对白轨道');
-  for(const name of tracks)which.add(new Option(name,name,name===e.track,name===e.track));which.onchange=()=>commit(()=>line.track=which.value);l.append(which);controls.append(l);
-  btn(line.muted?'开启':'静音','切换此句静音',()=>commit(()=>line.muted=!line.muted));
-  btn('×','关闭对白参数',()=>{selection=null;for(const n of host.querySelectorAll('.selected'))n.classList.remove('selected');editor();});
+
  }
  const tickStep=[1,6,12,24,48,120,240,600,1440,2880,7200].find(n=>n*scale>=58 && total/n<2000)||Math.ceil(total/1200);
  ruler.replaceChildren();
@@ -84,11 +98,11 @@ export function ensembleTrack(host,project,{edit,decode,preview,stop,seek,frame,
   const {line}=e,clip=el('button',undefined,'mixClip'+(line.muted?' muted':'')+(e.line===selection?' selected':'')),wave=el('canvas'),name=el('span',(line.clip?'':'待配 · ')+line.text,'mixText');
   const head=el('i',undefined,'mixHandle head'),tail=el('i',undefined,'mixHandle tail');head.title='拖动剪句首';tail.title='拖动剪句尾';
   clip.dataset.audio=e.key;clip.dataset.line=e.key.split('.')[1];clip.style.left=e.start*scale+'px';clip.style.width=Math.max(2,Math.min(e.frames,total-e.start)*scale)+'px';
-  clip.title=line.speaker+' · '+line.text;clip.setAttribute('aria-label',clip.title);
+  clip.setAttribute('aria-label',line.speaker+' · '+line.text);clip.title=line.speaker+' · '+line.text+'（拖中间移动，拖两端裁剪）';
   wave.width=Math.max(24,Math.min(640,Math.ceil(e.frames*scale)));wave.height=24;
   clip.append(wave,name);if(line.clip)clip.append(head,tail);row.lane.append(clip);
   pendingWave.set(clip,()=>drawWave(wave,line,decode).catch(()=>{clip.title+='（波形暂不可用）';}));waveObserver.observe(clip);
-  function select(){selection=e.line;for(const n of host.querySelectorAll('.selected'))n.classList.remove('selected');clip.classList.add('selected');editor();}
+  function select(){selection=e.line;for(const n of host.querySelectorAll('.selected'))n.classList.remove('selected');clip.classList.add('selected');editor();onSelect?.();}
   clip.onclick=select;
   clip.onpointerdown=down=>{
    if(down.button!==0)return;
@@ -122,7 +136,7 @@ export function ensembleTrack(host,project,{edit,decode,preview,stop,seek,frame,
     clip.style.left=e.start*scale+'px';clip.style.width=Math.max(2,e.frames*scale)+'px';
     if(cancel)return;
     if(!drag){select();return;}
-    selection=e.line;commit(()=>{
+    selection=e.line;onSelect?.();commit(()=>{
      if(kind==='move'){line.timelineFrame=state.start;line.track=state.track;}
      else{setPosition(e,state.start);line.trimHead=state.h;line.trimTail=state.t;}
     });

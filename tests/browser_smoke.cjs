@@ -165,10 +165,28 @@ async function run(){
   await click('#undo');assert.equal(await evaluate('stagecut.project.shots.length'),7);
   console.log('通过：主题切换、内置样片、50 毫米焦距、删除确认与撤销。');
 
+  // 在两种排镜视图间往返，验证播放帧、真实插入位置、音轨显隐共用同一份状态。
+  const original=await evaluate('stagecut.project.shots.map(s=>s.id)');
+  await click('#foldVoices');
+  await evaluate("const seek=document.getElementById('seek');seek.value=17;seek.dispatchEvent(new Event('input'))");
+  const before=await evaluate("document.getElementById('time').textContent");
+  await click('[data-sequence-view="board"]');
+  assert.equal(await evaluate("document.getElementById('time').textContent"),before);
+  await click('#boardScroller .between[aria-label="在第 2 个位置插镜"]');
+  const inserted=await evaluate('stagecut.project.shots.map(s=>s.id)');
+  assert.equal(inserted.length,original.length+1);
+  assert.deepEqual(inserted.filter((_,i)=>i!==1),original);
+  await click('[data-sequence-view="timeline"]');
+  assert.equal(await evaluate("document.getElementById('voiceTrack').hidden"),true);
+  await click('#undo');await click('#foldVoices');
+  assert.deepEqual(await evaluate('stagecut.project.shots.map(s=>s.id)'),original);
+  console.log('通过：切换视图保留播放帧，卡间插入、撤销和音轨显隐同步。');
+
   const lines=await evaluate("stagecut.project.shots.flatMap(s=>s.dialogue||[]).length");
   assert(lines>1);assert.equal(await evaluate("document.querySelectorAll('.mixClip').length"),lines);
   await click('#newMixTrack');await click('#createMixTrack');
   await click('.mixClip');await until("!document.getElementById('voiceEditPanel').hidden");
+  assert.equal(await evaluate("document.querySelector('#shotSettings #voiceEditPanel').checkVisibility() && !document.getElementById('inspector').checkVisibility()"),true);
   await evaluate("const lane=document.querySelector('#voiceEditPanel select');lane.value='对白 1';lane.dispatchEvent(new Event('change',{bubbles:true}));");
   await until("stagecut.project.shots.flatMap(s=>s.dialogue||[]).some(l=>l.track==='对白 1')");
   await click('#libraryBack');await until("document.body.dataset.ready==='true' && !!document.querySelector('.episodeRow a')",'保存回项目库');

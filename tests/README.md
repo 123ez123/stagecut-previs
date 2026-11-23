@@ -21,3 +21,7 @@ python3 tests/test_project_store.py
 python3 -m unittest discover -s tests -p test_rider_binding.py
 python3 -m unittest discover -s 程序/tests -p 'test_*.py'
 ```
+
+## 分镜卡与对白回归
+
+浏览器检查还会在非零播放帧切换两种序列视图，在指定接缝插镜并撤销，核对其余镜头顺序和对白轨折叠状态。点击波形后会检查对白属性独占右栏，再修改轨道并保存重开。
