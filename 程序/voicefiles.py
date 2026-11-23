@@ -19,10 +19,14 @@ def dialogue_events(project):
             head=line.get('trimHead',0)
             tail=line.get('trimTail',0)
             start=line.get('timelineFrame',offset+line.get('frame',0))
-            if any(type(n) is not int or n<0 for n in (head,tail,start)) or head+tail>=full or not -48<=float(line.get('gainDb',0))<=12:
+            if type(start) is not int or any(type(n) is not int or n<0 for n in (head,tail)) or head+tail>=full or not -48<=float(line.get('gainDb',0))<=12:
                 raise ValueError('对白的入点、裁剪或音量无效：'+line['text'][:28])
             # 工程缩短后保留源录音和原始绝对位置，播放和 XML 同时以当前画面结尾为界。
             end=min(duration,start+full-head-tail)
+            # 锚定后镜的提前对白可能在删镜后越过零帧。只裁掉片头外的采样，保留工程中的原始偏移。
+            if start<0:
+                head+=-start
+                start=0
             if end>start:
                 events.append(dict(i=i,j=j,line=line,head=head,full=full,start=start,end=end,
                                    track=line.get('track') or line['speaker'],file=filename(i,j,line)))

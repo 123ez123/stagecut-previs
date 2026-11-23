@@ -1,4 +1,4 @@
-import {span,volume,sourceFrames,dialogueEvents} from './audio-timeline.js';
+import {span,volume,sourceFrames,dialogueEvents,moveDialogue,setDialoguePinned} from './audio-timeline.js';
 export {span,volume};
 const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
 const clamp=(n,min,max)=>Math.max(min,Math.min(Math.max(min,max),n));
@@ -30,6 +30,7 @@ async function drawWave(canvas,line,decode){
 let selection=null,lastProject=null, waveObserver=null,expandedTiming=null;
 export function clearVoiceSelection(){
  selection=null;
+ document.querySelector('#rail .voiceAnchor')?.classList.remove('voiceAnchor');
  const panel=document.getElementById('voiceEditPanel');
  if(panel)panel.hidden=true;
  document.querySelector('#voiceTrack .mixClip.selected')?.classList.remove('selected');
@@ -45,9 +46,9 @@ export function ensembleTrack(host,project,{edit,decode,preview,stop,seek,frame,
  },{root:scroller,rootMargin:'96px'});
  const cuts=[0];for(const s of project.shots)cuts.push(cuts.at(-1)+s.frames);
  if(lastProject!==project){selection=expandedTiming=null;lastProject=project;}
- const setPosition=(e,at)=>{if(Number.isInteger(e.line.timelineFrame)||at<e.offset||at+e.frames>e.offset+e.shot.frames)e.line.timelineFrame=at;else{e.line.frame=at-e.offset;e.line.manualFrame=true;}};
  const commit=fn=>edit(fn,{visual:false,retime:false});
  function editor(){
+  document.querySelector('#rail .voiceAnchor')?.classList.remove('voiceAnchor');
   controls.replaceChildren();const e=entries.find(e=>e.line===selection);controls.hidden=!e;if(!e)return;
   const {line}=e;
   const top=el('div',undefined,'voiceTop'),caption=el('h3','对白'),close=el('button','×');
@@ -70,15 +71,28 @@ export function ensembleTrack(host,project,{edit,decode,preview,stop,seek,frame,
   const label=el('label','轨道'),which=el('select');which.setAttribute('aria-label','对白轨道');
   for(const name of tracks)which.add(new Option(name,name,name===e.track,name===e.track));which.onchange=()=>commit(()=>line.track=which.value);label.append(which);basic.append(label);
   if(line.clip)field(basic,'音量 · dB','gainDb',line.gainDb||0,-48,12,v=>line.gainDb=v);
-  field(timing,'时间线入点 · 帧','frame',e.start,0,Math.max(0,total-e.frames),v=>setPosition(e,v));
+  field(timing,'时间线入点 · 帧','frame',e.start,0,Math.max(0,total-e.frames),v=>moveDialogue(e,v));
   if(line.clip){
-   field(timing,'句首裁剪 · 帧','trimHead',e.head,Math.max(0,e.head-e.start),sourceFrames(line)-e.tail-1,v=>{setPosition(e,e.start+v-e.head);line.trimHead=v;});
+   field(timing,'句首裁剪 · 帧','trimHead',e.head,Math.max(0,e.head-e.start),sourceFrames(line)-e.tail-1,v=>{moveDialogue(e,e.start+v-e.head);line.trimHead=v;});
    field(timing,'句尾裁剪 · 帧','trimTail',e.tail,Math.max(0,sourceFrames(line)-e.head-total+e.start),sourceFrames(line)-e.head-1,v=>line.trimTail=v);
   }
-  const linked=!Number.isInteger(line.timelineFrame),link=btn(timing,linked?'跟随原镜头':'固定在时间线','切换随镜移动或固定在时间线',()=>commit(()=>{
-   if(linked)line.timelineFrame=e.start;
-   else{line.frame=e.start-e.offset;line.manualFrame=true;delete line.timelineFrame;}
-  }));link.disabled=!linked&&(e.start<e.offset||e.end>e.offset+e.shot.frames);
+  const pinned=Number.isInteger(line.timelineFrame);
+  const link=btn(timing,pinned?'固定在时间线':'跟随原镜头',pinned?'改为跟随原镜头':'将此句固定在时间线',()=>commit(()=>setDialoguePinned(e,!pinned)));
+  link.setAttribute('aria-pressed',String(pinned));
+  if(pinned&&!line.audioPin){
+   // 旧版把手拖与主动固定都记为绝对帧，只有由用户选择才改用随镜偏移。
+   const legacy=entries.filter(v=>Number.isInteger(v.line.timelineFrame)&&!v.line.audioPin);
+   const note=el('small','旧版入点，已保留原位置。');timing.append(note);
+   if(legacy.length>1)btn(timing,'旧版对白全部随镜','将 '+legacy.length+' 句旧版绝对入点转为跟随各自原镜头',()=>commit(()=>{
+    for(const item of legacy)setDialoguePinned(item,false);
+   }));
+  }
+  if(!pinned){
+   const card=document.querySelector('#rail .clip[data-i="'+e.key.split('.')[0]+'"]');
+   card?.classList.add('voiceAnchor');
+   top.after(el('small','跟随 '+e.shot.id+' · '+e.shot.name,'voiceAnchorName'));
+  }
+
 
  }
  const tickStep=[1,6,12,24,48,120,240,600,1440,2880,7200].find(n=>n*scale>=58 && total/n<2000)||Math.ceil(total/1200);
@@ -137,8 +151,8 @@ export function ensembleTrack(host,project,{edit,decode,preview,stop,seek,frame,
     if(cancel)return;
     if(!drag){select();return;}
     selection=e.line;onSelect?.();commit(()=>{
-     if(kind==='move'){line.timelineFrame=state.start;line.track=state.track;}
-     else{setPosition(e,state.start);line.trimHead=state.h;line.trimTail=state.t;}
+     if(kind==='move'){moveDialogue(e,state.start);line.track=state.track;}
+     else{moveDialogue(e,state.start);line.trimHead=state.h;line.trimTail=state.t;}
     });
    };
    clip.onpointerup=()=>finish(false);clip.onpointercancel=()=>finish(true);

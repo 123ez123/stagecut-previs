@@ -6,6 +6,22 @@ export function span(line){
  const tail=Math.max(0,Math.min(full-head-1,line.trimTail||0));
  return {head,tail,frames:Math.max(0,full-head-tail)};
 }
+// 相对帧可为负数：例如下一镜的对白提前五帧开口，仍锚定在下一镜。
+export function moveDialogue(entry,absoluteFrame){
+ const {line,offset}=entry;
+ if(Number.isInteger(line.timelineFrame)){line.timelineFrame=absoluteFrame;return;}
+ line.frame=absoluteFrame-offset;
+ line.manualFrame=true;
+}
+export function setDialoguePinned(entry,pinned){
+ const {line,offset,start}=entry;
+ if(pinned){
+  line.timelineFrame=start;line.audioPin=true;
+ }else{
+  line.frame=start-offset;line.manualFrame=true;
+  delete line.timelineFrame;delete line.audioPin;
+ }
+}
 export function dialogueEvents(project){
  const events=[];let offset=0;
  for(const [i,shot] of project.shots.entries()){
@@ -26,7 +42,7 @@ export function dialogueWindow(project,from,to){
   const first=Math.max(from,e.start),last=Math.min(to,e.end);
   if(first>=last)continue;
   const line={...e.line,frame:first-from,trimHead:e.head+first-e.start,trimTail:e.tail+e.end-last};
-  delete line.timelineFrame;if(e.start<from||e.end>to)line.throughCut=true;
+  delete line.timelineFrame;delete line.audioPin;if(e.start<from||e.end>to)line.throughCut=true;
   result.push(line);
  }
  return result;

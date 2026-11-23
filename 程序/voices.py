@@ -19,7 +19,7 @@ def speak(text,voice,wpm,cache,ffmpeg):
     if len(raw)<1000 or not any(raw):raise ValueError('引擎没有返回可播放的参考音。')
     return dict(clip=base64.b64encode(dest.read_bytes()).decode(),samples=len(raw)//2,voice=voice,wpm=wpm)
 def voice_shot(s,roles,cache,ffmpeg):
-    cursor=0
+    cursor=0;required=0
     for line in s.get('dialogue',[]):
         name=line['speaker'];idx=next((i for i,r in enumerate(roles) if r['name']==name),0)
         voice=['cmn','cmn+f3','cmn+m2','cmn+f2'][idx%4]
@@ -34,10 +34,12 @@ def voice_shot(s,roles,cache,ffmpeg):
             if not line.get('manualFrame'):
                 line['frame']=cursor+round(24*max(0,min(30,line.get('pause',.1))))
             cursor=max(cursor,line.get('frame',0)+math.ceil(line['samples']*24/RATE))
+            if not line.get('manualFrame') and not line.get('throughCut'):
+                required=max(required,cursor+4)
         full=math.ceil(line['samples']/SPF)
         line['trimHead']=min(max(0,line.get('trimHead',0)),full-1)
         line['trimTail']=min(max(0,line.get('trimTail',0)),full-1-line['trimHead'])
-    if cursor:s['frames']=max(s['frames'],cursor+4)
+    if required:s['frames']=max(s['frames'],required)
     return s
 def audio_tracks(p,folder,names,ffmpeg):
     """播放器与导出共用同一套场次音效，按真实帧号混入原始对白。"""
