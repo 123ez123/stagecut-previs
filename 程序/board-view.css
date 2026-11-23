@@ -31,3 +31,9 @@
  #stagePage .timeline #boardScroller #rail .clip { width: 70px !important; }
  #stagePage .timeline #boardScroller #rail .clip img { height: 38px; }
 }
+
+#stagePage .railTitle #returnToShot{min-height:22px;padding:1px 6px;background:transparent;color:var(--lime);border:0;font-size:11px;white-space:nowrap}
+#stagePage .railTitle #returnToShot:is(:hover,:focus-visible){background:var(--surface);text-decoration:underline}
+#stagePage .railTitle [hidden]{display:none}
+#boardRange{font-variant-numeric:tabular-nums;white-space:nowrap}
+#rail .clip img:not([src]){visibility:hidden}

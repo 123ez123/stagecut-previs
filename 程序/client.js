@@ -47,6 +47,7 @@ import {defaultCue,writeCue} from './posebeats.js';
 import {scanClearance} from './clearance.js';
 let p,stage,thumbStage,token,idx=0,frame=0,playing=false,tab='quick',page='stage',key=0,who,mode='navigate',busy=false,rev=0,issues=null,history=[],future=[],autoTimer,autosave=Promise.resolve(),thumbToken=0,thumbs=new Map(),lastOut='',abortExport=false,gesture=null,selectedAsset=null;
 const shot=()=>p.shots[idx],role=()=>p.roles.find(r=>r.id===who)||p.roles[0],set=()=>p.sets.find(x=>x.id===shot().scene);
+let browsingDuringPlayback=false,queueSequenceView;
 let mapOn=false,drawMap=null,muted=false,singleStop=null;
 const player=new MixPlayer(status);let playSerial=0;
 const actor=()=>shot().actions.find(a=>a.actor===who)||shot().actions[0];
@@ -148,10 +149,10 @@ function draw(){
  if(mapOn)drawMap?.();
  $('shotCode').textContent=s.id;$('shotTitle').textContent=s.name;$('shotMeta').textContent=set().name+'  ·  '+s.lens+'  ·  '+s.move;
 }
-function pause(){playing=false;playSerial++;singleStop=null;player.stop();$('soundMeter').style.setProperty('--level','0%');const play=$('play');if(play)play.textContent='▶';}
-function locate(n,refresh=true){let i=0;n=Math.max(0,Math.min(n,sum()-1));while(i<p.shots.length-1&&n>=p.shots[i].frames)n-=p.shots[i++].frames;const changed=i!==idx;idx=i;frame=n;if(changed){who=shot().focus;key=0;activeCard();revealClip();if(refresh)inspector();}draw();}
+function pause(){if(playing)scheduleThumbs();playing=false;playSerial++;singleStop=null;player.stop();$('soundMeter').style.setProperty('--level','0%');const play=$('play');if(play)play.textContent='▶';}
+function locate(n,refresh=true){let i=0;n=Math.max(0,Math.min(n,sum()-1));while(i<p.shots.length-1&&n>=p.shots[i].frames)n-=p.shots[i++].frames;const changed=i!==idx;idx=i;frame=n;if(changed){who=shot().focus;key=0;activeCard();if(!playing||!browsingDuringPlayback)revealClip();if(refresh)inspector();}draw();}
 function run(serial){if(!playing||serial!==playSerial)return;player.pump();const n=player.frame();if(n%2===0){const rms=player.level();$('soundMeter').style.setProperty('--level',(rms>.001?Math.max(0,Math.min(100,100+42*Math.log10(rms))):0)+'%');}if(singleStop!==null&&n>singleStop){locate(singleStop);pause();return;}if(n>=sum()){locate(sum()-1);pause();return;}locate(n);requestAnimationFrame(()=>run(serial));}
-async function play(single=false){if(busy)return;if(playing){pause();return;}if(mapOn){setMap(false);inspector();}const serial=++playSerial;setMode('navigate');let n=before(idx)+frame;if(n===sum()-1&&!single)n=0;
+async function play(single=false){if(busy)return;if(playing){pause();return;}if(mapOn){setMap(false);inspector();}browsingDuringPlayback=false;const serial=++playSerial;setMode('navigate');let n=before(idx)+frame;if(n===sum()-1&&!single)n=0;
  singleStop=single===true?before(idx)+shot().frames-1:Number.isInteger(single)?Math.min(sum()-1,single):null;playing=true;$('play').textContent='Ⅱ';
  try{const ready=await player.start(p,n,(singleStop??(sum()-1))+1);if(serial!==playSerial||!ready)return;run(serial);}
  catch(e){if(serial===playSerial){pause();status('声音启动失败，点击播放重试。'+e.message);}}
@@ -209,7 +210,7 @@ function shotIndex(){
  if(!rows.childElementCount)rows.textContent='没有匹配的镜头';
  rows.scrollTop=scroll;indexSelection();
 }
-function activeCard(){indexSelection();clipTools();[...$('rail').querySelectorAll('.clip')].forEach((c,i)=>c.classList.toggle('active',i===idx));}
+function activeCard(){queueSequenceView?.();indexSelection();clipTools();[...$('rail').querySelectorAll('.clip')].forEach((c,i)=>c.classList.toggle('active',i===idx));}
 let twinView;
 function setMode(v){mode=v;stage.userOrbit=v==='orbit';stage.orbit.enabled=v==='orbit';
  if(v==='orbit' && $('compactSettings').offsetWidth && $('stagePage').classList.contains('mobileEditing'))$('compactSettings').click();
@@ -227,7 +228,9 @@ function timelineScale(){
  return Math.max(fit,Number($('timelineZoom').value)||fit);
 }
 function rail(){
- const r=$('rail'),scroller=$('cutScroller'),scroll=scroller.scrollLeft;r.replaceChildren();
+ const r=$('rail'),scroller=$('cutScroller'),scroll=scroller.scrollLeft;
+ const board=$('boardScroller'),boardScroll=board.scrollLeft;
+ r.replaceChildren();
  const total=sum();
  pixelsPerFrame=timelineScale();
  $('sequenceSheet').style.setProperty('--film-width',(total*pixelsPerFrame)+'px');
@@ -257,7 +260,7 @@ function rail(){
    };r.append(c);
  });gap(p.shots.length);
  ensembleTrack($('voiceTrack'),p,{edit,onSelect:()=>{setMode('navigate');if($('compactSettings').offsetWidth&&!$('stagePage').classList.contains('mobileEditing'))$('compactSettings').click();},decode:clip=>player.decode(clip),preview:line=>{pause();return player.preview(line);},stop:pause,seek:f=>{pause();locate(f);},frame:()=>before(idx)+frame,scale:pixelsPerFrame,snap:()=>$('audioSnap').getAttribute('aria-pressed')==='true',status});
- scroller.scrollLeft=scroll;shotIndex();activeCard();scheduleThumbs();
+ scroller.scrollLeft=scroll;if(!board.hidden)board.scrollLeft=boardScroll;shotIndex();activeCard();scheduleThumbs();
 }
 function scheduleThumbs(){
  const serial=++thumbToken;
@@ -335,6 +338,16 @@ function directorSheet(){
   }
   rev++;saveSoon();if(k==='purpose')input.closest('details').querySelector('summary b').textContent=val;});
 }
+let showHandoffs=false;
+function performedShotCard(s,i){
+ const tags=[s.scale||s.lens,s.angle,s.rhythm?.phase||s.tempo,s.support].filter(Boolean);
+ const main=s.cut||s.source||s.intent||'',acting=s.rhythm?s.rhythm.signal+' → '+s.rhythm.carry:s.intent;
+ const detail=[];
+ if(s.emotion)detail.push(s.emotion.owner+' · '+s.emotion.after+' · '+s.emotion.view);
+ if(acting&&acting!==main&&acting!==s.name)detail.push(acting);
+ if(s.entry||s.exit)detail.push([s.entry&&'入镜 · '+s.entry,s.exit&&'出镜 · '+s.exit].filter(Boolean).join('　'));
+ return '<button class="breakcard" data-goto="'+i+'" title="打开这一个镜头"><b>'+esc(s.id+' · '+s.name)+'</b><small>'+esc([...new Set(tags)].join(' / '))+'</small>'+(main?'<p>'+esc(main)+'</p>':'')+'<span class="shotHandoff">'+detail.map(t=>'<span>'+esc(t)+'</span>').join('')+'</span></button>';
+}
 function breakdown(){
  directorSheet();
  if(awaitingRehearsal()){$('breakdown').replaceChildren();return;}
@@ -342,8 +355,11 @@ function breakdown(){
  const overview=beats.length?'<details class="beatOverview"><summary>场次节拍 · '+beats.length+' 段</summary>'+beats.map((b,i)=>'<p><b>'+esc((i+1)+' · '+(b.emotion?.owner||'全场')+' · '+b.change)+'</b>　'+esc(Math.round(b.targetSeconds||0)+' 秒')+'<br>'+esc(b.evidence+' → '+b.decision)+'<br><small>接到下段　'+esc(b.handoff)+'</small></p>').join('')+'</details>':'';
  const timing=p.initialTiming,seconds=frames=>Number((frames/24).toFixed(2));
  const timingInfo=timing?.rows?.length?'<details class="beatOverview"><summary>初排时长 · '+seconds(timing.planned)+' → '+seconds(timing.actual)+' 秒</summary><p>走位、转向和对白需要的实际时间超过了导演单预留时间。</p>'+timing.rows.map(r=>'<p>'+esc(r.id)+'　'+seconds(r.from)+' → '+seconds(r.to)+' 秒</p>').join('')+'</details>':'';
- $('breakdown').innerHTML=timingInfo+overview+'<details class="performedList" '+(p.planDraft?.outline?.cards?.length?'':'open')+'><summary>已排演镜头 · '+p.shots.length+'</summary>'+p.shots.map((s,i)=>'<button class="breakcard" data-goto="'+i+'"><b>'+esc(s.id+' · '+s.name)+'</b><small>'+esc([s.scale||s.lens,s.angle,s.rhythm?.phase||s.tempo,s.support].filter(Boolean).join(' / '))+'</small><p>'+esc(s.cut||s.source)+'</p>'+(s.emotion?'<small>'+esc(s.emotion.owner+' · '+s.emotion.after+' · '+s.emotion.view)+'</small>':'')+'<p>'+esc(s.rhythm?s.rhythm.signal+' → '+s.rhythm.carry:s.intent)+'</p><p>入 · '+esc(s.entry)+'　出 · '+esc(s.exit)+'</p></button>').join('')+'</details>';
- $('breakdown').querySelectorAll('button').forEach(b=>b.onclick=()=>choose(+b.dataset.goto,true));
+ const list=$('breakdown');
+ list.innerHTML=timingInfo+overview+'<details class="performedList" '+(p.planDraft?.outline?.cards?.length?'':'open')+'><summary>已排演镜头 · '+p.shots.length+'</summary><label class="handoffToggle"><input type="checkbox" id="showHandoffs" '+(showHandoffs?'checked':'')+'>显示衔接细节</label>'+p.shots.map(performedShotCard).join('')+'</details>';
+ list.classList.toggle('withHandoffs',showHandoffs);
+ $('showHandoffs').onchange=e=>{showHandoffs=e.target.checked;list.classList.toggle('withHandoffs',showHandoffs);};
+ list.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>choose(+b.dataset.goto,true));
 }
 const openPerformances=new WeakSet();
 const referenceVoices={auto:'MiniMax · 自动选角', 'local-auto':'本机 · 自动选择',tingting:'婷婷 · 普通话',eddy:'Eddy · 普通话',grandpa:'Grandpa · 老年男声',espeak:'eSpeak · 离线参考音'};
@@ -1371,7 +1387,7 @@ function wire(){
  $('reviewScript').onclick=()=>{showPage('script');$('scriptInput').focus();};
  $('reviewFilter').onclick=e=>{const btn=e.target.closest('[data-scope]');if(btn){reviewScope=btn.dataset.scope;review();}};
  $('backToFinding').onclick=returnToReview;
- initWorkspaceLayout();initBoardView({reveal:revealClip,scheduleThumbs});
+ initWorkspaceLayout();queueSequenceView=initBoardView({reveal:revealClip,scheduleThumbs,timeX:(i,t)=>(before(i)+p.shots[i].frames*t)*pixelsPerFrame,onBrowse:()=>{if(playing)browsingDuringPlayback=true;},onFollow:()=>{browsingDuringPlayback=false;}});
  if(inEpisode){
   $('localRulesLabel').textContent='本集补充设定';
   const opener=$('scriptProjectRules');opener.hidden=false;
@@ -1520,7 +1536,7 @@ function wire(){
    edit(()=>{set().assets.push(a);selectedAsset=a.id;});await stage.ready;draw();status('已加入场景，所有使用该场地的镜头都会引用它。');
   }catch(e){status('资产读取失败：'+e.message);}
  };
- $('help').onclick=()=>dialog('使用工作台','<p><b>排镜</b>　拖分隔线调整空间，双击还原。选择镜头，在「拍谁」选人物或车轮，点「拖机位」后直接拖预览画面。</p><p><b>剪辑</b>　在「分镜卡」点两镜之间的加号插镜。在「时间线」拖波形中间移动对白，拖两端裁剪。点对白可调音量和轨道。</p><p><b>审片</b>　点「开始检查」，从待处理项连看剪点或修改本镜，再点「返回审片」。</p><p class="hint">空格播放，左右键切镜，⌘Z 撤销。工程菜单里可另存文件。</p>');
+ $('help').onclick=()=>dialog('使用工作台','<p><b>排镜</b>　拖分隔线调整空间，双击还原。选择镜头，在「拍谁」选人物或车轮，点「拖机位」后直接拖预览画面。</p><p><b>剪辑</b>　在镜头卡或时间尺上滚动鼠标滚轮可前后浏览，点卡间加号插镜。在「时间线」拖波形中间移动对白，拖两端裁剪。点对白可调音量和轨道。</p><p><b>审片</b>　点「开始检查」，从待处理项连看剪点或修改本镜，再点「返回审片」。</p><p class="hint">空格播放，左右键切镜，⌘Z 撤销。工程菜单里可另存文件。</p>');
  const canvas=stage.r.domElement;
  let orbitStart=null;
  function rememberOrbit(){orbitStart={key:clone(shot().cameras[key]),view:stage.cameraData()};}
@@ -1546,7 +1562,7 @@ function wire(){
    arr[0]=g.base[0]+Math.cos(angle)*dx+Math.sin(angle)*dz;arr[1]=g.base[1]-Math.sin(angle)*dx+Math.cos(angle)*dz;draw();
  }
  canvas.addEventListener('pointermove',move);window.addEventListener('pointerup',e=>{if(!gesture)return;if(gesture.mode==='actor')move(e);gesture=null;modified();redraw();});
- document.addEventListener('keydown',e=>{if(e.defaultPrevented||busy||$('dialog').open||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
+ document.addEventListener('keydown',e=>{if(e.defaultPrevented||busy||document.querySelector('dialog[open]')||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
   if(e.code==='Space'&&e.target.closest('button,summary,[role=button]'))return;
   if(e.key==='Escape'&&mode!=='navigate'){setMode('navigate');inspector();return;}
   if(page==='stage'&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='d'){e.preventDefault();copyClip();return;}

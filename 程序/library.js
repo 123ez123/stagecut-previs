@@ -28,20 +28,41 @@ export function projectRulesForm(box,meta,save,close){
   const label=element('label',title),input=element('textarea');
   input.rows=3;input.name=key;input.autocomplete='off';input.value=meta[key]||'';fields[key]=input;label.append(input);box.append(label);
  }
+ const host=box.closest('dialog'),dismiss=host?.querySelector('#dismiss');
  const error=element('p');error.setAttribute('role','alert');
+ const leave=element('div',undefined,'rulesLeave');leave.hidden=true;
+ const changed=()=>Object.entries(fields).some(([key,input])=>input.value.trim()!==(meta[key]||''));
+ let lastField=fields.world;
+ const keep=action('继续编辑',()=>{leave.hidden=true;lastField.focus();});keep.id='rulesKeep';
+ const discard=action('放弃修改',close);discard.id='rulesDiscard';
+ leave.append(element('span','项目设定尚未保存'),keep,discard);
+ // 两个入口共用这张表。只在内容真的改变时拦截关闭，保留用户正在写的位置。
+ const guard=new AbortController(),opts={signal:guard.signal};
+ for(const input of Object.values(fields))input.addEventListener('focus',()=>lastField=input,opts);
+ function confirmLeave(event){
+  if(!changed())return;
+  event.preventDefault();event.stopImmediatePropagation();
+  if(submit.disabled)return;
+  leave.hidden=false;keep.focus();
+ }
+ host?.addEventListener('cancel',confirmLeave,opts);
+ dismiss?.addEventListener('click',confirmLeave,{...opts,capture:true});
+ const warn=e=>{if(changed()){e.preventDefault();e.returnValue='';}};
+ window.addEventListener('beforeunload',warn,opts);
+ host?.addEventListener('close',()=>guard.abort(),{once:true});
  const submit=action('保存',async()=>{
   if(submit.disabled)return;const values=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value.trim()]));
   if(Object.keys(values).every(key=>values[key]===(meta[key]||''))){close();return;}
   submit.disabled=true;submit.textContent='保存中…';
   Object.values(fields).forEach(input=>input.readOnly=true);
-  const host=box.closest('dialog'),dismiss=host?.querySelector('#dismiss');
+  leave.hidden=true;
   const preventClose=e=>e.preventDefault();
   host?.addEventListener('cancel',preventClose);if(dismiss)dismiss.disabled=true;
   try{await save(values);if(submit.isConnected)close();}
   catch(e){error.textContent=e.message;}
   finally{host?.removeEventListener('cancel',preventClose);if(dismiss)dismiss.disabled=false;submit.disabled=false;submit.textContent='保存';Object.values(fields).forEach(input=>input.readOnly=false);}
  });
- box.append(error,submit);
+ box.append(error,submit,leave);
 }
 export async function openLibrary(api,openSettings){
  const sheet=element('style');sheet.textContent=libraryCSS;document.head.append(sheet);

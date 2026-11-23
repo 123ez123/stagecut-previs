@@ -181,6 +181,12 @@ async function run(){
   };
   await click('.createTile');await nameDialog('回归样本');await until("!!document.querySelector('.projectBible')");
   assert.equal(await evaluate("document.querySelectorAll('.episodeRow').length"),0);
+  await click('.projectBible');await click('#dlgBody [name=world]');await send('Input.insertText',{text:'待确认的设定'});
+  for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until("document.getElementById('dialog').open && document.activeElement.id==='rulesKeep'",'关闭前保护项目设定');
+  await click('#rulesKeep');assert.equal(await evaluate("document.activeElement.value"),'待确认的设定');
+  await click('#dismiss');await click('#rulesDiscard');await until("!document.getElementById('dialog').open");
+  await click('.projectBible');assert.equal(await evaluate("document.querySelector('#dlgBody [name=world]').value"),'');await click('#dismiss');
   await click('.libTop .brandHome');await until("location.search==='' && !!document.querySelector('.tileOpen')",'项目文件夹点击品牌回首页');
   await click('.libBar input[type=search]');await send('Input.insertText',{text:'无此工程'});
   await until("!!document.querySelector('.libEmpty .clearProjectFilters') && location.search.includes('q=')");
@@ -255,6 +261,31 @@ async function run(){
   const before=await evaluate("document.getElementById('time').textContent");
   await click('[data-sequence-view="board"]');
   assert.equal(await evaluate("document.getElementById('time').textContent"),before);
+  // 小窗口里的 7 张等宽卡足以溢出。真滚轮须横移到末端，同时保持播放帧和工程数据。
+  await send('Emulation.setDeviceMetricsOverride',{width:800,height:850,deviceScaleFactor:1,mobile:false});
+  const selectedShot=await evaluate('stagecut.current');
+  async function wheelBrowse(viewport,target){
+    const point=await evaluate(`(()=>{const r=document.querySelector('${target}').getBoundingClientRect(),box=document.querySelector('${viewport}').getBoundingClientRect();return {x:box.left+box.width/2,y:r.top+r.height/2};})()`);
+    const pos=`document.querySelector('${viewport}')`;
+    await until(pos+'.scrollWidth>'+pos+'.clientWidth+10','存在后段镜头');
+    await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:8000,...point});
+    await until(`Math.abs(${pos}.scrollWidth-${pos}.clientWidth-${pos}.scrollLeft)<2`,'滚轮到末尾');
+    await until("!document.querySelector('#returnToShot').hidden",'可回到播放头');
+    assert.equal(await evaluate('stagecut.current'),selectedShot);
+    assert.equal(await evaluate("document.querySelector('#time').textContent"),before);
+    await click('#returnToShot');await until("document.querySelector('#returnToShot').hidden",'浏览后回当前镜');
+    await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:-8000,...point});
+    await until(pos+'.scrollLeft<1','反向滚轮到开头');
+  }
+  await wheelBrowse('#boardScroller','#boardScroller');
+  await click('[data-sequence-view="timeline"]');
+  await evaluate("const z=document.querySelector('#timelineZoom');z.value='9.6';z.dispatchEvent(new Event('change'));");
+  await wheelBrowse('#cutScroller','#cutScroller #editRuler');
+  await evaluate("document.querySelector('#timelineZoom').value='2.4';document.querySelector('#timelineZoom').dispatchEvent(new Event('change'));");
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+  await click('[data-sequence-view="board"]');
+  assert.deepEqual(await evaluate('stagecut.project.shots.map(s=>s.id)'),original);
+  console.log('通过：两种视图滚轮可到末尾、回当前镜、反向回到片头，选镜和播放帧保持。');
   await click('#boardScroller .between[aria-label="在第 2 个位置插镜"]');
   const inserted=await evaluate('stagecut.project.shots.map(s=>s.id)');
   assert.equal(inserted.length,original.length+1);
