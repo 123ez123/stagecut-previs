@@ -351,7 +351,15 @@ function poseEditor(host,a){
  $('peakPose').onclick=()=>{pause();frame=Math.min(shot().frames-1,Math.max(0,c.signal+c.delay+c.attack));draw();};
  $('delPose').onclick=()=>edit(()=>writeCue(p,shot(),a,c,{},true));
 }
-function bind(id,fn,event='onchange'){const input=$(id);if(input)input[event]=()=>fn(input.value,input);}
+function bind(id,fn,event='onchange'){
+ const input=$(id);if(!input)return;
+ input[event]=()=>{
+  const hasKeyboardFocus=input.tagName==='SELECT'&&document.activeElement===input;
+  fn(input.value,input);
+  // 属性重绘会创建新的下拉框。键盘逐项选择时仍应停留在同一个控件。
+  if(hasKeyboardFocus&&!input.isConnected&&document.activeElement===document.body)$(id)?.focus({preventScroll:true});
+ };
+}
 let blockId=null;
 let objectGroup='role',objectIndex=0;
 const fixedSize=v=>Math.min(30,Math.max(.02,Number(v)||1));
