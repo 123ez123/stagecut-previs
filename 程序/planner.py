@@ -422,7 +422,8 @@ def revised_card(project,neighbors,current,raw,out,instruction,names):
     if not prior.get('source'):
         # 用户可以明确追加原剧本没有的镜头，其原话同样能作为该镜的来源。
         card['source']=resolve_source(card['source'],script+'\n'+instruction,'单镜导演卡')
-    if (card['view']=='眼睛所见')!=(card['framing']=='POV') or card['view']=='眼睛所见' and card['owner'] not in names.values():
+    present={names[a['actor']] for a in out['actions']}
+    if (card['view']=='眼睛所见')!=(card['framing']=='POV') or card['view']=='眼睛所见' and card['owner'] not in present:
         raise ValueError('单镜主观视角需要在场角色和 POV 构图')
     same=[n for n in (current,*neighbors) if n and n['scene']==out['scene']]
     local_beats=[(n.get('directorCard') or {}).get('beat') or n.get('beat') for n in same]
