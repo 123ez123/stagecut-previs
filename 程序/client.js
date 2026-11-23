@@ -1,3 +1,4 @@
+import {saveRecoveryDecision} from './save-recovery.js';
 import {scriptWorkflow,handleFlowShortcut} from './script-workflow.js';
 import {createSceneReferences,sceneReferenceSummary} from './scene-reference.js';
 import {runMeter,taskMarkup,pollTask,renderTaskTiming} from './task-progress.js';
@@ -122,21 +123,60 @@ async function api(route,data,signal){
    token=info.token;opts.headers['X-Studio-Token']=token;response=await fetch('/api/'+route,opts);
   }
  }
- const j=await response.json();if(!response.ok)throw Error(j.error||'本机服务请求失败');
+ const j=await response.json();if(!response.ok)throw Object.assign(Error(j.error||'本机服务请求失败'),{httpStatus:response.status});
  if(isDraft){draftRevision=response.headers.get('X-Draft-Revision');if(data!==undefined&&j.copy)sessionStorage.setItem('draft-copy-'+route,j.copy);}
  return j;
 }
 function snapshot(){history.push({p:clone(p),idx,frame});if(history.length>24)history.shift();future=[];}
 function restore(stack,dest){if(!stack.length||busy)return;pause();dest.push({p:clone(p),idx,frame});const prev=stack.pop();p=prev.p;idx=prev.idx;frame=prev.frame;who=shot().focus;modified(true,false);redraw();}
+let saveProblem=null;
+function showSaveProblem(text,recovery=true){
+ $('saved').textContent='保存待确认';
+ $('saveRecovery').hidden=false;$('saveRecoveryText').textContent=text;
+ $('verifySave').hidden=!inEpisode||!recovery;
+}
+function clearSaveProblem(){
+ saveProblem=null;$('saveRecovery').hidden=true;
+}
+async function verifySave(){
+ if(!saveProblem||!inEpisode)return;
+ const button=$('verifySave');button.disabled=true;button.textContent='正在核对…';
+ try{
+  const item=saveProblem;
+  const latest=await api('library',{op:'read',project:projectId,episode:episodeId},AbortSignal.timeout(8000));
+  const decision=saveRecoveryDecision(item,latest,p);
+  if(decision==='conflict'||decision==='blocked'){
+   showSaveProblem('另一处可能已保存新版。为免覆盖，先下载本页草稿，再重新打开工程核对。',false);return;
+  }
+  draftRevision=latest.revision;
+  clearSaveProblem();
+  if(decision==='safe-retry'){await saveNow();}
+  else $('saved').textContent='已核对：草稿已保存';
+ }catch(error){
+  if(!saveProblem)throw error;
+  showSaveProblem('仍未能确认服务器保存。当前草稿在本页，可再核对或先下载。');
+ }finally{button.disabled=false;button.textContent='核对保存结果';}
+}
 function saveNow(){
  clearTimeout(autoTimer);const v=rev,payload=clone(p);
  // 串行保存；只有服务器确认写盘后，导演单与排演界面才显示保存成功。
- autosave=autosave.catch(()=>{}).then(()=>api('draft',payload)).then(result=>{
-  if(v===rev)$('saved').textContent=result.copy?'已保存并行副本':'已自动保存';
-  return result;
+ autosave=autosave.catch(()=>{}).then(async()=>{
+  if(saveProblem)throw Error('先核对上次保存结果，当前草稿仍在本页。');
+  const baseRevision=draftRevision;
+  if(v===rev)$('saved').textContent='正在保存…';
+  try{
+   const result=await api('draft',payload);
+   if(v===rev)$('saved').textContent=result.copy?'已保存并行副本':'已自动保存';
+   clearSaveProblem();return result;
+  }catch(error){
+   saveProblem={attempted:payload,baseRevision};
+   const conflict=error.httpStatus===409;
+   showSaveProblem(conflict?'工程版本已变化；请先核对内容，或下载本页草稿后重新打开。':'没有收到保存回执。先核对是否已经写入，不会直接再次覆盖。');
+   throw error;
+  }
  });return autosave;
 }
-function saveSoon(){clearTimeout(autoTimer);$('saved').textContent='有修改';
+function saveSoon(){clearTimeout(autoTimer);if(saveProblem)return;$('saved').textContent='有修改';
  autoTimer=setTimeout(()=>saveNow().catch(e=>status('自动保存失败：'+e.message)),550);
 }
 function modified(markStale=true,retime=true){productionReport=null;lastClearance=null;rememberCameras(p);$('clearRows').replaceChildren();const stretched=retime?conform(p):[];if(stretched.length)status(stretched.join('、')+' 已延长到可走完路线的最短镜长。');rev++;issues=null;if(markStale&&p.visualReview)p.visualReview.stale=true;thumbs.clear();saveSoon();}
@@ -1799,6 +1839,8 @@ function wire(){
  for(const id of ['scriptInput','rulesInput'])$(id).oninput=()=>{$('scriptInput').dataset.dirty='yes';p.scriptDraft=$('scriptInput').value;p.settingsDraft=$('rulesInput').value;detachChangedOutline();rev++;saveSoon();directorSheet();};
  $('planShots').onclick=()=>runOutline(inputForOutline());
  $('openPreparedShots').onclick=()=>showPage('stage');
+ $('verifySave').onclick=()=>void verifySave().catch(error=>status(error.message));
+ $('saveLocalDraft').onclick=()=>{download((p.title||'工程')+'-本页修改.json',p);status('已下载本页草稿。');};
  $('scriptPage').addEventListener('keydown',event=>{
   if(!event.target.matches('#scriptInput,#rulesInput'))return;
   handleFlowShortcut(event,$($('scriptPage').dataset.primaryAction));

@@ -115,3 +115,7 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
  #scriptPage .scriptWorkflow li small{display:none}
  #scriptPage .scriptActions .row>button{min-height:40px}
 }
+
+.saveRecovery{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:.55rem .8rem;margin-bottom:.6rem;border-radius:.55rem;border:1px solid var(--border);border-inline-start:3px solid var(--gold);background:var(--surface);color:var(--ink)}
+.saveRecovery .row{gap:.48rem;flex-wrap:wrap}
+.saveRecovery button{min-height:32px}
