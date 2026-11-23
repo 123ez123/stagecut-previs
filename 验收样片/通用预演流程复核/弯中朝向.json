@@ -1,0 +1,38 @@
+[
+  {
+    "shot": 7,
+    "role": "阿澈",
+    "maxDegrees": 0.3,
+    "meanDegrees": 0
+  },
+  {
+    "shot": 7,
+    "role": "南星",
+    "maxDegrees": 0.5,
+    "meanDegrees": 0
+  },
+  {
+    "shot": 8,
+    "role": "阿澈",
+    "maxDegrees": 0.3,
+    "meanDegrees": 0
+  },
+  {
+    "shot": 8,
+    "role": "南星",
+    "maxDegrees": 0.5,
+    "meanDegrees": 0
+  },
+  {
+    "shot": 9,
+    "role": "阿澈",
+    "maxDegrees": 0.3,
+    "meanDegrees": 0
+  },
+  {
+    "shot": 9,
+    "role": "南星",
+    "maxDegrees": 0.2,
+    "meanDegrees": 0
+  }
+]

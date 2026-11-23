@@ -1,0 +1,79 @@
+{
+  "id": "S-18fed9f4",
+  "name": "停稳后的车上毛巾",
+  "frames": 24,
+  "context": {
+    "previous": "S001",
+    "next": "S002",
+    "instruction": "在推车停稳后插一秒固定的毛巾细节镜。毛巾静静放在车上，所有人和车都保持上镜末的位置，到下一镜才开口。",
+    "reviseActing": true,
+    "reviseTiming": true
+  },
+  "card": {
+    "source": "在推车停稳后插一秒固定的毛巾细节镜。毛巾静静放在车上，所有人和车都保持上镜末的位置，到下一镜才开口。",
+    "purpose": "延续阿禾把布草车送到门框旁的建立节拍，让观众看清停稳时毛巾仍在车上。",
+    "knowledge": "观众已经知道毛巾随车到达，这一秒能看清毛巾在车上的位置。小北维持后镜起始的注意方向。",
+    "blocking": "阿禾和小推车沿用前镜终点。小北在前镜画外，本镜以其后镜起始坐标和朝向锁定位姿。车载毛巾沿用原有实体。",
+    "entry": "从前镜停车后的全景切入毛巾与车沿的细节。",
+    "cut": "保持同一画面24帧后切到小北的近景。",
+    "carry": "切入后镜时小北仍朝原方向，阿禾随后在后镜内叫“小北”。",
+    "alternative": "斜俯角可微调，以毛巾轮廓与车沿同时清晰为取景依据。",
+    "owner": "阿禾",
+    "view": "客观交代",
+    "framing": "ECU",
+    "beat": 1,
+    "alsoCovers": [],
+    "id": "D-S-18fed9f4",
+    "seconds": 1,
+    "previs": {
+      "checks": {
+        "physics": "两名角色、小推车和车载毛巾在整秒内的位移均为0米，移动用时均为0秒。以地面和固定门框为参照核对车位，并以车沿核对毛巾的位置。",
+        "camera": "走廊侧客观斜俯特写，16:9画幅。毛巾靠画面中央，近侧车沿留在下缘。瞄点高度以0.88米车高为摆位依据，白模中核对毛巾轮廓和承托面同时可读。",
+        "blocking": "阿禾保持在前镜终点，小推车保持在原点，小北固定在后镜起点。三者全镜原地停留，毛巾保持与车的相对位置。",
+        "occlusion": "两名角色和门框留在细节构图之外，近侧车沿保留可见，毛巾上缘和与车面接触的位置在首尾帧都能看清。",
+        "rhythm": "前镜的停车动作已经结束。本镜靠景别切换把注意力落到毛巾上，静留24帧，呼唤和小北的转头依次在下一镜发生。",
+        "pose": "阿禾躯干朝正Z且重心收稳。小北躯干维持负64度，头部相对躯干保持零偏角。两人双脚原地承重，头部和躯干保持首尾一致。"
+      },
+      "motions": [
+        {
+          "object": "阿禾",
+          "mode": "静止",
+          "startSeconds": 0,
+          "durationSeconds": 1,
+          "distanceM": 0,
+          "exceptionQuote": ""
+        },
+        {
+          "object": "小北",
+          "mode": "静止",
+          "startSeconds": 0,
+          "durationSeconds": 1,
+          "distanceM": 0,
+          "exceptionQuote": ""
+        },
+        {
+          "object": "小推车",
+          "mode": "静止",
+          "startSeconds": 0,
+          "durationSeconds": 1,
+          "distanceM": 0,
+          "exceptionQuote": ""
+        },
+        {
+          "object": "车载毛巾",
+          "mode": "静止",
+          "startSeconds": 0,
+          "durationSeconds": 1,
+          "distanceM": 0,
+          "exceptionQuote": ""
+        }
+      ]
+    }
+  },
+  "shots": [
+    "S001",
+    "S-18fed9f4",
+    "S002",
+    "S003"
+  ]
+}
