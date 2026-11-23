@@ -746,7 +746,7 @@ function inspector(){
    host.innerHTML='<h3>'+esc(scene.name)+'</h3>'+select('镜头所在场次','changeScene',p.sets.map(v=>opt(v.id,v.name,scene.id)).join(''))+button('newScene','＋ 新场次')+select('本场简模','kind',['gallery','court','empty'].map((v,i)=>opt(v,['拱廊','露台','空场地'][i],scene.kind)).join(''))+button('loadAsset','＋ 添加场景图 / GLB')+'<p class="hint">图片作为场景参考板。GLB 按模型原点放置，可调比例和位置。支持自包含、未压缩的 GLB。</p>'+(a?select('本场资产','assetChoice',assets.map(v=>opt(v.id,v.name,a.id)).join(''))+'<div class="trip">'+['x','y','z','scale','yaw'].map((k,i)=>field(['左右','高度','前后','缩放','旋转 °'][i],k,a[k],'number','step=".1"')).join('')+'</div>'+button('removeAsset','移除此资产'):'');
    const blocks=scene.blocks||[],block=blocks.find(v=>v.id===blockId)||blocks[0];
    const controls='<div class="sep"></div><h3>遮挡物</h3>'+button('addBlock','＋ 添加布景或道具');
-   host.insertAdjacentHTML('beforeend',controls+(block?select('本场遮挡物','blockChoice',blocks.map(v=>opt(v.id,v.name,block.id)).join(''))+field('名称','blockName',block.name)+'<details><summary>跨场共用尺寸</summary>'+field('同一物件填写同一名称','sharedSize',block.sharedSize||'')+'</details><div class="trip">'+[['w','宽（米）'],['h','高（米）'],['d','厚（米）'],['x','左右'],['y','底部高度'],['z','前后'],['yaw','旋转 °'],['scale','全场倍率']].map(([k,n])=>field(n,'block-'+k,block[k],'number','step=".1"')).join('')+'</div>'+button('removeBlock','移除此块'):''));
+   host.insertAdjacentHTML('beforeend',controls+(block?select('本场遮挡物','blockChoice',blocks.map(v=>opt(v.id,v.name,block.id)).join(''))+field('名称','blockName',block.name)+field('布景颜色','blockTint',block.color||'#98a59d','color')+'<details><summary>跨场共用尺寸</summary>'+field('同一物件填写同一名称','sharedSize',block.sharedSize||'')+'</details><div class="trip">'+[['w','宽（米）'],['h','高（米）'],['d','厚（米）'],['x','左右'],['y','底部高度'],['z','前后'],['yaw','旋转 °'],['scale','全场倍率']].map(([k,n])=>field(n,'block-'+k,block[k],'number','step=".1"')).join('')+'</div>'+button('removeBlock','移除此块'):''));
    $('addBlock').onclick=()=>{dialog('添加遮挡物',select('形状','blockType',Object.keys(catalog.fixtures).map(t=>opt(t,t,'墙')).join(''))+button('placeBlock','添加到本场'));$('placeBlock').onclick=()=>{const kind=$('blockType').value;closeDialog();edit(()=>{const dims=catalog.fixtures[kind];
      scene.blocks??=[];blockId=crypto.randomUUID();scene.blocks.push({id:blockId,kind,name:kind+(scene.blocks.length+1),w:dims[0],h:dims[1],d:dims[2],x:0,y:0,z:-1,yaw:0,scale:1});});};};
    if(block){
@@ -764,7 +764,7 @@ function inspector(){
        if(!xyz.every(Number.isFinite))return status('请输入有效的米制位移。');
        edit(()=>{frame=n;setFixtureKey(p,s,block.id,n,xyz,carry);},{retime:false});$('fixtureFrame')?.closest('details')?.setAttribute('open','');status('已记录 '+block.name+' 在第 '+n+' 帧的位置。');
      };
-     bind('blockChoice',v=>{blockId=v;inspector();});bind('blockName',v=>edit(()=>renameFixture(scene,block,v.trim()||'遮挡物')));
+     bind('blockChoice',v=>{blockId=v;inspector();});bind('blockTint',v=>edit(()=>{block.color=v;},{retime:false}));bind('blockName',v=>edit(()=>renameFixture(scene,block,v.trim()||'遮挡物')));
      bind('sharedSize',v=>edit(()=>{block.sharedSize=v.trim();const other=fixtureCopies(block).find(a=>a!==block);
        if(other)for(const key of ['w','h','d','scale'])block[key]=other[key];
      }));

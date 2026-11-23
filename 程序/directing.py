@@ -90,6 +90,7 @@ def resolve_events(raw,fixtures):
     raw['event']=valid
 def fixture_kind(asset):
     name=asset['name'];kind=asset['kind']
+    if kind=='其他' and re.search('坐垫|圆垫|落脚垫',name):return '坐垫'
     if kind=='车' and '推车' in name:return '手推车'
     if kind=='其他' and any(k in name for k in ('登记簿','摊开的书','相册')):return '摊开的书'
     if kind=='其他' and re.search('地面|停车区地坪|路面',name.split('。')[0]):return '平台'

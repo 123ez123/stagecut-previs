@@ -153,6 +153,8 @@ function architecture(set,route){
       if(!wide){const edge=box(lit,color,face*headW*.5,y,0,.012,r*.80,d*.36);edge.material=lamp.material;}
      }
     }
+   }else if(item.kind==='坐垫'||(item.kind==='其他'&&/坐垫|圆垫|落脚垫/.test(item.name))){
+     mesh(solid,rod,c,0,h/2,0,w/2,h,d/2);
    }else if(['桌子','椅子'].includes(item.kind)){
      const top=item.kind==='椅子'?h*.54:h;
      box(solid,c,0,top*.95,0,w,top*.10,d);
