@@ -11,6 +11,29 @@ function dimensionOf(level){
  if(/机位|构图|拍摄|视点/.test(level))return 'camera';
  return 'blocking';
 }
+function actionTiming(p,shot,planned,measured){
+ // 同名的多个计划段、往返及剪出的子镜不能拿整段包络冒充某一个动作。
+ if(planned.length!==1||shot.takeWindows||measured.activeSegments!==1||measured.reversals||
+    measured.firstSampleFrame!==0||measured.lastSampleFrame!==shot.frames-1||measured.sampledIntervals!==shot.frames-1)return null;
+ const m=planned[0],fps=p.fps||24;
+ if(m.mode!=='现实'||!(m.distanceM>0&&m.durationSeconds>0)||!Number.isFinite(m.startSeconds))return null;
+ const actor=p.roles?.find(r=>r.name===m.object),a=actor&&shot.actions?.find(v=>v.actor===actor.id);
+ if(measured.kind==='角色'){
+  if(!a||a.rideOn||a.teleport||a.elastic||a.takeWindow||a.mount||a.dismount)return null;
+ }else if(measured.kind==='布景'){
+  if(!p.sets?.find(v=>v.id===shot.scene)?.blocks?.some(f=>f.name===m.object&&!f.supportId))return null;
+ }else if(measured.kind?.startsWith('道具')){
+  // 手持物会随载具或人物一起移动。只有明确的独立桌面滑动才能单独核对节奏。
+  const slide=shot.events?.find(e=>e.kind==='滑动'),table=slide&&p.sets?.find(s=>s.id===shot.scene)?.blocks?.find(b=>b.name===slide.target);
+  if(!shot.prop?.slideStart||!shot.prop.slideEnd||!table||table.supportId||shot.fixtureKeys?.[table.id]?.length>1)return null;
+ }else return null;
+ const start=measured.firstActiveFrame/fps,end=measured.lastActiveFrame/fps,goalEnd=m.startSeconds+m.durationSeconds;
+ // 允许至多六帧的取样、缓起和缓停差异。明显的节拍差异交给剪辑师核实。
+ const tolerance=Math.max(2/fps,Math.min(6/fps,m.durationSeconds*.08));
+ if(Math.max(Math.abs(start-m.startSeconds),Math.abs(end-goalEnd))<=tolerance+1e-8)return null;
+ const ending=measured.lastActiveFrame===shot.frames-1?' 秒镜尾仍在移动':' 秒停稳';
+ return m.object+' 预计 '+m.startSeconds.toFixed(2)+' 秒开始移动、'+goalEnd.toFixed(2)+' 秒结束。逐帧实测 '+start.toFixed(2)+' 秒开始移动，'+end.toFixed(2)+ending+'，实际移动 '+measured.activeSeconds.toFixed(2)+' 秒，移动期间均速 '+measured.movingMeanMps.toFixed(2)+' 米/秒。';
+}
 export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
  const current=p.visualReview?.version===reviewVersion&&!p.visualReview.stale;
  const dialogue=dialogueEvents(p);
@@ -46,7 +69,7 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
    const actions=planned.filter(m=>m.object===name);
    if(actions.some(m=>m.mode==='特殊'))continue;
    const target=actions.reduce((v,m)=>v+m.distanceM,0);
-   const measured=readings.find(r=>r.object===name);
+   const matching=readings.filter(r=>r.object===name),measured=matching[0];
    const part=(p.roles||[]).find(r=>name.startsWith(r.name)&&/^[（(].*(手|头|身|肩|眼|臂|轮|腿|腰|颈|指|脚).*[）)]$/.test(name.slice(r.name.length).trim()));
    if(!measured&&part){
     // 白模头、手等部位应通过姿态或真实接触点确认，不能写成整个人走过的米数。
@@ -55,6 +78,8 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
    }
    if(!measured){if(target>0)add('physics','运动表中的「'+name+'」有 '+target.toFixed(2)+' 米调度，缺少同名对象的实际采样');continue;}
    if(measured.kind==='通信信号')continue;
+   const timing=matching.length===1&&actionTiming(p,s,actions,measured);
+   if(timing)add('rhythm',timing);
    const diff=Math.abs(measured.meters-target);
    if(diff>Math.max(.35,target*.25))add('physics',name+' 预计 '+target.toFixed(2)+' 米，实际 '+measured.meters.toFixed(2)+' 米，请核对调度变化');
   }

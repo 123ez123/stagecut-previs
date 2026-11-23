@@ -1005,11 +1005,14 @@ async function versionDialog(id){
  $('restoreOne').onclick=()=>{const saved=+$('versionChoice').value;sequence++;closeDialog();edit(()=>restoreRevision(p,id,saved),{retime:false});status('已还原 '+id+'，其他镜头保持原版本');};
  await show();
 }
-function installRevised(original,test,i,note){
- const candidate=guardRevision(original,test.shots[i]);test.shots[i]=candidate;
- if(!original.repairLocks?.acting){
-  // 检查单镜最低时长，避免全片 conform 顺手改动其他已剪好的镜长。
-  const isolated={...test,shots:[clone(candidate)]};conform(isolated);candidate.frames=Math.max(candidate.frames,isolated.shots[0].frames);
+function installRevised(original,test,i,note,aiBlocking=true){
+ const scope=test.shots[i].aiContext;
+ const acting=aiBlocking&&scope?.reviseActing===true,timing=acting&&scope.reviseTiming===true;
+ const candidate=guardRevision(original,test.shots[i],{acting,timing});test.shots[i]=candidate;
+ if(acting&&!original.repairLocks?.acting){
+  // 用全场的前后剪点计算真实速度，仅处理本镜，保护邻镜的剪辑点和导演单。
+  conform(test,{onlyShot:candidate,bindDirectorWindows:true});
+  if(!timing&&candidate.frames>original.frames)throw Error('当前剪点容不下新路线，请缩短动作距离，或在返修说明中允许延长本镜。');
  }
  validate(test);rememberRevision(test,original,note);
 }
@@ -1019,15 +1022,15 @@ function oneDialog(kind,i){
  dialog(name,'<p class="hint">前镜 · '+esc(label(ctx.prev))+'<br>后镜 · '+esc(label(ctx.next))+'</p><label>这一镜需要怎么拍？<textarea id="instruction" rows="3" placeholder="例如，插入浮光的反应近景，接住上一镜视线，再切回信使。"></textarea></label><div class="row"><button id="askOne" class="lime">用 Codex '+(kind==='insert'?'插入':'修改')+'</button>'+(kind==='insert'?button('blankOne','手动插入承接镜'):'')+'</div>');
  $('askOne').onclick=()=>{const instruction=$('instruction').value.trim();if(!instruction){$('instruction').focus();return;}
   working(name,async()=>{const {job}=await api('revise',{project:aiProject(),...directorContext(ctx),instruction,photo:await contextImage(ctx)});const candidate=await poll(job,'正在核对前后镜与全局设定');
-   const test=clone(p);test.shots.splice(i,kind==='revise'?1:0,candidate);connectCandidate(test,i);if(kind==='revise')installRevised(p.shots[i],test,i,'单镜返修');else validate(test);snapshot();p=test;idx=i;frame=0;key=0;who=shot().focus;modified(true,false);redraw();status('已更新 '+candidate.id+'，相邻镜头保持原有修改。');});};
+   const test=clone(p);test.shots.splice(i,kind==='revise'?1:0,candidate);connectCandidate(test,i);if(kind==='revise')installRevised(p.shots[i],test,i,'单镜返修');else{conform(test,{onlyShot:test.shots[i],bindDirectorWindows:true});validate(test);}snapshot();p=test;idx=i;frame=0;key=0;who=shot().focus;modified(true,false);redraw();status('已更新 '+candidate.id+'，相邻镜头保持原有修改。');});};
  if($('blankOne'))$('blankOne').onclick=()=>{closeDialog();insertContinuation(i);};
 }
 function insertContinuation(i){
  if(busy)return;
  const ctx=contextAround('insert',i);
  edit(()=>{
-  const template=ctx.prev||ctx.next,s=clone(template);s.id='S-'+crypto.randomUUID().slice(0,8);s.name='承接镜';delete s.directorCard;delete s.colorTag;s.frames=36;s.intent='';s.source='';s.entry=ctx.prev?.exit||'';s.exit=ctx.next?.entry||'';s.move='固定';delete s.cameraPath;delete s.cameraBend;s.cameras=[clone(template.cameras[ctx.prev?1:0]),clone(template.cameras[ctx.prev?1:0])];delete s.aiContext;s.dialogue=[];s.events=[];s.soundCues=[];delete s.trackingId;delete s.settleSeconds;delete s.camHoldOut;
-  for(const a of s.actions){delete a.poseCues;delete a.takeTiming;delete a.teleport;delete a.elastic;const start=ctx.prev?a.end:a.start,end=ctx.next?.scene===s.scene?ctx.next.actions.find(v=>v.actor===a.actor)?.start:null;// 承接镜只取两个剪点的真实姿态，避免把上一镜整段冲刺或后仰重演一次。
+  const template=ctx.prev||ctx.next,s=clone(template);s.id='S-'+crypto.randomUUID().slice(0,8);s.name='承接镜';delete s.directorCard;delete s.takeWindows;delete s.colorTag;s.frames=36;s.intent='';s.source='';s.entry=ctx.prev?.exit||'';s.exit=ctx.next?.entry||'';s.move='固定';delete s.cameraPath;delete s.cameraBend;s.cameras=[clone(template.cameras[ctx.prev?1:0]),clone(template.cameras[ctx.prev?1:0])];delete s.aiContext;s.dialogue=[];s.events=[];s.soundCues=[];delete s.trackingId;delete s.settleSeconds;delete s.camHoldOut;
+  for(const a of s.actions){delete a.directorMotion;delete a.takeWindow;delete a.poseCues;delete a.takeTiming;delete a.teleport;delete a.elastic;const start=ctx.prev?a.end:a.start,end=ctx.next?.scene===s.scene?ctx.next.actions.find(v=>v.actor===a.actor)?.start:null;// 承接镜只取两个剪点的真实姿态，避免把上一镜整段冲刺或后仰重演一次。
    if(a.takeKeys?.length){const left=keySample(a,ctx.prev?1:0),following=ctx.next?.scene===s.scene&&ctx.next.actions.find(v=>v.actor===a.actor),right=following?.takeKeys?.length?keySample(following,0):left.slice();
     right[1]=(end||start)[0];right[2]=(end||start)[1];right[4]=(end||start)[2];a.takeKeys=[[0,...left.slice(1)],[1,...right.slice(1)]];
    }
@@ -1038,8 +1041,8 @@ function insertContinuation(i){
    }}
   if(s.prop){s.prop.fromActor=s.prop.toActor=ctx.prev?s.prop.toActor:s.prop.fromActor;
    const surface=(template.events||[]).find(v=>v.kind==='滑动');if(surface){s.prop.restOn=surface.target;s.prop.restPoint=s.prop.slideEnd;}}
-  p.shots.splice(i,0,s);connectCandidate(p,i);selectAfterEdit(i);
- });revealClip();status('已插入承接镜，可调整构图或点「AI 修改本镜」。');
+  p.shots.splice(i,0,s);connectCandidate(p,i);conform(p,{onlyShot:p.shots[i]});selectAfterEdit(i);
+ },{retime:false});revealClip();status('已插入承接镜，可调整构图或点「AI 修改本镜」。');
 }
 function aiProject(){return {title:p.title,settings:p.settings,script:p.script,roles:p.roles.map(({model,...r})=>model?{...r,modelName:model.name}:r),propSizes:p.propSizes||[],sets:p.sets.map(s=>({id:s.id,name:s.name,blocks:s.blocks||[]}))};}
 let reviewScope='issues',returnShotId=null;
@@ -1180,7 +1183,7 @@ async function repairReviewedShots(){
    for(let round=1;round<=3;round++){
     const severe=p.visualReview.rows.filter(row=>row.result==='返修');if(!severe.length){status('本轮画面审片没有标为返修的镜头；建议和人工记录可在列表中查看。');return;}
     for(const row of severe){const i=p.shots.findIndex(s=>s.id===row.id);if(i<0)continue;
-      const ctx=contextAround('revise',i);let candidate=null;
+      const ctx=contextAround('revise',i);let candidate=null,aiBlocking=false;
       // 已确认主体出画时先按站位重建本镜机位，只动摄影机。取景仍异常才要求 AI 重新调度。
       const frameProblems=list=>list.filter(n=>n.id===row.id&&['构图','遮挡','道具构图'].includes(n.level)).length;
       const previousCount=frameProblems(issues||inspect(p,thumbStage));
@@ -1189,9 +1192,9 @@ async function repairReviewedShots(){
         s.cameras=await api('reframe',{shot:s,roles:test.roles});
         if(frameProblems(inspect(test,thumbStage))<previousCount){candidate=s;candidate.repairNote='参考角色站位重建机位；已对照前后镜画面审片意见。';}
       }
-      if(!candidate){const {job}=await api('revise',{project:aiProject(),...directorContext(ctx),instruction:row.fix,photo:await contextImage(ctx)});
+      if(!candidate){aiBlocking=true;const {job}=await api('revise',{project:aiProject(),...directorContext(ctx),instruction:row.fix,photo:await contextImage(ctx)});
         candidate=await poll(job,'第 '+round+' 轮返修 '+row.id);}
-      const test=clone(p);test.shots[i]=candidate;connectCandidate(test,i);installRevised(p.shots[i],test,i,'审片返修 · '+round);snapshot();p=test;modified(true,false);
+      const test=clone(p);test.shots[i]=candidate;connectCandidate(test,i);installRevised(p.shots[i],test,i,'审片返修 · '+round,aiBlocking);snapshot();p=test;modified(true,false);
     }
     redraw();await auditVisual();
    }
@@ -1415,7 +1418,7 @@ function wire(){
   working('导演拆镜',async()=>{const library=await sceneLibrary();const {job}=await api('outline',{script,settings,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion});const outline=await poll(job,'核对剧情、视点与剪点');snapshot();p.planDraft={script,settings,outline,rulesVersion:projectMeta?.rulesVersion};rev++;await saveNow();breakdown();status('导演单已保存，可逐镜修改或开始排演。');});};
  function split(manual){
   const script=$('scriptInput').value.trim(),settings=projectSettings($('rulesInput').value.trim());if(!script)return status('请输入剧本。');
-  working(manual?'逐行建镜':'Codex 拆镜',async()=>{const library=manual?[]:await sceneLibrary();const plan=currentPlan();if(!manual&&!plan)throw Error('请先生成导演单');const {job}=await api('split',{script,settings,manual,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan});const fresh=validate(await poll(job,'正在拆解整部剧本'));for(const set of fresh.sets){const ref=p.sets.find(v=>v.name.trim()===set.name.trim()&&(v.assets.length||v.blocks?.length));if(ref){set.kind=ref.kind;set.blocks=[...clone(ref.blocks||[]),...(set.blocks||[]).filter(b=>!ref.blocks?.some(v=>v.name===b.name))];set.assets=clone(ref.assets);set.pieceScales=clone(ref.pieceScales||{});}}if(!manual){fresh.planDraft=clone(p.planDraft);bridgeCuts(fresh);conform(fresh,{recordInitial:true});fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true});}if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}loadProject(fresh,'生成时');await saveNow();showPage('script');status('拆镜完成。点击镜头表中的任意镜头进入拍摄。');});
+  working(manual?'逐行建镜':'Codex 拆镜',async()=>{const library=manual?[]:await sceneLibrary();const plan=currentPlan();if(!manual&&!plan)throw Error('请先生成导演单');const {job}=await api('split',{script,settings,manual,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan});const fresh=validate(await poll(job,'正在拆解整部剧本'));for(const set of fresh.sets){const ref=p.sets.find(v=>v.name.trim()===set.name.trim()&&(v.assets.length||v.blocks?.length));if(ref){set.kind=ref.kind;set.blocks=[...clone(ref.blocks||[]),...(set.blocks||[]).filter(b=>!ref.blocks?.some(v=>v.name===b.name))];set.assets=clone(ref.assets);set.pieceScales=clone(ref.pieceScales||{});}}if(!manual){fresh.planDraft=clone(p.planDraft);bridgeCuts(fresh);conform(fresh,{recordInitial:true,bindDirectorWindows:true});fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true});}if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}loadProject(fresh,'生成时');await saveNow();showPage('script');status('拆镜完成。点击镜头表中的任意镜头进入拍摄。');});
  }
  $('split').onclick=()=>split(false);$('manual').onclick=()=>split(true);
  $('assetFile').onchange=async()=>{

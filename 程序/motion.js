@@ -183,6 +183,31 @@ function travel(d,acc,u,v,cap){
  const cruise=Math.max(0,d-rampDistance)/Math.max(peak,1e-8);
  return {peak,rampUp,rampDown,cruise,time:rampUp+cruise+rampDown};
 }
+// 只把导演明确写出的单段现实平移绑定到初次排演。编辑距离、时长、速度或全局运动设定后，
+// 旧的时间窗自动让位给新的操作；冻结的反应镜仍能沿用源镜相同的运动曲线。
+function motionSetup(s,a,r){
+ return JSON.stringify([s.frames,a.action,a.start.slice(0,2),a.end.slice(0,2),a.via,a.liftKeys,
+   a.speed??1,a.targetMps,a.holdIn||0,a.holdOut||0,a.enterMoving,a.leaveMoving,
+   r.profile,r.float,r.lift,r.walkMps,r.runMps,r.floatMps,r.accel]);
+}
+function bindDirectorMotions(p,shots){
+ for(const s of shots){
+   const card=s.directorCard,rows=card?.previs?.motions;
+   if(!rows?.length||Math.abs(s.frames-card.seconds*fps)>1)continue;
+   for(const a of s.actions){
+     if(a.directorMotion||a.takeWindow||a.takeKeys?.length||a.rideOn||a.teleport||a.elastic||a.jumpHeight||
+        (a.speed??1)!==1||a.targetMps!=null||a.entryMps!=null||a.exitMps!=null||a.holdIn||a.holdOut)continue;
+     const r=p.roles.find(role=>role.id===a.actor);
+     if(!r)continue;
+     const moves=rows.filter(m=>m.object===r.name);
+     if(moves.length!==1)continue;
+     const m=moves[0],d=track(a,r).total;
+     if(m.mode!=='现实'||!(m.distanceM>0)||!(m.durationSeconds>0)||!(m.startSeconds>=0)||
+        Math.abs(d-m.distanceM)>Math.max(.04,m.distanceM*.08))continue;
+     a.directorMotion={start:m.startSeconds,duration:m.durationSeconds,setup:motionSetup(s,a,r)};
+   }
+ }
+}
 export function motion(p,s,a){
  const seat=a.rideOn&&s.actions.find(b=>b.actor===a.rideOn.actor&&!b.rideOn);
  if(seat){
@@ -221,14 +246,26 @@ export function motion(p,s,a){
  let profile=travel(d,acc,u,w,v);
  const minFrames=(w>0?0:1)+Math.ceil((profile.time/Math.max(.1,1-(a.holdIn||0)-(a.holdOut||0)))*fps-1e-8);
  // 两个剪点都在移动时将多余时间分给巡航；只有停止端允许留白。
- if(motor&&(u>0||w>0)&&available>=profile.time-1e-8){
+
+ const window=a.directorMotion;
+ const span=window?.duration,from=window?.start;
+ // 建议窗口不能突破加速度和剪点连续性，也不能把明显不合距离的长时段硬填成爬行。
+ // 四倍自然行程时间是预演的保守兜底，遇到这种情况仍交给逐镜复核判断是否刻意缓慢。
+ const canFit=window&&window.setup===motionSetup(s,a,role)&&Number.isFinite(span)&&Number.isFinite(from)&&
+   from>=0&&span>=profile.time-1e-8&&span<=profile.time*4&&from+span<=seconds+.5/fps&&
+   (!u||from<.5/fps)&&(!w||Math.abs(from+span-seconds)<.5/fps)&&
+   (!Number.isFinite(a.entryMps)||Math.abs(a.entryMps-u)<1e-6)&&(!Number.isFinite(a.exitMps)||Math.abs(a.exitMps-w)<1e-6)&&
+   cruisingDistance(span,u,w,Math.max(0,(u+w-acc*span)/2),acc)<=d+1e-8;
+ if(canFit){
+   profile=fitCruise(span,d,u,w,v,acc);
+ }else if(motor&&(u>0||w>0)&&available>=profile.time-1e-8){
    profile=fitCruise(Math.max(available,profile.time),d,u,w,v,acc);
  }else if(u>0&&w>0&&available>profile.time+.0001){
    let lo=Math.max(u,w),hi=profile.peak;
    for(let i=0;i<28;i++){const m=(lo+hi)/2;if(travel(d,acc,u,w,m).time>available)lo=m;else hi=m;}
    profile=travel(d,acc,u,w,hi);
  }
- const begin=start+(w>0&&u===0?Math.max(0,available-profile.time):0);
+ const begin=canFit?from:start+(w>0&&u===0?Math.max(0,available-profile.time):0);
  const {peak,rampUp,rampDown,cruise,time}=profile,middle=profile.middle??peak;
  function at(t){
    const local=clamp(t*seconds-begin,0,time);
@@ -247,14 +284,17 @@ export function motion(p,s,a){
  const frameAt=t=>at(w>0?t*(s.frames-1)/s.frames:t);
  return {at,frameAt,distance:d,seconds,peak,time,begin,acc,minFrames,entry:u,exit:w,label,cap:v};
 }
-export function conform(p,{recordInitial=false}={}){
+export function conform(p,{recordInitial=false,bindDirectorWindows=false,onlyShot=null}={}){
+ const shots=onlyShot?[onlyShot]:p.shots;
  const adjusted=new Set();
+ // 打开已有工程也会检查最短时长。仅在导演单新排演时绑定，保护旧片手调过的节奏。
+ if(bindDirectorWindows)bindDirectorMotions(p,shots);
  // 保存初次排演前的剪点，方便导演核对哪些动作超过了导演单预留的时长。
  const original=recordInitial&&!p.initialTiming&&p.planDraft?p.shots.map(s=>s.frames):null;
  // 某镜延长可能降低相邻剪点衔接速度，复核到所有镜头均可按物理参数到达。
  for(let pass=0;pass<Math.max(4,p.shots.length+1);pass++){
    let changed=false;
-   for(const s of p.shots){
+   for(const s of shots){
      const slide=s.takeWindows?.scene?null:prescribedSlide(p,s);
      const need=Math.max(s.frames,slide?1+Math.ceil(slide.seconds*fps):0,...s.actions.map(a=>Math.max(motion(p,s,a).minFrames,minimumFrames(a,p.roles.find(r=>r.id===a.actor),s))),...(s.dialogue||[]).filter(l=>!Number.isInteger(l.timelineFrame)&&!l.manualFrame&&!l.throughCut).map(l=>(l.frame||0)+span(l).frames+(l.throughCut?0:4)));
      if(need>14400)throw Error(s.id+' 的路线超出 10 分钟单镜上限，请缩短路线或提高角色速度。');
