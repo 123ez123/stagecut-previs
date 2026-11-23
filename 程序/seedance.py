@@ -68,7 +68,10 @@ def prompt(project,shot,observed,speeds):
         if any(a.get('lean',[])) or any(a.get('bank',[])):note+='保留躯干倾向。'
         rows.append(note)
     prop=shot.get('prop')
-    if prop and not prop.get('offscreen'):
+    if prop and (prop.get('transferMode')=='signal' or (prop.get('transferMode')!='physical' and shot.get('communicationSignal'))):
+        if prop.get('fromActor')!=prop.get('toActor'):
+            rows.append((prop.get('name') or '无线信号')+'通过发送灯和接收灯确认。')
+    elif prop and not prop.get('offscreen'):
         name=prop.get('name') or '钥匙'
         scale=next((item['scale'] for item in project.get('propSizes',[]) if item['id']==(prop.get('id') or name)),1)
         nominal={'环形':.06,'信封':.22,'盒子':.16,'光点':.16}.get(prop.get('shape','环形'))

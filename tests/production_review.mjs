@@ -16,3 +16,10 @@ assert.ok(review(rows).accepted);
 assert.ok(!review([{...rows[0],severity:'repair'}]).accepted);
 assert.ok(!review([],clear,()=>({issues:[{severity:'repair',object:'杯',message:'坐标异常'}],readings:[]})).accepted);
 console.log('通过：旧审核、六项缺证、未查穿模及严重问题不会产生已验收结果；有依据的局部遮挡可签核。');
+
+const long={fps:24,shots:[{id:'B',name:'顺流而下',frames:240,actions:[]}]};
+const afloat=()=>({issues:[],readings:[{object:'木筏',meters:12,meanMps:1.2}]});
+const inspectLong=()=>buildProductionReport(long,[],null,afloat).shots[0].findings.filter(f=>f.text.includes('连看路标'));
+assert.equal(inspectLong().length,1);
+long.shots[0].dialogue=[{text:'沿途说话',frame:20,samples:400000}];
+assert.equal(inspectLong().length,0);

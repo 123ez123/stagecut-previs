@@ -1,6 +1,7 @@
 """可编辑的逐镜导演单。原文、导演选择和真实排演参数分别保存。"""
 from itertools import groupby
 from math import hypot,isfinite
+import re
 from directing import resolve_source,evidence_text
 from previs_rules import DIRECTION,plan_schema,validate_plan
 
@@ -88,8 +89,11 @@ def apply_cards(shots,cards):
                     budget=sum(m['distanceM'] for m in rows)
                     if minimum>budget+max(.35,budget*.25):
                         raise ValueError(f"{c['id']} {action['actor']} 起止至少 {minimum:.2f} 米，超过导演预计的 {budget:.2f} 米，请重排起止位置")
-                if (action.get('teleport') or action.get('elastic')) and action['actor'] not in marked:
-                    raise ValueError(f"{c['id']} 的 {action['actor']} 需要给瞬移或弹性写明原文依据")
+                if action.get('teleport') or action.get('elastic'):
+                    # 作品风格不能充当某个角色的物理特权；具体的新能力名称可由项目自行定义。
+                    specific=[row for row in rows if row['mode']=='特殊' and not re.fullmatch(
+                        r'(?:全片|本片|整体|采用|是|为|偏|风格为|三维|二维|3D|2D|可爱|夸张|卡通|动画|喜剧|科幻|奇幻|风格|表演|[ ，。])+',row['exceptionQuote'],re.I)]
+                    if not specific:raise ValueError(f"{c['id']} 的 {action['actor']} 需要给瞬移或弹性写明具体动作或项目设定依据")
         s.update(beat=c['beat'],alsoCovers=c['alsoCovers'],source=c['source'],intent=c['purpose'],entry=c['entry'],exit=c['carry'],cut=c['cut'],seconds=c['seconds'],viewChoice=c['view'])
         s['perspective'].update(owner=c['owner'],view=c['view'])
         if c['framing'] in LENSES:s['lens']=LENSES[c['framing']]

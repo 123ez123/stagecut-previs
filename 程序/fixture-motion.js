@@ -1,3 +1,4 @@
+import {isSignalTransfer} from './signal-transfer.js';
 // 数组沿用工程原有格式：[镜内进度、左右、高度、前后、俯仰、偏航、侧倾]，位置单位米。
 export function fixturePose(keys,t){
  if(!keys?.length)return [t,0,0,0,0,0,0];
@@ -44,7 +45,7 @@ export function transferPhase(t,anchor,shotSeconds,seconds){
 }
 export function prescribedSlide(p,shot){
  const prop=shot.prop;
- if(!prop?.slideStart||!prop.slideEnd||prop.restOn)return null;
+ if(isSignalTransfer(p,shot)||!prop?.slideStart||!prop.slideEnd||prop.restOn)return null;
  const ev=shot.events?.find(e=>e.kind==='滑动');
  const f=ev&&p.sets?.find(v=>v.id===shot.scene)?.blocks?.find(b=>b.name===ev.target);
  if(!f)return null;

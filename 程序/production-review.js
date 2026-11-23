@@ -47,7 +47,14 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
    if(actions.some(m=>m.mode==='特殊'))continue;
    const target=actions.reduce((v,m)=>v+m.distanceM,0);
    const measured=readings.find(r=>r.object===name);
+   const part=(p.roles||[]).find(r=>name.startsWith(r.name)&&/^[（(].*(手|头|身|肩|眼|臂|轮|腿|腰|颈|指|脚).*[）)]$/.test(name.slice(r.name.length).trim()));
+   if(!measured&&part){
+    // 白模头、手等部位应通过姿态或真实接触点确认，不能写成整个人走过的米数。
+    if(!visual?.checks?.pose||visual.checks.pose.status!=='通过')add('pose',name+' 是附着部位，请核对其朝向、接触帧和动作起止。');
+    continue;
+   }
    if(!measured){if(target>0)add('physics','运动表中的「'+name+'」有 '+target.toFixed(2)+' 米调度，缺少同名对象的实际采样');continue;}
+   if(measured.kind==='通信信号')continue;
    const diff=Math.abs(measured.meters-target);
    if(diff>Math.max(.35,target*.25))add('physics',name+' 预计 '+target.toFixed(2)+' 米，实际 '+measured.meters.toFixed(2)+' 米，请核对调度变化');
   }
@@ -63,6 +70,13 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
   for(const d of dialogue){if(!d.line.muted&&d.start<start+s.frames&&d.end>start){mark(d.start-start);mark(d.end-start);}}
   const sorted=[...marks].sort((a,b)=>a-b);let widest=[0,0];
   for(let i=1;i<sorted.length;i++)if(sorted[i]-sorted[i-1]>widest[1]-widest[0])widest=[sorted[i-1],sorted[i]];
+  // 长时间赶路并非错误。在有明显位移且缺少对白/事件落点时，指出实际复看区间，供导演决定要不要留。
+  const unmarked=(widest[1]-widest[0])/p.fps;
+  const inSpeech=dialogue.some(d=>!d.line.muted&&d.start<start+widest[1]&&d.end>start+widest[0]);
+  const mover=readings.filter(m=>m.meters>=6&&m.meanMps>=.5).sort((a,b)=>b.meters-a.meters)[0];
+  if(mover&&unmarked>=6&&widest[1]-widest[0]>=s.frames*.45&&!inSpeech){
+   add('rhythm',mover.object+' 本镜移动 '+mover.meters.toFixed(1)+' 米。第 '+widest[0]+'–'+widest[1]+' 帧期间没有标记的刺激、反应或对白，持续 '+unmarked.toFixed(2)+' 秒。连看路标、主体和前后景的变化，决定在哪里切或为何保留长镜。');
+  }
   return {id:s.id,name:s.name,frames:s.frames,readings,findings,checks:visual?.checks||null,
    rhythm:{markedFrames:sorted.slice(1,-1),longestUnmarkedFrames:widest}};
  });

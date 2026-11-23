@@ -1,3 +1,4 @@
+import {isSignalTransfer,signalPulse} from './signal-transfer.js';
 import {inheritedFixture,fixturePose,propTransfer,transferPhase} from './fixture-motion.js';
 import {raceCourse,drawRaceCourse,disposeRaceCourse,closestCourseFrame} from './race-course.js';
 import {applyTracking,cameraRoll} from './camera-kits.js';
@@ -59,6 +60,19 @@ function puppet(scene,role){
     box(body,'#632f33',side*.43,.54,-1.497,.24,.09,.012);
    }
  }else if(role.profile==='大型猫科'){head.position.set(0,.78,.74);}
+ // 无线数据灯固定在白模上，前后均可看见；接收确认与发送灯分开着色。
+ const radio=group(body);radio.visible=false;
+ const signalMaterial=new T.MeshBasicMaterial({color:'#fcda52',toneMapped:false});
+ if(['汽车','赛车'].includes(role.profile)){
+  const w=role.widthScale||1,d=role.depthScale||1;
+  // 车舱顶在归一高度 1.00。亮条底面高于车顶，前后两条位于保险杠外侧；
+  // 侧拍、车外跟拍及前车遮挡车顶时仍有真实可见的发讯面。
+  box(radio,'#fcda52',0,1.065,-.12,.72*w,.092,.18*d);
+  for(const side of [-1,1])box(radio,'#fcda52',0,.58,side*1.51*d,.82*w,.116,.035);
+ }else{
+  for(const side of [-1,1])box(radio,'#fcda52',0,.66,side*.135,.11,.048,.028);
+ }
+ for(const lamp of radio.children)lamp.material=signalMaterial;
  const contact=ball(body,'#d5d2bf',-.18,.49,.06,.026);
  contact.visible=false;
  if(role.trim){
@@ -82,7 +96,7 @@ function puppet(scene,role){
   box(helmet,'#ffd064',0,.145,0,.045,.012,.095);
   for(const side of [-1,1]){const palm=ball(grips,'#e0ad76',side*.127,.37,.261,.037,.032,.043);palm.userData.side=side;}
  }
- return {p,body,torso,head,face,contact,glints,helmet,grips,axles,silhouette};
+ return {p,body,torso,head,face,contact,radio,glints,helmet,grips,axles,silhouette};
 }
 // 布景按实际摆位做成独立体块；每块有稳定编号，用场次共享的倍率以底面中心为基准缩放。
 export function setPieces(kind){
@@ -385,6 +399,8 @@ export class Stage{
     }
     const damaged=eventState(p,shot,fixture.userData.label,t,'损坏');parts.solid.visible=!damaged;parts.broken.visible=damaged;
   }
+  const communicating=isSignalTransfer(p,shot);
+  const pulse=communicating?signalPulse(shot,t*(shot.frames-1)):null;
   // 主观镜头临时隐藏本人的头壳，切回客观机位时恢复原先的显示状态。
   if(this.hiddenForView){for(const [n,visible] of this.hiddenForView)n.visible=visible;this.hiddenForView=null;}
   for(const n of Object.values(this.cast))n.p.visible=false;
@@ -479,7 +495,9 @@ export class Stage{
     offset.y+=mix(...a.hipPivot,t)/role.height;
     n.body.position.lerp(offset,a.hipBlend?mix(...a.hipBlend,t):1);
    }
-   const item=shot.prop,exchange=!!item&&item.fromActor!==item.toActor;
+   const sending=pulse?.from&&a.actor===shot.prop?.fromActor,receiving=pulse?.to&&a.actor===shot.prop?.toActor;
+   n.radio.visible=!!(sending||receiving);if(n.radio.visible)for(const lamp of n.radio.children)lamp.material.color.set(receiving?'#39f4cf':'#ffcf47');
+   const item=communicating?null:shot.prop,exchange=!!item&&item.fromActor!==item.toActor;
    const held=!!item&&!item.offscreen&&(item.fromActor===a.actor&&(!exchange||t<=item.at+.10)||item.toActor===a.actor&&(!exchange||t>=item.at-.10));
    const contactEvent=(shot.events||[]).find(e=>['取物','放下','滑动'].includes(e.kind));
    n.contact.visible=!vehicle&&held&&!item?.restOn&&(!contactEvent||(contactEvent.kind==='取物'?t>=contactEvent.at-.06:t<=contactEvent.at+.06));
@@ -524,7 +542,7 @@ export class Stage{
   if(shot.fieldCue&&!this.energy)this.energy=createField(this);
   if(this.energy)fieldFrame(this.energy,this.cast,shot.fieldCue,t,shot.frames);
   this.world.updateMatrixWorld(true);
-  const prop=shot.prop;this.prop.visible=false;this.prop.userData.unfinishedTransfer=null;
+  const prop=communicating?null:shot.prop;this.prop.visible=false;this.prop.userData.unfinishedTransfer=null;
   if(prop&&!prop.offscreen){
    this.prop.scale.setScalar(propSize(p,prop));
    const which=prop.shape||'环形';for(const [k,items] of Object.entries(this.propVariants))for(const item of items)item.visible=k===which;

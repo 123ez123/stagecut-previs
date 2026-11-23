@@ -1,3 +1,4 @@
+import {isSignalTransfer} from './signal-transfer.js';
 import {detailFixture,fixtureReading,inspectHandProp} from './framing-target.js';
 import {defaultRampPercent} from './camera-path.js';
 import {reverseTravel} from './cut_axis.js';
@@ -26,7 +27,7 @@ export function inspect(p,stage){
  const actor=(s,r)=>s.actions.find(a=>a.actor===r);
  let previousSamples=[];
  for(let i=0;i<p.shots.length;i++){
-   const s=p.shots[i],prev=p.shots[i-1],fixture=detailFixture(p,s),handDetail=inspectHandProp(s);let off=0,propEdge=0,propHidden=0,fixtureMiss=0,occlusion=0,positions=[];const required=new Map();
+   const s=p.shots[i],prev=p.shots[i-1],fixture=detailFixture(p,s),handDetail=inspectHandProp(s,p);let off=0,propEdge=0,propHidden=0,fixtureMiss=0,occlusion=0,positions=[];const required=new Map();
    const last=s.frames-1,quarterFrames=new Set([0,.25,.5,.75,1].map(q=>Math.round(q*last))),samples=[];
    for(const f of continuityFrames(s,p.fps)){
      stage.at(p,s,f/Math.max(1,last),false);
@@ -41,10 +42,10 @@ export function inspect(p,stage){
    if(propHidden>=3)add(s,'道具「'+s.prop.name+'」在 '+propHidden+'/'+quarterFrames.size+' 个采样点被实体遮住。','道具遮挡');
    if(propEdge)add(s,'关键道具在 '+propEdge+'/'+quarterFrames.size+' 个采样点贴近画框边缘。','道具构图');
    if(!fixture&&occlusion>=3)add(s,'主体头胸在 '+occlusion+'/'+quarterFrames.size+' 个采样点被其他人物或布景同时遮住。','遮挡');
-   if(off&&!fixture&&!(s.lens==='细节'&&s.prop))add(s,'主体上身有 '+off+'/'+quarterFrames.size+' 个采样点出画。','构图');
+   if(off&&!fixture&&!(s.lens==='细节'&&s.prop&&!isSignalTransfer(p,s)))add(s,'主体上身有 '+off+'/'+quarterFrames.size+' 个采样点出画。','构图');
    if(!s.source?.trim())add(s,'需要补上对应的剧本原文。','拆镜');
    if(!s.intent?.trim())add(s,'需要写明这一镜观众要看见什么。','拆镜');
-   if(s.prop&&!s.prop.offscreen&&![s.prop.fromActor,s.prop.toActor].every(id=>actor(s,id)))add(s,'道具持有人在本镜调度表中缺席。','道具');
+   if(s.prop&&!isSignalTransfer(p,s)&&!s.prop.offscreen&&![s.prop.fromActor,s.prop.toActor].every(id=>actor(s,id)))add(s,'道具持有人在本镜调度表中缺席。','道具');
    for(const a of s.actions){
      const m=motion(p,s,a);
      if(a.teleport&&a.teleport.frame>0&&a.teleport.frame<s.frames){
@@ -60,7 +61,7 @@ export function inspect(p,stage){
      if(!a.teleport&&a.action==='跑'&&m.peak<2&&!p.roles.find(r=>r.id===a.actor).float)add(s,'快速移动只涉及 '+m.distance.toFixed(2)+' 米，峰值 '+m.peak.toFixed(2)+' 米/秒。画面按短距起动或原地处理。','调度');
    }
    if(!prev||prev.scene!==s.scene)continue;
-   if(prev.prop&&s.prop&&!prev.prop.restOn&&!s.prop.restOn&&!(prev.events||[]).some(e=>['放下','滑动'].includes(e.kind))&&(prev.prop.id||prev.prop.name)===(s.prop.id||s.prop.name)&&prev.prop.toActor!==s.prop.fromActor)add(s,'上一镜结束和本镜开头的道具持有人不同。','道具');
+   if(prev.prop&&s.prop&&!isSignalTransfer(p,s)&&!isSignalTransfer(p,prev)&&!prev.prop.restOn&&!s.prop.restOn&&!(prev.events||[]).some(e=>['放下','滑动'].includes(e.kind))&&(prev.prop.id||prev.prop.name)===(s.prop.id||s.prop.name)&&prev.prop.toActor!==s.prop.fromActor)add(s,'上一镜结束和本镜开头的道具持有人不同。','道具');
    if(reverseTravel(prev,s))add(s,'同向行进的角色切镜后在银幕上反向，复看片段或用中性机位过渡。','运动方向');
    if(crossesAxis(prev,s,p))add(s,'机位跨过两人的连线，连看前后镜检查银幕方向。','轴线');
  }

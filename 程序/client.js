@@ -1,3 +1,4 @@
+import {isSignalTransfer} from './signal-transfer.js';
 import {inheritedFixture,fixturePose,setFixtureKey} from './fixture-motion.js';
 import {rememberCameras,resetCamera,comparisonShot,restoreRenderedKey} from './camera-baseline.js';
 import {cameraKits,targetTrack,subjectValue,applyCameraKit,clearAimRigs} from './camera-kits.js';
@@ -602,7 +603,7 @@ function interactionPanel(s,host){
   $('eventType').value=event?.kind||types[0];$('eventTarget').value=event?.target||blocks[0].name;$('eventTime').value=Math.round(100*(event?.at??.5));
  };$('eventIndex').onchange=update;update();
  $('eventSave').onclick=()=>{const mode=$('eventIndex').value,kind=$('eventType').value,target=$('eventTarget').value,at=Math.max(0,Math.min(1,Number($('eventTime').value)/100||0));
-  if(['取物','放下','滑动'].includes(kind)&&!s.prop)return status('先在「道具与交接」中选择手持物。');
+  if(['取物','放下','滑动'].includes(kind)&&(!s.prop||isSignalTransfer(p,s)))return status('先在「道具与交接」中选择手持物。');
   edit(()=>{s.events??=[];if(signalEventColor(kind))blocks.find(b=>b.name===target).signal=true;const e={target,kind,at};if(mode==='new')s.events.push(e);else s.events[Number(mode)]=e;s.events.sort((a,b)=>a.at-b.at);});
  };
  $('eventRemove').onclick=()=>{const i=Number($('eventIndex').value);if(Number.isInteger(i))edit(()=>s.events.splice(i,1));};
@@ -752,6 +753,17 @@ function reactionDialog(s){
   }catch(e){apply.disabled=false;status(e.message);}
  };
 }
+function transferEditor(s){
+ const prop=s.prop,signal=isSignalTransfer(p,s),mode=prop?.transferMode||'auto';
+ const type=select('交接类型','propTransferMode',opt('auto','根据剧本',mode)+opt('physical','实物交接',mode)+opt('signal','无线／灯光信号',mode));
+ const shape=signal?'':select('道具示意','propShape',['无','环形','盒子','信封','光点','信号旗'].map(v=>opt(v,v,prop?(prop.shape||'环形'):'无')).join(''));
+ if(!prop)return type+shape;
+ const whoSelect=['fromActor','toActor'].map((key,i)=>select((signal?['发讯方','收讯方']:['起始持有人','结束持有人'])[i],key,s.actions.map(act=>opt(act.actor,p.roles.find(r=>r.id===act.actor)?.name,prop[key])).join(''))).join('');
+ const flag=!signal&&prop.shape==='信号旗'?select('旗的动作','flagMotion',['举稳','举旗','落旗','收稳'].map(v=>opt(v,v,prop.flagMotion||'举稳')).join('')):'';
+ const at=field(signal?'发讯时刻 %':prop.shape==='信号旗'?'旗动时刻 %':'交接时刻 %','propAt',Math.round((prop.at??.5)*100),'number',signal?'min="0" max="100"':'min="15" max="85"');
+ const delay=signal?field('收讯确认 · 帧','signalDelay',prop.signalDelayFrames??2,'number','min="0" max="240" step="1"'):'';
+ return type+shape+field(signal?'信号名':'道具名','propName',prop.name||'钥匙')+flag+whoSelect+at+delay+(signal?button('removeSignal','移除信号'):'');
+}
 function inspector(){
  compareId=null;legend();
  const s=shot(),host=$('inspector');
@@ -795,7 +807,7 @@ function inspector(){
     [['entryMps','entryKph','入镜'],['exitMps','exitKph','出镜']].map(([k,id,n])=>
      field(n+'速度 km/h',id,Number.isFinite(a[k])?+(a[k]*3.6).toFixed(2):'','number','min="0" step=".1" placeholder="自动"')).join('')+
      '</div><p class="hint">留空恢复自动。实际速度受弯道、剪点方向和刹停距离限制。</p>':'';
-   host.innerHTML='<h3>本镜人物调度</h3>'+select('编辑人物','who',s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor).name,who)).join(''))+'<div class="row">'+button('startKey','起点')+button('endKey','终点')+button('dragActor','拖人物')+'</div>'+select('动作','action',['停留','走','跑','转身','伸手','低身','指向','坐着','跳越'].map(v=>opt(v,({'走':'移动','跑':'快速移动','伸手':'伸向道具','指向':'指向 / 举物','低身':'身体俯倾'})[v]||v,a.action)).join(''))+'<div class="trip">'+['左右 X','前后 Z','身体朝向 °'].map((n,i)=>field(n,'coord'+i,+a[e][i].toFixed(2),'number','step="'+(i===2?5:.1)+'"')).join('')+'</div>'+bendPanel+'<details><summary>反应、跳跃与变身</summary>'+field('反应前停顿 · 秒','reactionDelay',a.reactionDelay||0,'number','min="0" max="5" step=".1"')+field('转身用时 · 秒','turnSeconds',a.turnSeconds??.65,'number','min=".15" max="6" step=".05"')+field('此关键帧的体型倍率','scaleKey',(a.scaleKeys||[1,1])[key],'number','min=".01" max="200" step=".1"')+field('跳高 · 米','jumpHeight',a.jumpHeight||0,'number','step=".1" min="0" max="10"')+field('此端台面高度 · 米','groundLevel',(a.groundLevels||[0,0])[key],'number','step=".1" min="0"')+'</details>'+'<div class="duo">'+[['look','转头 °'],['lookUp','抬头 °'],['lean','前倾 °'],['bank','侧倾 °']].map(([k,n])=>field(n,k,poseKeys(a,k)[key],'number','step="5"')).join('')+'</div><p class="hint">角度相对身体。选择起点、终点可分别设置。深色面片指向视线方向。</p>'+'<p class="hint" id="travelStats">'+(a.teleport?'瞬移 · 两点相距 '+travel.gap.toFixed(2)+' 米':esc(travel.label)+' · 路线 '+travel.distance.toFixed(2)+' 米 · 移动 '+travel.time.toFixed(2)+' 秒 · 峰值 '+travel.peak.toFixed(2)+' 米/秒')+'</p>'+speedControl+'<div class="duo">'+field('起动前停留 %','holdIn',Math.round((a.holdIn||0)*100),'number','min="0" max="45"')+field('到位后停留 %','holdOut',Math.round((a.holdOut||0)*100),'number','min="0" max="45"')+'</div>'+'<details'+(Number.isFinite(a.entryMps)||Number.isFinite(a.exitMps)?' open':'')+'><summary>剪点速度</summary>'+boundaryFields+[['enterMoving','入镜'],['leaveMoving','出镜']].map(([k,n])=>select(n,k,[['auto','衔接相邻镜头'],['yes','已经在移动'],['no','静止']].map(([v,label])=>opt(v,label,a[k]===undefined?'auto':a[k]?'yes':'no')).join(''))).join('')+'</details>'+select('画面主体','focus',s.actions.map(v=>opt(v.actor,p.roles.find(r=>r.id===v.actor).name,s.focus)).join(''))+'<details><summary>道具与交接</summary>'+select('道具示意','propShape',['无','环形','盒子','信封','光点','信号旗'].map(v=>opt(v,v,s.prop?(s.prop.shape||'环形'):'无')).join(''))+(s.prop?field('道具名','propName',s.prop.name||'钥匙')+(s.prop.shape==='信号旗'?select('旗的动作','flagMotion',['举稳','举旗','落旗','收稳'].map(v=>opt(v,v,s.prop.flagMotion||'举稳')).join('')):'')+['fromActor','toActor'].map((k,i)=>select(['起始持有人','结束持有人'][i],k,s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor).name,s.prop[k])).join(''))).join('')+field(s.prop.shape==='信号旗'?'旗动时刻 %':'交接时刻 %','propAt',Math.round(s.prop.at*100),'number','min="15" max="85"'):'')+'</details>'+'<p class="hint">局部站位以米为单位。全局悬浮角色在走、跑或停留时都会保持离地。</p><div class="row">'+button('align','对齐前镜落点')+button('addActor','添加在场角色')+button('removeActor','从本镜移出')+'</div>';
+   host.innerHTML='<h3>本镜人物调度</h3>'+select('编辑人物','who',s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor).name,who)).join(''))+'<div class="row">'+button('startKey','起点')+button('endKey','终点')+button('dragActor','拖人物')+'</div>'+select('动作','action',['停留','走','跑','转身','伸手','低身','指向','坐着','跳越'].map(v=>opt(v,({'走':'移动','跑':'快速移动','伸手':'伸向道具','指向':'指向 / 举物','低身':'身体俯倾'})[v]||v,a.action)).join(''))+'<div class="trip">'+['左右 X','前后 Z','身体朝向 °'].map((n,i)=>field(n,'coord'+i,+a[e][i].toFixed(2),'number','step="'+(i===2?5:.1)+'"')).join('')+'</div>'+bendPanel+'<details><summary>反应、跳跃与变身</summary>'+field('反应前停顿 · 秒','reactionDelay',a.reactionDelay||0,'number','min="0" max="5" step=".1"')+field('转身用时 · 秒','turnSeconds',a.turnSeconds??.65,'number','min=".15" max="6" step=".05"')+field('此关键帧的体型倍率','scaleKey',(a.scaleKeys||[1,1])[key],'number','min=".01" max="200" step=".1"')+field('跳高 · 米','jumpHeight',a.jumpHeight||0,'number','step=".1" min="0" max="10"')+field('此端台面高度 · 米','groundLevel',(a.groundLevels||[0,0])[key],'number','step=".1" min="0"')+'</details>'+'<div class="duo">'+[['look','转头 °'],['lookUp','抬头 °'],['lean','前倾 °'],['bank','侧倾 °']].map(([k,n])=>field(n,k,poseKeys(a,k)[key],'number','step="5"')).join('')+'</div><p class="hint">角度相对身体。选择起点、终点可分别设置。深色面片指向视线方向。</p>'+'<p class="hint" id="travelStats">'+(a.teleport?'瞬移 · 两点相距 '+travel.gap.toFixed(2)+' 米':esc(travel.label)+' · 路线 '+travel.distance.toFixed(2)+' 米 · 移动 '+travel.time.toFixed(2)+' 秒 · 峰值 '+travel.peak.toFixed(2)+' 米/秒')+'</p>'+speedControl+'<div class="duo">'+field('起动前停留 %','holdIn',Math.round((a.holdIn||0)*100),'number','min="0" max="45"')+field('到位后停留 %','holdOut',Math.round((a.holdOut||0)*100),'number','min="0" max="45"')+'</div>'+'<details'+(Number.isFinite(a.entryMps)||Number.isFinite(a.exitMps)?' open':'')+'><summary>剪点速度</summary>'+boundaryFields+[['enterMoving','入镜'],['leaveMoving','出镜']].map(([k,n])=>select(n,k,[['auto','衔接相邻镜头'],['yes','已经在移动'],['no','静止']].map(([v,label])=>opt(v,label,a[k]===undefined?'auto':a[k]?'yes':'no')).join(''))).join('')+'</details>'+select('画面主体','focus',s.actions.map(v=>opt(v.actor,p.roles.find(r=>r.id===v.actor).name,s.focus)).join(''))+'<details><summary>道具与交接</summary>'+transferEditor(s)+'</details>'+'<p class="hint">局部站位以米为单位。全局悬浮角色在走、跑或停留时都会保持离地。</p><div class="row">'+button('align','对齐前镜落点')+button('addActor','添加在场角色')+button('removeActor','从本镜移出')+'</div>';
    const editor=document.createElement('section');host.prepend(editor);poseEditor(editor,a);
    for(const [k,lo,hi] of [['reactionDelay',0,5],['turnSeconds',.15,6],['jumpHeight',0,10]])bind(k,v=>edit(()=>a[k]=Math.max(lo,Math.min(hi,+v||0))));
    bind('scaleKey',v=>edit(()=>{a.scaleKeys??=[1,1];a.scaleKeys[key]=Math.max(.01,Math.min(200,+v||1));}));bind('groundLevel',v=>edit(()=>{a.groundLevels??=[0,0];a.groundLevels[key]=Math.max(0,Math.min(50,+v||0));}));
@@ -827,7 +839,14 @@ function inspector(){
    }
    bind('vehicleKph',v=>{if(+v>0)edit(()=>{a.targetMps=Math.min(catalog.profiles[role.profile].cap,Math.max(.05,+v/3.6));a.speed=1;});});
    bind('who',v=>{who=v;inspector();});bind('action',v=>edit(()=>a.action=v));bind('focus',v=>edit(()=>s.focus=v));bind('speed',v=>edit(()=>a.speed=Math.min(4,Math.max(.2,+v||1))));
-   bind('flagMotion',v=>edit(()=>{s.prop.flagMotion=v;},{retime:false}));bind('propShape',v=>edit(()=>{s.prop=v==='无'?null:{...(s.prop||{fromActor:a.actor,toActor:a.actor,at:.5,name:'道具'}),shape:v};}));bind('propName',v=>edit(()=>{s.prop.name=v.trim()||'道具';delete s.prop.id;}));for(const k of ['fromActor','toActor'])bind(k,v=>edit(()=>{s.prop[k]=v;s.prop.offscreen=false;}));bind('propAt',v=>edit(()=>s.prop.at=Math.min(.85,Math.max(.15,+v/100))));
+   bind('propTransferMode',v=>edit(()=>{
+    if(!s.prop&&v==='auto')return;
+    s.prop??={name:v==='signal'?'信号':'道具',shape:v==='signal'?'光点':'环形',fromActor:a.actor,toActor:s.actions.find(v=>v.actor!==a.actor)?.actor||a.actor,at:.5};
+    if(v==='auto')delete s.prop.transferMode;else s.prop.transferMode=v;
+   }));
+   bind('signalDelay',v=>edit(()=>{s.prop.signalDelayFrames=Math.max(0,Math.min(240,Math.round(+v)||0));},{retime:false}));
+   if($('removeSignal'))$('removeSignal').onclick=()=>edit(()=>{s.prop=null;});
+   bind('flagMotion',v=>edit(()=>{s.prop.flagMotion=v;},{retime:false}));bind('propShape',v=>edit(()=>{s.prop=v==='无'?null:{...(s.prop||{fromActor:a.actor,toActor:a.actor,at:.5,name:'道具'}),shape:v};}));bind('propName',v=>edit(()=>{s.prop.name=v.trim()||'道具';delete s.prop.id;}));for(const k of ['fromActor','toActor'])bind(k,v=>edit(()=>{s.prop[k]=v;s.prop.offscreen=false;}));bind('propAt',v=>edit(()=>{const signal=isSignalTransfer(p,s);s.prop.at=Math.min(signal?1:.85,Math.max(signal?0:.15,+v/100));}));
    for(const k of ['holdIn','holdOut'])bind(k,v=>edit(()=>a[k]=Math.min(45,Math.max(0,+v||0))/100));
    bind('vehicleDirection',v=>edit(()=>{if(v==='auto')delete a.directionMode;else a.directionMode=v;}));
    [0,1,2].forEach(i=>bind('coord'+i,v=>edit(()=>{a[e][i]=Number(v)||0;if(i===2&&vehicle)a.directionMode='manual';frame=key?s.frames-1:0;})));
@@ -1081,7 +1100,7 @@ function renderProductionSummary(){
   section.append(head);timings.append(section);
   const interval=document.createElement('p');interval.textContent='相邻已标记事件的最大间隔 '+((b-a)/p.fps).toFixed(2)+' 秒（第 '+a+'–'+b+' 帧），连看此段判断动作和停顿。';section.append(interval);
   for(const m of shot.readings){
-   const el=document.createElement('p');el.textContent=m.object+' · '+m.kind+' · '+m.meters.toFixed(2)+' 米 · 均速 '+m.meanMps.toFixed(2)+' 米/秒 · 峰值 '+m.peakMps.toFixed(2)+' 米/秒'+(Number.isFinite(m.stationarySeconds)?' · 停留 '+m.stationarySeconds.toFixed(2)+' 秒':'');section.append(el);
+   const el=document.createElement('p');el.textContent=m.kind==='通信信号'?m.object+' · 发讯 / 收讯灯，无实体位移':m.object+' · '+m.kind+' · '+m.meters.toFixed(2)+' 米 · 均速 '+m.meanMps.toFixed(2)+' 米/秒 · 峰值 '+m.peakMps.toFixed(2)+' 米/秒'+(Number.isFinite(m.stationarySeconds)?' · 停留 '+m.stationarySeconds.toFixed(2)+' 秒':'');section.append(el);
   }
   for(const item of shot.findings)row(shot.id+' · '+dimensions[item.area],item);
  }
@@ -1094,8 +1113,9 @@ function review(){
  if(!issues&&p.visualReview)issues=inspect(p,thumbStage);
  filter.hidden=!issues;list.replaceChildren();
  if(!issues){$('reviewSummary').textContent='点击「开始检查」查看需要处理的镜头和剪点。';return;}
- const rows=p.shots.map((s,i)=>({s,i,items:issues.filter(n=>n.id===s.id),visual:p.visualReview?.rows?.find(v=>v.id===s.id)}));
- const pending=rows.filter(({items,visual})=>items.length||(visual&&visual.result!=='通过'));
+ const oldVisual=p.visualReview&&(p.visualReview.stale||p.visualReview.version!==reviewVersion||(productionReport&&p.visualReview.signature!==productionReport.signature));
+ const rows=p.shots.map((s,i)=>({s,i,items:issues.filter(n=>n.id===s.id),visual:p.visualReview?.rows?.find(v=>v.id===s.id),report:productionReport?.shots.find(v=>v.id===s.id)}));
+ const pending=rows.filter(({items,visual,report})=>report?report.findings.some(f=>!f.reason):items.length||(visual&&(oldVisual||visual.result!=='通过')));
  const visible=reviewScope==='all'?rows:pending;
  $('reviewSummary').textContent=p.shots.length+' 镜 · '+(p.shots.length-1)+' 个剪点 · '+pending.length+' 镜待处理';
  for(const btn of filter.querySelectorAll('button')){
@@ -1103,7 +1123,7 @@ function review(){
   btn.textContent=btn.dataset.scope==='all'?'全部镜头 '+rows.length:'待处理 '+pending.length;
  }
  if(!visible.length){list.innerHTML='<p class="reviewEmpty">当前检查没有待处理项，可切换到全部镜头顺看。</p>';return;}
- list.innerHTML=visible.map(({s,i,items,visual})=>'<article tabindex="-1" data-shot-id="'+esc(s.id)+'" class="reviewcard"><div class="strip"><b>'+esc(s.id+'  '+s.name)+'</b><div class="row"><button data-viewshot="'+i+'">修改本镜</button><button data-cut="'+i+'">连看剪点</button></div></div><p class="'+(items.length?'warn':'ok')+'">'+(items.length?items.map(n=>esc(n.level+' · '+n.msg)).join('<br>'):'数值检查未发现异常')+'</p><p>'+esc(s.entry)+' → '+esc(s.exit)+'</p>'+(visual?'<p><b>Codex · '+esc(visual.result)+(p.visualReview.stale?'（修改前）':'')+'</b> '+esc(visual.evidence)+'</p><p>'+esc(visual.fix)+'</p><button data-repair="'+i+'">按建议修改本镜</button>':'')+field('审片记录','review-'+i,s.review||'')+'</article>').join('');
+ list.innerHTML=visible.map(({s,i,items,visual})=>'<article tabindex="-1" data-shot-id="'+esc(s.id)+'" class="reviewcard"><div class="strip"><b>'+esc(s.id+'  '+s.name)+'</b><div class="row"><button data-viewshot="'+i+'">修改本镜</button><button data-cut="'+i+'">连看剪点</button></div></div><p class="'+(items.length?'warn':'ok')+'">'+(items.length?items.map(n=>esc(n.level+' · '+n.msg)).join('<br>'):'数值检查未发现异常')+'</p><p>'+esc(s.entry)+' → '+esc(s.exit)+'</p>'+(visual?'<p><b>Codex · '+esc(visual.result)+(oldVisual?'（旧版结果）':'')+'</b> '+esc(visual.evidence)+'</p><p>'+esc(visual.fix)+'</p><button data-repair="'+i+'">按建议修改本镜</button>':'')+field('审片记录','review-'+i,s.review||'')+'</article>').join('');
  list.querySelectorAll('[data-viewshot]').forEach(b=>b.onclick=()=>openFromReview(+b.dataset.viewshot,false));
  list.querySelectorAll('[data-cut]').forEach(b=>b.onclick=()=>openFromReview(+b.dataset.cut,true));
  for(const [j,card] of [...list.children].entries()){
@@ -1184,6 +1204,7 @@ async function exportFilm(single=false){
    selected.entryDamage=(set().blocks||[]).filter(b=>eventState(p,shot(),b.name,-1,'损坏')).map(b=>b.name);
    selected.entrySignals=Object.fromEntries((set().blocks||[]).filter(isSignalFixture).map(b=>[b.name,signalState(p,shot(),b.name,-1)]));
    selected.dialogue=dialogueWindow(p,before(idx),before(idx)+selected.frames);project.shots=[selected];project.title+=' · '+project.shots[0].id;delete project.visualReview;}
+ for(const s of project.shots){if(isSignalTransfer(p,s))s.communicationSignal=true;else delete s.communicationSignal;}
  const observations={},speeds={},sound=acousticTimeline(p);
  const total=project.shots.reduce((v,s)=>v+s.frames,0);
  dialog('导出调度参考','<p id="exportInfo">准备渲染…</p><progress id="progress" max="'+total+'" value="0"></progress><p class="hint">每镜生成干净 MP4 和中文提示词，同时保留达芬奇 XML 与 MOV。</p><button id="cancelExport">取消本次导出</button>',true);

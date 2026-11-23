@@ -1,10 +1,11 @@
+import {isSignalTransfer} from './signal-transfer.js';
 // 从导演单指定的拍摄对象找实物，避免在钟面、仪表等插入镜里误把持有者当主体。
 import {Box3, Sphere, Vector2, Vector3, Raycaster} from 'three';
 
 export function detailFixture(p,shot){
  const blocks=p.sets.find(s=>s.id===shot.scene)?.blocks||[];
  if(shot.fixtureFocus)return blocks.find(b=>b.id===shot.fixtureFocus);
- if(shot.prop || !['近景','特写'].includes(shot.scale)||!shot.viewSubject)return null;
+ if((shot.prop&&!isSignalTransfer(p,shot)) || !['近景','特写'].includes(shot.scale)||!shot.viewSubject)return null;
  const named=blocks.map(block=>({block,name:block.name.split(/[（(]/)[0].trim()}))
   .filter(({name})=>name.length>=2 && shot.viewSubject.trim().startsWith(name))
   .sort((a,b)=>b.name.length-a.name.length);
@@ -45,8 +46,8 @@ function fixtureCorners(node,spec){
   result.push(node.localToWorld(new Vector3(x*spec.w,y*spec.h,z*spec.d)));
  return result;
 }
-export function inspectHandProp(s){
- if(!s.prop || s.prop.offscreen)return false;
+export function inspectHandProp(s,p){
+ if(!s.prop || s.prop.offscreen || isSignalTransfer(p,s))return false;
  return s.lens==='细节'||(['近景','特写'].includes(s.scale) && s.prop.name && s.source?.includes(s.prop.name));
 }
 export function fitFreshFixture(p,s,spec,stage){

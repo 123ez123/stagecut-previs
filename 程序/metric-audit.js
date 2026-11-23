@@ -1,3 +1,4 @@
+import {isSignalTransfer} from './signal-transfer.js';
 import {frameMeter} from './metric-samples.js';
 // 复核渲染器实际播放的帧间轨迹。表演源被剪过时，先取原表演的相位，不能直接量新镜头的首尾。
 import catalog from './catalog.json';
@@ -94,7 +95,10 @@ export function metricAudit(p,s,renderedProp){
    if(m)readings.push({object:shot.prop.name,kind:'道具·相对表面',...m});
    if(seconds+.5/fps<slide.seconds)add('repair','prop-window',shot.prop.name,'道具移动 '+meters(slide.meters)+' 需要 '+slide.seconds.toFixed(2)+' 秒，镜内只有 '+seconds.toFixed(2)+' 秒。');
  }
- if(renderedProp){
+ if(isSignalTransfer(p,shot)){
+   readings.push({object:shot.prop.name||'信号',kind:'通信信号',meters:0,peakMps:0,meanMps:0,
+      durationSeconds:0,stationarySeconds:0,peakFrame:Math.round((shot.prop.at??.5)*(s.frames-1))});
+ }else if(renderedProp){
    // 审片已经逐帧量到了持物或滑动物件的世界坐标，优先显示这份实测。
    const i=readings.findIndex(v=>v.object===renderedProp.object&&v.kind==='道具·相对表面');
    if(i>=0)readings.splice(i,1);
