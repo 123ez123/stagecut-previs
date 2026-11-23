@@ -25,7 +25,7 @@ ACTION['properties']['poseCues']=seq(POSE);ACTION['required'].append('poseCues')
 for _key,_fields in [('teleport',dict(frame=N)),('elastic',dict(frame=N,amount=N,attack=N,release=N))]:
     ACTION['properties'][_key]=dict(anyOf=[{'type':'null'},obj(_fields)]);ACTION['required'].append(_key)
 SHOT=obj(dict(scene=S,source=S,title=S,intent=S,entry=S,exit=S,focus=S,seconds=N,lens=enum(LENSES),move=enum(CAMERA),actions=seq(ACTION)))
-SHOT['properties']['prop']={'anyOf':[{'type':'null'},obj(dict(name=S,shape=enum(['环形','盒子','信封','光点']),fromActor=S,toActor=S,at=N))]}
+SHOT['properties']['prop']={'anyOf':[{'type':'null'},obj(dict(name=S,shape=enum(['环形','盒子','信封','光点','信号旗']),fromActor=S,toActor=S,at=N))]}
 SHOT['required'].append('prop')
 for field in ['scale0','scale1','jumpHeight','ground0','ground1','look0','look1','pitch0','pitch1','lean0','lean1','bank0','bank1']:
     ACTION['properties'][field]=N;ACTION['required'].append(field)

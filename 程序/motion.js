@@ -67,15 +67,15 @@ function vehicleBoundary(p,shot,act,role){
   if(!a||a.rideOn||a.teleport||a.takeKeys?.length>1)return null;
   const path=track(a,role),limit=limits(a,role,path);
   const seconds=s.frames/fps*Math.max(.05,1-(a.holdIn||0)-(a.holdOut||0));
-  return {a,path,limit,cap:Math.min(limit.v,path.total/seconds)};
+  return {a,path,limit,frames:s.frames,average:Math.min(limit.v,path.total/seconds)};
  }
  const here=segment(shot,act);
- function request(seg,edge,free){
+ function request(seg,edge,free,otherPinned=false){
   const isEntry=edge==='start',a=seg.a,hold=isEntry?a.holdIn:a.holdOut,moving=isEntry?a.enterMoving:a.leaveMoving;
   if(hold>0||moving===false)return 0;
   const pinned=isEntry?a.entryMps:a.exitMps;
-  if(Number.isFinite(pinned))return clamp(pinned,0,seg.cap);
-  return free||moving===true?seg.cap:0;
+  if(Number.isFinite(pinned))return clamp(pinned,0,seg.limit.v);
+  return free||moving===true?(otherPinned?seg.limit.v:seg.average):0;
  }
  function other(i){
   const s=p.shots[i];
@@ -92,16 +92,64 @@ function vehicleBoundary(p,shot,act,role){
   for(;before>=0;before--){const v=other(before);if(!v)break;if(!connects(v,line[0])){leftStop=true;break;}line.unshift(v);}
   for(;after<p.shots.length;after++){const v=other(after);if(!v)break;if(!connects(line.at(-1),v)){rightStop=true;break;}line.push(v);}
  }
- const cuts=[leftStop?0:request(line[0],'start',false)];
- for(let i=1;i<line.length;i++)cuts.push(Math.min(request(line[i-1],'end',true),request(line[i],'start',true)));
- cuts.push(rightStop?0:request(line.at(-1),'end',false));
- for(let i=0;i<line.length;i++){
-  const g=line[i];cuts[i+1]=Math.min(cuts[i+1],Math.sqrt(cuts[i]**2+2*g.limit.acc*g.path.total));
+ function external(i,seg,enter,stopped){
+  if(stopped)return 0;
+  const boundary=request(seg,enter?'start':'end',false);
+  if(index<0)return boundary;
+  const s=p.shots[i],b=s?.scene===shot.scene?s.actions.find(b=>b.actor===act.actor):null;
+  if(!b)return boundary;
+  if(b.teleport||b.rideOn)return 0;
+  if(!b.takeKeys?.length)return boundary;
+  // 特制关键帧路线不能被自动改写；只读取其端点实际运动方向和速度作为邻接约束。
+  const sample=takeMotion(s,b),dt=1/Math.max(1,s.frames);
+  const first=sample.at(enter?1-dt:0),last=sample.at(enter?1:dt);
+  const tangent=delta(last.position,first.position),ours=enter?seg.path.entry:seg.path.exit;
+  const q=enter?last.position:first.position,mark=enter?seg.a.start:seg.a.end;
+  if(Math.hypot(q[0]-mark[0],q[2]-mark[1])>.12||!length(tangent)||!length(ours)||dot(tangent,ours)/(length(tangent)*length(ours))<.92)return 0;
+  return Math.min(request(seg,enter?'start':'end',true,true),enter?sample.exit:sample.entry);
  }
- for(let i=line.length-1;i>=0;i--){
-  const g=line[i];cuts[i]=Math.min(cuts[i],Math.sqrt(cuts[i+1]**2+2*g.limit.acc*g.path.total));
+ const cuts=[external(before,line[0],true,leftStop)];
+ for(let i=1;i<line.length;i++){
+  const left=line[i-1],right=line[i];
+  cuts.push(Math.min(request(left,'end',true,Number.isFinite(right.a.entryMps)),request(right,'start',true,Number.isFinite(left.a.exitMps))));
+ }
+ cuts.push(external(after,line.at(-1),false,rightStop));
+ // 当剪点速度高于本镜平均速度，可以先减速、再提速。仅在就算最大制动也
+ // 放不下两个端点时才降低要求值。所有相邻镜共享同一个 cuts，不会各降各的。
+ for(let pass=0;pass<=line.length;pass++){
+  const prior=cuts.slice();
+  for(let i=0;i<line.length;i++){
+   const g=line[i];cuts[i+1]=Math.min(cuts[i+1],Math.sqrt(cuts[i]**2+2*g.limit.acc*g.path.total));
+  }
+  for(let i=line.length-1;i>=0;i--){
+   const g=line[i];cuts[i]=Math.min(cuts[i],Math.sqrt(cuts[i+1]**2+2*g.limit.acc*g.path.total));
+  }
+  for(let i=0;i<line.length;i++){
+   const g=line[i],u=cuts[i],w=cuts[i+1],a=g.limit.acc;
+   const time=Math.max(0,(g.frames-1+(w>0?1:0))/fps)*(1-(g.a.holdIn||0)-(g.a.holdOut||0));
+   const floorDistance=k=>{
+    const start=u*k,end=w*k,T=Math.max(time,Math.abs(start-end)/a);
+    return cruisingDistance(T,start,end,Math.max(0,(start+end-a*T)/2),a);
+   };
+   if(floorDistance(1)>g.path.total+1e-8){
+    let lo=0,hi=1;for(let n=0;n<40;n++){const m=(lo+hi)/2;if(floorDistance(m)<=g.path.total)lo=m;else hi=m;}
+    cuts[i]*=lo;cuts[i+1]*=lo;
+   }
+  }
+  if(cuts.every((n,i)=>Math.abs(n-prior[i])<1e-8))break;
  }
  const at=line.indexOf(here);return [cuts[at],cuts[at+1]];
+}
+// 在给定时长内，以不超过 acc 的加/减速度接上巡航速度 c。积分包含两端的
+// 三角形面积，在巡航高于或低于两个端点时使用同一条公式。
+function cruisingDistance(T,u,w,c,acc){
+ return c*T+((u-c)*Math.abs(u-c)+(w-c)*Math.abs(w-c))/(2*acc);
+}
+function fitCruise(T,d,u,w,cap,acc){
+ let lo=Math.max(0,(u+w-acc*T)/2),hi=Math.min(cap,(u+w+acc*T)/2);
+ for(let i=0;i<38;i++){const c=(lo+hi)*.5;if(cruisingDistance(T,u,w,c,acc)<d)lo=c;else hi=c;}
+ const c=(lo+hi)*.5,first=Math.abs(u-c)/acc,last=Math.abs(w-c)/acc;
+ return {middle:c,peak:Math.max(u,w,c),rampUp:first,rampDown:last,cruise:Math.max(0,T-first-last),time:T};
 }
 function travel(d,acc,u,v,cap){
  const peak=Math.min(cap,Math.sqrt(Math.max(0,acc*d+(u*u+v*v)/2)));
@@ -135,27 +183,30 @@ export function motion(p,s,a){
  if(a.takeKeys?.length>1)return takeMotion(s,a);
  const role=p.roles.find(r=>r.id===a.actor),path=track(a,role),d=path.total;
  const {v,acc}=limits(a,role,path);
- const [u,w]=['汽车','赛车'].includes(role.profile)?vehicleBoundary(p,s,a,role):[edgeSpeed(p,s,a,role,path,true),edgeSpeed(p,s,a,role,path,false)];
+ const motor=['汽车','赛车'].includes(role.profile);
+ const [u,w]=motor?vehicleBoundary(p,s,a,role):[edgeSpeed(p,s,a,role,path,true),edgeSpeed(p,s,a,role,path,false)];
  // 连续运动的出镜点正好属于下一镜首帧。上一镜提前一帧采样，避免剪点重复同一位置而突然停顿。
  const seconds=Math.max(0,(s.frames-1+(w>0?1:0))/fps);
  const start=seconds*(a.holdIn||0),available=Math.max(0,seconds*(1-(a.holdIn||0)-(a.holdOut||0)));
  let profile=travel(d,acc,u,w,v);
  const minFrames=(w>0?0:1)+Math.ceil((profile.time/Math.max(.1,1-(a.holdIn||0)-(a.holdOut||0)))*fps-1e-8);
  // 两个剪点都在移动时将多余时间分给巡航；只有停止端允许留白。
- if(u>0&&w>0&&available>profile.time+.0001){
+ if(motor&&(u>0||w>0)&&available>=profile.time-1e-8){
+   profile=fitCruise(Math.max(available,profile.time),d,u,w,v,acc);
+ }else if(u>0&&w>0&&available>profile.time+.0001){
    let lo=Math.max(u,w),hi=profile.peak;
    for(let i=0;i<28;i++){const m=(lo+hi)/2;if(travel(d,acc,u,w,m).time>available)lo=m;else hi=m;}
    profile=travel(d,acc,u,w,hi);
  }
  const begin=start+(w>0&&u===0?Math.max(0,available-profile.time):0);
- const {peak,rampUp,rampDown,cruise,time}=profile;
+ const {peak,rampUp,rampDown,cruise,time}=profile,middle=profile.middle??peak;
  function at(t){
    const local=clamp(t*seconds-begin,0,time);
    let dist,speed;
-   if(local<rampUp){speed=u+acc*local;dist=(u+speed)*local/2;}
-   else if(local<rampUp+cruise){speed=peak;dist=(u+peak)*rampUp/2+peak*(local-rampUp);}
-   else{const left=time-local;speed=w+acc*left;dist=d-(w+speed)*left/2;}
-   if(t*seconds<begin||t*seconds>begin+time)speed=0;
+   if(local<rampUp){speed=u+Math.sign(middle-u)*acc*local;dist=(u+speed)*local/2;}
+   else if(local<rampUp+cruise){speed=middle;dist=(u+middle)*rampUp/2+middle*(local-rampUp);}
+   else{const left=time-local;speed=w+Math.sign(middle-w)*acc*left;dist=d-(w+speed)*left/2;}
+   if(t*seconds<begin-1e-7||t*seconds>begin+time+1e-7)speed=0;
    dist=clamp(dist,0,d);
    let lo=0,hi=path.divisions;
    while(hi-lo>1){const mid=(lo+hi)>>1;if(path.dist[mid]<dist)lo=mid;else hi=mid;}

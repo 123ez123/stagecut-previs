@@ -62,7 +62,7 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
     people.push({id:a.actor,label:name+'·头部',v:new T.Sphere(n.head.getWorldPosition(V()),(.16*(n.helmet.visible?1:0)||.14)*n.p.scale.x-tol)});
    }
    for(const n of st.set.children){
-    if(n.userData.fixture)visibleMeshes(n,n.uuid,n.userData.label||'布景',parts);
+    if(n.userData.fixture&&!n.userData.paint)visibleMeshes(n,n.uuid,n.userData.label||'布景',parts);
     else if(n.userData.auditAsset)visibleMeshes(n,n.uuid,n.userData.auditAsset,parts);
    }
    if(st.coast){

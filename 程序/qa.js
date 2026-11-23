@@ -39,6 +39,15 @@ export function inspect(p,stage){
    if(s.prop&&!s.prop.offscreen&&![s.prop.fromActor,s.prop.toActor].every(id=>actor(s,id)))add(s,'道具持有人在本镜调度表中缺席。','道具');
    for(const a of s.actions){
      const m=motion(p,s,a);
+     if(a.teleport&&a.teleport.frame>0&&a.teleport.frame<s.frames){
+       // 只抽这一跳前后两帧。相机与角色一起瞬移时，首/中/尾三张图看不出布景跳变。
+       const cut=a.teleport.frame,last=s.frames-1;
+       stage.at(p,s,(cut-1)/last,false);const oldCam=stage.cameraData().eye,from=stage.project(a.actor);
+       stage.at(p,s,cut/last,false);const newCam=stage.cameraData().eye,to=stage.project(a.actor);
+       const d=Math.hypot(...newCam.map((v,i)=>v-oldCam[i]));
+       if(from.visible&&to.visible&&d>Math.max(.15,m.gap*.5)&&Math.hypot(to.x-from.x,to.y-from.y)<.17)
+         add(s,'第 '+cut+' 帧相机随瞬移移动 '+d.toFixed(2)+' 米，角色在画框中的位置几乎相同。需要看清两个落点时，可解除本镜跟拍。','构图');
+     }
      if(m.minFrames>s.frames)add(s,'当前镜长无法在速度上限内走完 '+m.distance.toFixed(2)+' 米。','速度');
      if(!a.teleport&&a.action==='跑'&&m.peak<2&&!p.roles.find(r=>r.id===a.actor).float)add(s,'快速移动只涉及 '+m.distance.toFixed(2)+' 米，峰值 '+m.peak.toFixed(2)+' 米/秒。画面按短距起动或原地处理。','调度');
    }

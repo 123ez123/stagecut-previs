@@ -1,5 +1,5 @@
 import {inheritedFixture} from './fixture-motion.js';
-import {raceCourse,drawRaceCourse} from './race-course.js';
+import {raceCourse,drawRaceCourse,disposeRaceCourse,closestCourseFrame} from './race-course.js';
 import {applyTracking,cameraRoll} from './camera-kits.js';
 import {buildSilhouette,silhouetteBounds} from './silhouettes.js';
 import {pickSceneTarget} from './framing-target.js';
@@ -103,9 +103,25 @@ export function setPieces(kind){
  }
  return parts;
 }
+function paintCourseFixture(root,item,route){
+ if(!route||item.kind!=='其他'||[item.w,item.h,item.d].some(n=>Math.abs(n-.6)>.001))return false;
+ const label=item.name.split(/[（(]/)[0];
+ // AI 尚未给尺寸的线路说明不占据实体体积；真正的路面和纵向虚线由赛道系统绘制。
+ if(/赛道(?:地面|路面)?$|直道白线组/.test(label))return true;
+ if(!/发车格|起跑格|刹车标|制动标/.test(label))return false;
+ const sample=closestCourseFrame(route,item.x,item.z),stripe=group(root,item.x,.017+item.y,item.z);
+ stripe.rotation.y=sample?Math.atan2(sample.dx,sample.dz):rad(item.yaw||0);stripe.scale.setScalar(item.scale||1);
+ stripe.userData.fixture=item.id;stripe.userData.label=item.name;stripe.userData.paint=true;
+ const tint=item.color||'#e5e7dc';
+ if(/发车格|起跑格/.test(label)){
+  box(stripe,tint,0,0,2,2.75,.014,.15);
+  for(const side of [-1,1])box(stripe,tint,side*1.29,0,.6,.15,.014,2.8);
+ }else for(const z of [-.4,.4])box(stripe,tint,0,0,z,8,.014,.24);
+ return true;
+}
 function architecture(set,route){
  const root=new T.Group();
- if(route)drawRaceCourse(root,route,group,box);
+ if(route)drawRaceCourse(root,route,group,box,set);
  else if(set.road){const [x0,x1,z0,z1]=set.road,x=(x0+x1)/2,z=(z0+z1)/2;
    box(root,'#6e777a',x,-.025,z,x1-x0,.05,z1-z0);
    for(let k=z0+2;k<z1;k+=9)box(root,'#b9bdac',x,.004,k,.12,.01,3);
@@ -123,11 +139,12 @@ function architecture(set,route){
  }
  for(const piece of setPieces(set.kind)){
    const [x,y,z]=piece.xyz,[w,h,d]=piece.size;
-   const base=group(root,x,y-h/2+(piece.id==='ground'?(set.floorOffset||0):0),z);
+   const base=group(root,x,y-h/2+(piece.id==='ground'?(set.floorOffset||0)-(route?.14:0):0),z);
    box(base,piece.id==='ground'&&set.floorColor?set.floorColor:piece.color,0,h/2,0,w,h,d);
    base.scale.setScalar(set.pieceScales?.[piece.id]??1);
  }
  for(const item of set.blocks||[]){
+   if(paintCourseFixture(root,item,route))continue;
    const support=item.supportId&&set.blocks.find(b=>b.id===item.supportId);
    const base=group(root,item.x,support?support.y+support.h*support.scale:item.y,item.z);base.rotation.y=rad(item.yaw);base.scale.setScalar(item.scale);
    base.userData.fixture=item.id;base.userData.label=item.name;
@@ -266,6 +283,9 @@ export class Stage{
   this.propVariants={'环形':this.prop.children.slice()};
   this.propVariants['盒子']=[box(this.prop,'#c99a51',0,0,0,.16,.12,.13)];
   this.propVariants['信封']=[box(this.prop,'#eee0a7',0,0,0,.22,.14,.018)];
+  const flag=group(this.prop);box(flag,'#594536',0,.36,0,.025,.76,.025);
+  box(flag,'#fdc639',.215,.565,0,.43,.31,.018);
+  this.propVariants['信号旗']=[flag];
   this.propVariants['光点']=[ball(this.prop,'#ffe082',0,0,0,.08)];
   if(!opts.offscreen){
    this.orbit=new OrbitControls(this.cam,this.r.domElement);this.orbit.enabled=false;this.orbit.minDistance=this.cam.near*2;this.orbit.maxDistance=this.cam.far;this.orbit.enableDamping=false;
@@ -305,14 +325,14 @@ export class Stage{
  }
  cameraData(){return {eye:this.cam.position.toArray(),aim:(this.orbit?.target||this.cameraAim).toArray(),fov:this.cam.fov};}
  prepare(p,shot){
-  const set=p.sets.find(v=>v.id===shot.scene);const route=raceCourse(p,set);const signature=JSON.stringify(route)+'|'+set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor])+'|'+set.kind+'|'+JSON.stringify(set.blocks||[])+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
+  const set=p.sets.find(v=>v.id===shot.scene);const route=raceCourse(p,set);const signature=(route?.signature||'')+'|'+set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor])+'|'+set.kind+'|'+JSON.stringify(set.blocks||[])+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
   if(signature!==this.sceneSignature){
     this.world.background.set(set.sky||'#adb7ac');
     const ambient=this.world.getObjectByProperty('type','HemisphereLight'),sun=this.world.getObjectByProperty('type','DirectionalLight');
-    ambient.color.set(set.sky?'#edf6ff':'#fff1da');ambient.groundColor.set(set.sky?'#778eaa':'#94969c');sun.color.set(set.sky?'#ffefdb':'#ffdfa5');this.world.fog.color.set(set.sky||'#b6bcae');this.world.fog.density=route?.002:set.sky?.015:set.road?.002:.026;this.sceneSignature=signature;const serial=++this.serial;if(this.set)this.world.remove(this.set);
+    ambient.color.set(set.sky?'#edf6ff':'#fff1da');ambient.groundColor.set(set.sky?'#778eaa':'#94969c');sun.color.set(set.sky?'#ffefdb':'#ffdfa5');this.world.fog.color.set(set.sky||'#b6bcae');this.world.fog.density=route?.002:set.sky?.015:set.road?.002:.026;this.sceneSignature=signature;const serial=++this.serial;if(this.set){disposeRaceCourse(this.set);this.world.remove(this.set);}
     this.set=architecture(set,route);this.world.add(this.set);
     this.coast=set.coast?buildCoast(this.set,set.coast):null;
-    if(this.coast){this.world.fog.density=.0048;this.cam.near=.06;}else this.cam.near=.012;
+    if(this.coast){this.world.fog.density=.0048;this.cam.near=.06;}else this.cam.near=route?.08:.012;
     this.sceneReady=Promise.all([...(this.set.userData.texturesReady||[]),...(set.assets||[]).map(async asset=>{
       const template=await loadAsset(asset);if(serial!==this.serial)return;const item=template.clone(true);
       item.userData.auditAsset=asset.name||"场景模型";item.position.set(asset.x,asset.y,asset.z);item.scale.setScalar(asset.scale);item.rotation.y=rad(asset.yaw);this.set.add(item);
@@ -521,7 +541,14 @@ export class Stage{
     const surface=prop.restOn||((shot.events||[]).some(e=>e.kind==='滑动')?'slide':'');
     if(prop.restOn){const f=p.sets.find(v=>v.id===shot.scene).blocks?.find(b=>b.name===prop.restOn);
      if(f)this.prop.position.copy(fixturePoint(f,to,f.y+f.h*f.scale+.018,.42,.40,prop.restPoint));}
-    this.prop.rotation.x=surface?-Math.PI/2:0;this.prop.position.y+=.006;this.prop.rotation.y=.1;this.prop.visible=true;
+    this.prop.rotation.x=surface?-Math.PI/2:0;this.prop.position.y+=.006;this.prop.rotation.y=.1;this.prop.rotation.z=0;this.prop.visible=true;
+    if(which==='信号旗'){
+     // 旗杆的局部原点在握点。举旗与落旗共享两端姿态，便于让剪点对齐。
+     const holder=this.cast[prop.fromActor];this.prop.rotation.y=holder?.p.rotation.y||0;
+     const up=-.12,down=-1.95,mode=prop.flagMotion||'举稳',beat=prop.at??.5;
+     const half=Math.min(.12,5/Math.max(1,shot.frames-1)),u=T.MathUtils.smoothstep(t,beat-half,beat+half);
+     this.prop.rotation.z=mode==='落旗'?mix(up,down,u):mode==='举旗'?mix(down,up,u):mode==='收稳'?down:up;
+    }
     // 接触点随物件移动，只在抓取或推送时出现，身体保持简模。
     if(ev&&['滑动','取物'].includes(ev.kind)){
       const node=this.cast[ev.kind==='取物'?prop.toActor:prop.fromActor];
@@ -653,5 +680,5 @@ export class Stage{
   }
   return new Promise((ok,fail)=>surface.toBlob(b=>b?ok(b):fail(Error('画面读取失败')),'image/jpeg',.91));
  }
- dispose(){this.orbit?.dispose();this.r.dispose();this.r.forceContextLoss();this.r.domElement.remove();}
+ dispose(){disposeRaceCourse(this.set);this.orbit?.dispose();this.r.dispose();this.r.forceContextLoss();this.r.domElement.remove();}
 }
