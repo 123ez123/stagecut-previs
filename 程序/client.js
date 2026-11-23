@@ -1,3 +1,4 @@
+import {createSceneReferences,sceneReferenceSummary} from './scene-reference.js';
 import {runMeter,taskMarkup,pollTask,renderTaskTiming} from './task-progress.js';
 import {outlineProgress,outlineSignature,watchOutline} from './outline-progress.js';
 import {renderSpeedInspector} from './speed-inspector.js';
@@ -333,7 +334,7 @@ function planEvidence(c,index){
  (m.exceptionQuote?'<p>特殊依据 · '+esc(m.exceptionQuote)+'</p>':'')+'</details>').join('')+'</details>';
 }
 function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.outline){
- const input=inputForOutline(),monitoring=!!activeOutline&&sameOutline(activeOutline.input,input);
+ const input=inputForOutline(),monitoring=!!activeOutline&&sameOutline(activeOutline.input,input),rehearsing=$('rehearsalDock').dataset.running==='true';
  $('split').disabled=!active||monitoring||busy;$('manual').disabled=monitoring||busy;$('split').title=active?'使用当前导演单生成镜头':'先生成与当前剧本一致的导演单';
  const ready=Boolean(active?.cards?.length),hasScript=Boolean($('scriptInput').value.trim());
  const lookup=outlineLookup&&sameOutline(input,outlineLookup.input)?outlineLookup:null;
@@ -342,11 +343,11 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  $('planShots').classList.toggle('lime',!ready);
  $('split').classList.toggle('lime',ready);
  const retry=!!active&&rehearsalIssue?.plan===active;
- $('split').textContent=busy&&!$('rehearsalDock').hidden?'正在排演…':retry?'继续未完成的排演':'按导演单排演';
- $('scriptNext').textContent=lookup?(lookup.state==='checking'?'正在核对本作品的拆镜记录。':'请先重新查询原任务。'):monitoring?'正在拆镜，可在导演镜头表查看进度与阶段稿。':ready?'核对逐镜方案后，点「按导演单排演」。':
+ $('split').textContent=rehearsing?'正在排演…':retry?'继续未完成的排演':'按导演单排演';
+ $('scriptNext').textContent=lookup?(lookup.state==='checking'?'正在核对本作品的拆镜记录。':'请先重新查询原任务。'):monitoring?'正在拆镜，可在导演镜头表查看进度与阶段稿。':rehearsing?'正在排演这版导演单。可继续阅读；修改草稿不会被本次结果覆盖。':ready?'核对逐镜方案后，点「按导演单排演」。':
   plan?'剧本或设定已有更新，重新生成导演单后即可排演。':
   hasScript?(p.script?.trim()===$('scriptInput').value.trim()&&!awaitingRehearsal()?'点已排演镜头进入拍摄，也可从剧本生成导演单。':'剧本已就绪，可生成导演单。'):'粘贴场次、动作和对白后生成导演单。';
- if(retry&&!monitoring&&!lookup)$('scriptNext').textContent=rehearsalIssue.summary;
+ if(retry&&!monitoring&&!lookup&&!rehearsing)$('scriptNext').textContent=rehearsalIssue.summary;
 }
 async function recoverJobs(){
  if(busy)return;
@@ -1167,9 +1168,10 @@ async function runOutline(input,mode='watch'){
   if(!record){
    const signature=await outlineSignature(input.script,input.settings,input.rulesVersion);
    await saveNow();
-   const library=await sceneLibrary();
+   const refs=await sceneLibrary();
+   const library=refs.refs;
    if(controller.signal.aborted)return;
-   view.update({phase:'prepare',text:'正在向工作台提交剧本…'});
+   view.update({phase:'prepare',text:'正在向工作台提交剧本…',detail:sceneReferenceSummary(refs)});
    if(inEpisode){record={signature,start:Date.now()/1000};rememberOutline(record,input);}
    const task=await api('outline',{script:input.script,settings:input.settings,library,project:projectId,episode:episodeId,localSettings:input.localSettings,rulesVersion:input.rulesVersion});
    if(controller.signal.aborted)return;
@@ -1220,7 +1222,7 @@ function startProgress(title,msg,extra=''){
 }
 function taskDock(){
  const host=$('rehearsalDock'),body=$('rehearsalDockBody'),switcher=$('rehearsalDockToggle');
- host.hidden=false;body.innerHTML=taskMarkup;switcher.hidden=false;
+ host.hidden=false;host.dataset.running='true';body.innerHTML=taskMarkup;switcher.hidden=false;
  const meterBody=body.querySelector('.taskMeter'), heading=meterBody.querySelector('.taskHeading');
  function expand(open){
   host.classList.toggle('isCollapsed',!open);switcher.setAttribute('aria-expanded',String(open));
@@ -1231,13 +1233,13 @@ function taskDock(){
  expand(true);
  return {body,
   finish(message){
-   expand(true);switcher.hidden=true;
+   expand(true);switcher.hidden=true;delete host.dataset.running;
    const note=document.createElement('p');note.setAttribute('role','status');note.textContent=message;
    const close=document.createElement('button');close.type='button';close.textContent='关闭任务提示';close.onclick=()=>{host.hidden=true;};
    body.replaceChildren(note,close);
   },
   error(message){
-   expand(true);switcher.hidden=true;
+   expand(true);switcher.hidden=true;delete host.dataset.running;
    const note=document.createElement('p');note.setAttribute('role','alert');note.textContent=message;
    const close=document.createElement('button');close.type='button';close.textContent='关闭任务提示';close.onclick=()=>{host.hidden=true;};
    body.replaceChildren(note,close);
@@ -1563,15 +1565,14 @@ async function exportFilm(single=false){
  }catch(e){if(id)await api('abort',{id}).catch(()=>{});dialog('导出结束','<p>'+esc(e.message)+'</p>');status(e.message);}
  finally{stopProgress();rend?.dispose();busy=false;scheduleThumbs();}
 }
-async function sceneLibrary(){
- const refs=[];for(const set of p.sets.filter(s=>s.assets.length||s.blocks?.length)){
-   const meta={name:set.name,blocks:set.blocks||[],assets:set.assets.map(({name,type,x,y,z,scale,yaw})=>({name,type,x,y,z,scale,yaw}))};
-   if(!stage.hasWebGL){refs.push(meta);continue;}
-   const root=p.shots.find(s=>s.scene===set.id)||{...shot(),scene:set.id};const off=new Stage(document.createElement('div'),{offscreen:true});off.resize(400,225);
-   try{off.prepare(p,root);await off.ready;off.at(p,root,.5);refs.push({...meta,image:off.r.domElement.toDataURL('image/jpeg',.78)});}
-   finally{off.dispose();}
- }return refs;
-}
+const collectSceneReferences=createSceneReferences({renderer(){
+ const off=new Stage(document.createElement('div'),{offscreen:true});off.resize(400,225);
+ return {async image(project,shot){
+  off.prepare(project,shot);await off.ready;off.at(project,shot,.5);
+  return off.r.domElement.toDataURL('image/jpeg',.78);
+ },dispose(){off.dispose();}};
+}});
+function sceneLibrary(){return collectSceneReferences(p,shot(),{webgl:stage.hasWebGL});}
 function wirePreviewSize(){
  const panel=$('stagePage'),button=$('expandPreview');
  let enteredFullscreen=false;
@@ -1755,18 +1756,22 @@ function wire(){
    const plan=currentPlan(),sourcePlan=clone(p.planDraft),localSettings=$('rulesInput').value.trim();
    if(!manual&&!plan)throw Error('请先生成导演单');
    const submittedRevision=rev;
-   let job=existingJob;
+   let job=existingJob,refs=null;
    if(!job){
     if(persistent){taskStep('正在保存排演依据…');await saveNow();}
     if(!manual)taskStep('正在读取布景资料…');
-    const library=manual?[]:await sceneLibrary();
+    refs=manual?null:await sceneLibrary();const library=refs?.refs??[];
     if(persistent&&rev!==submittedRevision)throw Error('排演提交前作品已修改。新草稿已保留，请按当前版本重新排演。');
-    taskStep('正在向工作台提交排演…');
+    taskStep('正在向工作台提交排演…',{detail:refs?sceneReferenceSummary(refs):''});
     ({job}=await api('split',{script,settings,manual,library,project:projectId,episode:persistent?episodeId:undefined,
      localSettings,rulesVersion:projectMeta?.rulesVersion,outline:manual?null:plan}));
    }
-   // 模型已接单、剧本已保存，此时离开作品也不会取消排演；重新进入会接回同一任务。
+   // 模型已接单、剧本已保存，此时离开作品也不会取消排演;重新进入会接回同一任务。
    let background;
+   if(refs){
+    const prep=document.createElement('p');prep.className='hint taskReferenceTiming';
+    prep.textContent=sceneReferenceSummary(refs);progressHost.append(prep);
+   }
    if(persistent){
     background=document.createElement('a');background.className='taskBackground';
     background.href='/?project='+encodeURIComponent(projectId);

@@ -96,3 +96,5 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
 .rehearsalDock #rehearsalDockBody>button{margin:.25rem .4rem 0 0}
 #screen #webglNotice{position:absolute;z-index:3;left:12%;right:12%;top:24%;padding:1rem;color:var(--ink,#eee);background:var(--surface,#191d1b);border-radius:.5rem;pointer-events:none}
 #screen #webglNotice[hidden], #screen:has(#mapCanvas:not([hidden])) #webglNotice{display:none}
+
+.rehearsalDock.isCollapsed .taskReferenceTiming{display:none}
