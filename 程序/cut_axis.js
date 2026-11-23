@@ -2,7 +2,7 @@
 export function reverseTravel(prev,shot){
  if(!prev||prev.scene!==shot.scene||shot.jumpCut)return null;
  for(const a of [shot.actions.find(v=>v.actor===shot.focus),...shot.actions].filter(Boolean)){
-  const b=prev.actions.find(v=>v.actor===a.actor);if(!b)continue;
+  const b=prev.actions.find(v=>v.actor===a.actor);if(!b||a.teleport||b.teleport)continue;
   const delta=v=>[v.end[0]-v.start[0],v.end[1]-v.start[1]],u=delta(b),v=delta(a),l=Math.hypot(...u),m=Math.hypot(...v);
   if(l<.5||m<.5||(u[0]*v[0]+u[1]*v[1])/(l*m)<.85)continue;
   function side(cam,pt,dir,len){

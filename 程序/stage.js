@@ -4,7 +4,7 @@ import {stageSection,stageActor} from './reaction.js';
 import {cameraEye,cameraProgress} from './camera-path.js';
 import * as T from 'three';
 import {createField,fieldFrame} from './energyfield.js';
-import {perform,eventState,isSignalFixture,signalState} from './performance.js';
+import {elasticScale,perform,eventState,isSignalFixture,signalState} from './performance.js';
 import {poseAt} from './posebeats.js';
 import {keySample} from './keytrack.js';
 import {buildCoast,coastFrame} from './coast.js';
@@ -28,12 +28,24 @@ function puppet(scene,role){
  ball(head,'#e8e5d9',0,0,0,.14);
  const face=mesh(head,shape('face-patch',()=>new T.SphereGeometry(.1415,28,10,0,Math.PI*2,0,.55).rotateX(Math.PI/2)),'#647671',0,0,0,1,1,1);
  face.castShadow=false;face.receiveShadow=false;
+ let axles=null;
  if(!role.model&&['汽车','赛车'].includes(role.profile)){
    torso.position.y=.35;head.position.set(0,.7,-.12);head.children.forEach(c=>c.visible=false);
    box(head,role.color,0,.06,0,.93,.48,1.32);
    box(head,'#536c70',0,.09,.66,.78,.28,.025);
+   // 底盘直接随整车平移，轮子不会随避震产生的车身俯仰翘离地面。
+   axles=group(p);
    for(const side of [-1,1]){
-    for(const beam of [-.91,.91])mesh(body,shape('tyre',()=>new T.CylinderGeometry(1,1,1,12).rotateZ(Math.PI/2)),'#344044',side*.593,.205,beam,.16,.205,.205);
+    for(const beam of [-1,1]){
+     const wheel=group(axles,side*.593,.205,beam*.91);
+     wheel.name='wheel_'+(beam===1?'front':'back')+'_'+(side===1?'left':'right');
+     wheel.userData.side=side;wheel.userData.beam=beam;
+     mesh(wheel,shape('tyre',()=>new T.CylinderGeometry(1,1,1,24).rotateZ(Math.PI/2)),'#344044',0,0,0,.16,.205,.205);
+     // 旋转标记与轮心分开，让跟焦保持在轮轴中心，白模转速仍能看见。
+     const hub=group(wheel,side*.081,0,0);hub.name='hub';
+     ball(hub,'#8b9798',0,0,0,.014,.074,.074);
+     box(hub,'#c6d2d2',side*.012,.038,0,.012,.13,.018);
+    }
     box(body,'#f5f1cd',side*.43,.55,1.497,.23,.10,.012);
     box(body,'#632f33',side*.43,.54,-1.497,.24,.09,.012);
    }
@@ -61,7 +73,7 @@ function puppet(scene,role){
   box(helmet,'#ffd064',0,.145,0,.045,.012,.095);
   for(const side of [-1,1]){const palm=ball(grips,'#e0ad76',side*.127,.37,.261,.037,.032,.043);palm.userData.side=side;}
  }
- return {p,body,torso,head,face,contact,glints,helmet,grips};
+ return {p,body,torso,head,face,contact,glints,helmet,grips,axles};
 }
 // 布景按实际摆位做成独立体块；每块有稳定编号，用场次共享的倍率以底面中心为基准缩放。
 export function setPieces(kind){
@@ -329,10 +341,12 @@ export class Stage{
    // 站位继承角色规则，浮空优先于局部步态。速度改变抵达过程，起点和终点仍对齐剪点。
    const local=clamp((t-(a.holdIn||0))/(1-(a.holdOut||0)-(a.holdIn||0)),0,1);
    const plan=motion(p,shot,a),pose=perform(a,role,shot,t,plan),sample=pose.pos,[x,air,z]=sample.position;
-   const smooth=plan.distance>.005?sample.fraction:local*local*(3-2*local);
-   const authored=a.takeKeys?keySample(a,t*(shot.frames-1)/shot.frames):null;
+   const smooth=a.teleport||plan.distance>.005?sample.fraction:local*local*(3-2*local);
+   const authored=!a.teleport&&a.takeKeys?keySample(a,t*(shot.frames-1)/shot.frames):null;
    const yaw=authored?authored[4]:pose.yaw,vehicle=['汽车','赛车'].includes(role.profile),cat=role.profile==='大型猫科';
-   n.p.visible=true;n.p.scale.setScalar(role.height*pose.scale);n.p.rotation.y=rad(yaw);n.p.position.set(x,air+pose.altitude,z);
+   const [wide,tall]=elasticScale(a.elastic,t*(shot.frames-1));
+   n.p.visible=true;n.p.scale.setScalar(role.height*pose.scale);
+   n.body.scale.set(wide,tall,wide);n.p.rotation.y=rad(yaw);n.p.position.set(x,air+pose.altitude,z);
    const angle=(field)=>{const [first,last]=poseKeys(a,field);return mix(first,last,smooth);};
    // 只做一次起势和收势。沿身体前方的加速位移可以产生小幅倾斜，停住时完全静止。
    const displacement=Math.hypot(a.end[0]-a.start[0],a.end[1]-a.start[1]);
@@ -343,7 +357,8 @@ export class Stage{
      lean=forward*Math.min(9,2*sample.speed);
    }
    n.body.rotation.set(vehicle&&!n.model?0:rad(lean),0,vehicle&&!n.model?0:-rad(angle('bank')));
-   n.torso.scale.y=vehicle?.67:cat?.55:a.action==='坐着'?.39:.72;n.torso.position.y=vehicle?.35:cat?.43:a.action==='坐着'?.45:.36;
+   n.torso.scale.y=vehicle?(n.axles ? .48 : .67):cat?.55:a.action==='坐着'?.39:.72;
+   n.torso.position.y=vehicle?(n.axles ? .45 : .35):cat?.43:a.action==='坐着'?.45:.36;
    n.torso.scale.x=(vehicle?1.226:cat?.46:.31)*(role.widthScale??1);n.torso.scale.z=(vehicle?2.993:cat?1.5:.22)*(role.depthScale??1);
    if(a.mount){const u=sample.fraction;n.torso.scale.y=mix(.72,.39,u);n.torso.position.y=mix(.36,.45,u);}
    if(!vehicle&&!cat)n.head.position.y=a.mount?mix(.86,.79,sample.fraction):a.action==='坐着'?.79:.86;
@@ -366,6 +381,20 @@ export class Stage{
     n.head.rotation.y=rad(authored[7]);n.head.rotation.x=-rad(authored[8]);
     for(const hand of n.grips.children){hand.position.y=.37+.10*(1-authored[9]);hand.position.z=.26-.12*(1-authored[9]);}
    }
+   if(n.axles){
+    // 对真实速度在前后两帧取差。正向提速车头略抬，减速车头下沉，匀速回正。
+    const frameSpan=Math.max(1,shot.frames-1),dt=2/frameSpan,left=Math.max(0,t-dt),right=Math.min(1,t+dt);
+    const forward=(a.end[0]-a.start[0])*Math.sin(rad(yaw))+(a.end[1]-a.start[1])*Math.cos(rad(yaw));
+    const acceleration=(plan.frameAt(right).speed-plan.frameAt(left).speed)*24/(Math.max(1e-6,right-left)*frameSpan);
+    const direction=forward<-.015?-1:1;
+    const pitch=authored?authored[5]:a.lean?angle('lean'):clamp(-acceleration*direction*.52,-5,5);
+    n.body.rotation.x=rad(pitch);n.body.rotation.z=-rad(authored?authored[6]:angle('bank'));
+    const width=role.widthScale??1,depth=role.depthScale??1;
+    for(const wheel of n.axles.children){
+     wheel.position.set(wheel.userData.side*.593*width,.205,wheel.userData.beam*.91*depth);
+     wheel.getObjectByName('hub').rotation.x=direction*sample.fraction*plan.distance/(.205*role.height*pose.scale);
+    }
+   }
    const beat=poseAt(a.poseCues,t*(shot.frames-1));
    n.body.rotation.y=rad(beat.yaw);
    n.body.rotation.x+=rad(beat.lean);n.body.rotation.z-=rad(beat.bank);
@@ -379,7 +408,7 @@ export class Stage{
    n.glints.visible=!!a.eyeLight&&t>=a.eyeLight[0]&&t<=a.eyeLight[1];
    // 倾斜时托起最低角，避免长方体穿进地面。静止时底面恰好落地。
    const floorOffset=(n.torso.scale.x*Math.abs(Math.sin(n.body.rotation.z))+n.torso.scale.z*Math.abs(Math.sin(n.body.rotation.x)))/2;
-   n.body.position.set(0,n.model?0:floorOffset,0);
+   n.body.position.set(0,n.model||n.axles?0:floorOffset*wide,0);
    if(a.hipPivot){
     // 坐姿下以躯干底面中心为髋点；原先绕脚旋转，会让上身在提速时扫进车壳。
     const hip=V(0,n.torso.position.y-n.torso.scale.y/2,0);

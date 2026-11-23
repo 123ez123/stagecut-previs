@@ -27,10 +27,32 @@ def schemas(obj,seq,enum,S,N):
               support=enum(['平稳','轻手持','追拍手持']),settleSeconds=N,event=seq(event),dialogue=seq(line),reactionDelay=N)
     return plan,shot
 def plain(text):return ''.join(re.findall(r'[\w\u3400-\u9fff]+',text)).lower()
+def script_lines(script):
+    return [line.strip() for line in script.splitlines() if line.strip()]
+
+def evidence_text(script):
+    # 让模型用行号引用，实际存入工程的仍是作者原文。
+    return 'source 可填连续原句或以下某一行编号（如 @3）。\n'+'\n'.join(
+        f'@{i} {line}' for i,line in enumerate(script_lines(script),1))
+
+def resolve_source(quote,script,where):
+    value=str(quote or '').strip()
+    if value and value in script:return value
+    marker=re.fullmatch(r'@(\d{1,6})',value)
+    if marker:
+        lines=script_lines(script);index=int(marker.group(1))-1
+        if 0<=index<len(lines):return lines[index]
+    # 只允许标点和空格的差异，再按索引取回原字；改词和拼接句仍会退回。
+    key=plain(value)
+    chars=[m for m in re.finditer(r'[\w\u3400-\u9fff]',script)]
+    offset=''.join(m.group().lower() for m in chars).find(key)
+    if key and offset>=0:return script[chars[offset].start():chars[offset+len(key)-1].end()]
+    raise ValueError(f'{where}的引用「{value[:65]}」无法在剧本找到。请从相应行逐字摘录或返回 @行号。')
+
 def validate_outline(plan,script,target_seconds=None):
     if not plan['beats']:raise ValueError('缺少叙事节拍')
-    for row in plan['beats']+plan['fixtures']:
-        if not plain(row['source']) or plain(row['source']) not in plain(script):raise ValueError('节拍或道具必须引用剧本中连续的原文')
+    for label,rows in [('节拍',plan['beats']),('布景',plan['fixtures'])]:
+        for i,row in enumerate(rows,1):row['source']=resolve_source(row.get('source'),script,f'{label} {i}')
     for beat in plan['beats']:
         if not all(str(beat.get(k,'')).strip() for k in ('evidence','decision','handoff')):
             raise ValueError('每段需要可感知的证据、人物作出的判断、传给下段的状态')
@@ -214,13 +236,17 @@ def finish_layout(project):
     for s in project['shots']:
         r=lib[s['focus']];a=next(a for a in s['actions'] if a['actor']==s['focus']);scene=next(v for v in project['sets'] if v['id']==s['scene'])
         for act in s['actions']:
+            if act.get('teleport'):continue
             # 同一场长距离冲刺可以提速，两步挪位仍由实长、加速度和刹停距离限制。
             person=lib[act['actor']]
             if person['profile']=='人' and act['action']=='跑' and math.dist(act['start'][:2],act['end'][:2])>=4:
                 if any(w in s['source']+' '+s.get('performance','') for w in ('冲刺','全速奔跑','奋力追赶','飞奔')):
                     act.setdefault('targetMps',min(6,person.get('runMps',5.4)))
             if lib[act['actor']]['profile'] in ('汽车','赛车') and math.dist(act['start'][:2],act['end'][:2])>12:
-                act.update(enterMoving=True,leaveMoving=True,action='跑')
+                # 已拆出的起步、刹停保留到实际轨迹，只为未指定的剪点补连续行驶。
+                act.setdefault('enterMoving',True)
+                act.setdefault('leaveMoving',True)
+                act['action']='跑'
         if '脚步' in s['source'] and '传来' in s['source']:s.setdefault('soundCues',[dict(kind='脚步',at=t) for t in (.18,.42,.64)])
         if '铃响' in s['source']:s.setdefault('soundCues',[dict(kind='铃声',at=.07)])
         if s.get('settleSeconds',0)>0:

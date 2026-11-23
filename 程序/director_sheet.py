@@ -1,6 +1,7 @@
 """可编辑的逐镜导演单。原文、导演选择和真实排演参数分别保存。"""
 from itertools import groupby
 from math import isfinite
+from directing import resolve_source,evidence_text
 
 FRAMES=['ECU','CU','MCU','MS','WS','EWS','OTS','POV','AERIAL','TWO_SHOT']
 SCALES={'ECU':'特写','CU':'近景','MCU':'近景','MS':'中景','WS':'全景','EWS':'远景','TWO_SHOT':'中景'}
@@ -22,7 +23,7 @@ def check_cards(cards,beats,script,cast,ids,quota=None):
         previous=c['beat'];covered.update(indices)
         if len({beats[int(i)-1]['scene'] for i in indices})!=1:raise ValueError('一个镜头不能跨实际场地')
         if any(not isinstance(c.get(k),str) or not c[k].strip() for k in NOTES+('owner',)):raise ValueError('导演镜头卡缺少观看目的、信息差、站位、接点或方案取舍')
-        if c['source'] not in script:raise ValueError('导演镜头卡须直接引用剧本')
+        c['source']=resolve_source(c['source'],script,f'导演卡 {c.get("id",len(covered))}')
         if not isfinite(c['seconds']) or not .25<=c['seconds']<=120:raise ValueError('镜长超出范围')
         if c['framing'] not in FRAMES or c['view'] not in ['眼睛所见','依附人物','客观交代']:raise ValueError('无效构图或观察视角')
         if (c['view']=='眼睛所见')!=(c['framing']=='POV'):raise ValueError('角色眼位和 POV 构图须一致')
@@ -37,7 +38,7 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None):
         brief=dict(beats={n:outline['beats'][n-1] for n in subset},cast=cast,previous=cards[-2:],settings=settings)
         prompt=METHOD+'\n现在只做第一阶段导演拆镜。给以下节拍逐镜写导演卡。每张只用一条连续原文 source；purpose 写此镜观看目的，knowledge 写角色和观众的信息差，blocking 写站位与视线，entry 写入镜动作，cut 写看得见的切点，carry 写接往下一镜的状态，alternative 写备选及放弃原因（普通镜可写沿用的理由）。framing 是构图类型；只有实际从人物眼睛看才选 POV。秒数参考台词或动作。每镜一个主 beat，alsoCovers 填其余覆盖序号。'
         if count:prompt+=f'本组共 {count} 镜。'
-        data=ask(prompt+'\n剧本：'+script+'\n节拍：'+str(brief),schema,lambda data:{'cards':check_cards(data['cards'],outline['beats'],script,cast,subset,count)},[])
+        data=ask(prompt+'\n剧本：'+evidence_text(script)+'\n节拍：'+str(brief),schema,lambda data:{'cards':check_cards(data['cards'],outline['beats'],script,cast,subset,count)},[])
         cards.extend(data['cards'])
     for i,c in enumerate(cards,1):c['id']=f'D{i:03d}'
     check_cards(cards,outline['beats'],script,cast,ids)
@@ -80,7 +81,7 @@ def review_cards(outline,script,ask,schema,read,progress=None):
             covered={n for c in block for n in [c['beat'],*c['alsoCovers']]}
             check_cards(revised,beats,script,cast,covered,len(block))
             return dict(cards=revised,checks={k:result[k] for k in ('knowledge','space','cut')},changed=list(replacements))
-        result=ask('审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。cut 核对每个切点是否有可见或可听的依据。引用镜号和可观察证据。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。\n'+script+'\n'+read(context),schema,verify,[])
+        result=ask('审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。cut 核对每个切点是否有可见或可听的依据。引用镜号和可观察证据。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
         cards[start:end]=result['cards'];notes.append(dict(first=block[0]['id'],last=block[-1]['id'],**result['checks'],changed=result['changed']))
         start=end
     check_cards(cards,beats,script,cast,range(1,len(beats)+1))

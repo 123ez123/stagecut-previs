@@ -40,7 +40,7 @@ export function inspect(p,stage){
    for(const a of s.actions){
      const m=motion(p,s,a);
      if(m.minFrames>s.frames)add(s,'当前镜长无法在速度上限内走完 '+m.distance.toFixed(2)+' 米。','速度');
-     if(a.action==='跑'&&m.peak<2&&!p.roles.find(r=>r.id===a.actor).float)add(s,'快速移动只涉及 '+m.distance.toFixed(2)+' 米，峰值 '+m.peak.toFixed(2)+' 米/秒。画面按短距起动或原地处理。','调度');
+     if(!a.teleport&&a.action==='跑'&&m.peak<2&&!p.roles.find(r=>r.id===a.actor).float)add(s,'快速移动只涉及 '+m.distance.toFixed(2)+' 米，峰值 '+m.peak.toFixed(2)+' 米/秒。画面按短距起动或原地处理。','调度');
    }
    if(!prev||prev.scene!==s.scene)continue;
    for(const a of s.actions){
@@ -77,6 +77,9 @@ export function validate(p){
   for(const a of s.actions){
    for(const k of ['scaleKeys','groundLevels'])if(a[k]!==undefined&&(!Array.isArray(a[k])||a[k].length!==2||!a[k].every(v=>number(v)&&(k==='scaleKeys'?v>0:v>=0))))fail('地面和变身关键帧 '+s.id);
    for(const k of ['holdIn','holdOut'])if(a[k]!==undefined&&(!number(a[k])||a[k]<0||a[k]>=1))fail('人物停留比例 '+s.id);
+   if(a.teleport&&(!Number.isInteger(a.teleport.frame)||a.teleport.frame<0||a.teleport.frame>14400||a.rideOn))fail('瞬移帧或骑乘绑定 '+s.id);
+   const fx=a.elastic;
+   if(fx&&(!Number.isInteger(fx.frame)||Math.abs(fx.frame)>14400||!number(fx.amount)||fx.amount<.05||fx.amount>.65||![fx.attack,fx.release].every(n=>Number.isInteger(n)&&n>=1&&n<=14400)))fail('挤压伸展参数 '+s.id);
    if((a.holdIn||0)+(a.holdOut||0)>.95)fail('运动时段太短 '+s.id);
   }
   for(const d of s.dialogue||[])if(typeof d.text!=='string'||typeof d.speaker!=='string'||(d.timelineFrame!==undefined&&!Number.isSafeInteger(d.timelineFrame))||(d.clip!==undefined&&(typeof d.clip!=='string'||!Number.isSafeInteger(d.frame)||!positive(d.samples))))fail('对白 '+s.id);

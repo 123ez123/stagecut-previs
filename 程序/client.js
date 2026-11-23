@@ -16,7 +16,7 @@ import {guardRevision,rememberRevision,restoreRevision,revisionList} from './rep
 import {setIcons} from './ui-icons.js';
 import {splitReaction} from './reaction.js';
 import {focalLength,verticalFov,aimFromAngles} from './lens.js';
-import {libraryHome,openLibrary,inEpisode,projectId,episodeId,changeTheme,styles} from './library.js';
+import {libraryHome,openLibrary,projectRulesForm,inEpisode,projectId,episodeId,changeTheme,styles} from './library.js';
 import {cameraPathMode,initialBend,manualCameraMove,defaultRampPercent} from './camera-path.js';
 import {ensembleTrack,clearVoiceSelection} from './voiceedit.js';
 import {wheelTargets,partHit,wheelCloseupEye} from './framing-target.js';
@@ -87,6 +87,7 @@ function edit(fn,{retime=true,visual=true}={}){
 function showPage(name){if(name!=='stage'&&mode==='orbit')setMode('navigate');page=name;pause();for(const n of ['script','stage','review'])$(n+'Page').hidden=n!==name;document.querySelectorAll('[data-page]').forEach(b=>{b.classList.toggle('on',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});if(name==='script'){if(!$('scriptInput').dataset.dirty){$('scriptInput').value=p.scriptDraft??p.script;$('rulesInput').value=p.settingsDraft??p.settings??'';}breakdown();}if(name==='review')review();if(name==='stage')draw();}
 function dialog(title,html,locked=false){$('dlgTitle').textContent=title;$('dlgBody').innerHTML=html;$('dismiss').hidden=locked;if(!$('dialog').open)$('dialog').showModal();}
 function closeDialog(){$('dialog').close();}
+$('dialog').addEventListener('close',()=>$('finalPlayback')?.pause());
 function download(file,data){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function draw(){
  const s=shot();const display=compareId===s.id?comparisonShot(p,s,p.cameraBaselines[s.id]):{project:p,shot:s};
@@ -216,7 +217,10 @@ function scheduleThumbs(){
    }
  },100);
 }
-function redraw(){idx=Math.min(idx,p.shots.length-1);frame=Math.max(0,Math.min(frame,shot().frames-1));$('title').textContent=p.title;$('meta').textContent=p.sets.length+' 场  /  '+p.shots.length+' 镜  /  24 fps';$('timelineInfo').textContent=p.shots.length+' 镜 · '+clock(sum());$('undo').disabled=!history.length;$('redo').disabled=!future.length;rail();inspector();draw();if(page==='script')breakdown();if(page==='review')review();}
+function awaitingRehearsal(){
+ return inEpisode&&!p.script?.trim()&&p.shots.length===1&&p.shots[0].name==='待排镜'&&p.shots[0].source==='待排镜';
+}
+function redraw(){idx=Math.min(idx,p.shots.length-1);frame=Math.max(0,Math.min(frame,shot().frames-1));$('title').textContent=p.title;$('meta').textContent=awaitingRehearsal()?'待排演':p.sets.length+' 场  /  '+p.shots.length+' 镜  /  24 fps';$('timelineInfo').textContent=p.shots.length+' 镜 · '+clock(sum());$('undo').disabled=!history.length;$('redo').disabled=!future.length;rail();inspector();draw();if(page==='script')breakdown();if(page==='review')review();}
 function currentPlan(){
  const d=p.planDraft;
  if(!d)return null;
@@ -251,6 +255,7 @@ function directorSheet(){
 }
 function breakdown(){
  directorSheet();
+ if(awaitingRehearsal()){$('breakdown').replaceChildren();return;}
  const beats=(p.beats||[]).filter(b=>b.evidence&&b.decision);
  const overview=beats.length?'<details class="beatOverview"><summary>场次节拍 · '+beats.length+' 段</summary>'+beats.map((b,i)=>'<p><b>'+esc((i+1)+' · '+(b.emotion?.owner||'全场')+' · '+b.change)+'</b>　'+esc(Math.round(b.targetSeconds||0)+' 秒')+'<br>'+esc(b.evidence+' → '+b.decision)+'<br><small>接到下段　'+esc(b.handoff)+'</small></p>').join('')+'</details>':'';
  const timing=p.initialTiming,seconds=frames=>Number((frames/24).toFixed(2));
@@ -258,9 +263,45 @@ function breakdown(){
  $('breakdown').innerHTML=timingInfo+overview+'<details class="performedList" '+(p.planDraft?.outline?.cards?.length?'':'open')+'><summary>已排演镜头 · '+p.shots.length+'</summary>'+p.shots.map((s,i)=>'<button class="breakcard" data-goto="'+i+'"><b>'+esc(s.id+' · '+s.name)+'</b><small>'+esc([s.scale||s.lens,s.angle,s.rhythm?.phase||s.tempo,s.support].filter(Boolean).join(' / '))+'</small><p>'+esc(s.cut||s.source)+'</p>'+(s.emotion?'<small>'+esc(s.emotion.owner+' · '+s.emotion.after+' · '+s.emotion.view)+'</small>':'')+'<p>'+esc(s.rhythm?s.rhythm.signal+' → '+s.rhythm.carry:s.intent)+'</p><p>入 · '+esc(s.entry)+'　出 · '+esc(s.exit)+'</p></button>').join('')+'</details>';
  $('breakdown').querySelectorAll('button').forEach(b=>b.onclick=()=>choose(+b.dataset.goto,true));
 }
+const openPerformances=new WeakSet();
+function cartoonPerformance(host,a){
+ const s=shot(),last=s.frames-1,details=document.createElement('details');
+ details.id='cartoonPerformance';details.open=openPerformances.has(a);
+ const fx=a.elastic;
+ const num=(label,id,value,min,max)=>field(label,id,value,'number','step="1" min="'+min+'" max="'+max+'"');
+ details.innerHTML='<summary>卡通表演</summary>'+
+   (a.rideOn?'<p class="hint">骑乘时跟随载具。选中载具可设置瞬移。</p>':
+   select('瞬移','teleportMode',opt('off','关闭',a.teleport?'on':'off')+opt('on','从起点瞬移到终点',a.teleport?'on':'off'))+
+   (a.teleport?num('切换帧','teleportFrame',Math.min(a.teleport.frame,last),0,last)+'<p class="hint">设好起点和终点，这一帧直接到达。首帧为 0。</p>':''))+
+   select('弹性','elasticMode',opt('off','关闭',fx?'on':'off')+opt('on','挤压后回弹',fx?'on':'off'))+
+   (fx?'<div class="duo">'+num('最扁帧','elasticFrame',fx.frame,Math.min(0,fx.frame),Math.max(last,fx.frame))+
+   num('压低 %','elasticAmount',Math.round(fx.amount*100),5,65)+
+   num('蓄力帧','elasticAttack',fx.attack,1,14400)+num('回弹帧','elasticRelease',fx.release,1,14400)+'</div>':'');
+ host.append(details);
+ details.ontoggle=()=>{if(details.isConnected){if(details.open)openPerformances.add(a);else openPerformances.delete(a);}};
+ const bounded=(v,lo,hi)=>Math.max(lo,Math.min(hi,Math.round(Number(v)||0)));
+ bind('teleportMode',v=>edit(()=>{
+  openPerformances.add(a);
+  if(v==='off')delete a.teleport;
+  else a.teleport={frame:frame||Math.round(last/2)};
+ }));
+ bind('elasticMode',v=>edit(()=>{
+  openPerformances.add(a);
+  if(v==='off')delete a.elastic;
+  else a.elastic={frame:frame||Math.round(last/2),attack:4,release:8,amount:.32};
+ },{retime:false}));
+ bind('teleportFrame',v=>edit(()=>{frame=a.teleport.frame=bounded(v,0,last);},{retime:false}));
+ for(const [id,key,min,max] of [['elasticFrame','frame',0,last],['elasticAmount','amount',5,65],['elasticAttack','attack',1,14400],['elasticRelease','release',1,14400]]){
+  bind(id,v=>edit(()=>{
+   const n=bounded(v,min,max);a.elastic[key]=key==='amount'?n/100:n;
+   if(key==='frame')frame=n;
+  },{retime:false}));
+ }
+}
 function poseEditor(host,a){
  const cues=a.poseCues||[],current=Math.min(cues.length-1,Math.max(0,a.selectedCue||0)),c=cues[current];
  host.innerHTML='<h3>动作节拍</h3>'+button('addPose','＋ 在当前帧加反应')+(c?select('反应','cuePick',cues.map((v,i)=>opt(i,v.name,i===current?i:current)).join(''))+field('动作名','cueName',c.name)+'<div class="trip">'+[['signal','刺激帧'],['delay','延迟帧'],['attack','起势帧'],['hold','保持帧'],['release','回收帧'],['yaw','身体转向 °'],['lean','前倾 °'],['bank','侧倾 °'],['look','转头 °'],['pitch','抬头 °']].map(([k,label])=>field(label,'cue_'+k,c[k]||0,'number','step="1"')).join('')+'</div><div class="row">'+button('peakPose','看峰值')+button('delPose',c.link?'删除整段反应':'删除反应')+'</div>':'')+'<p class="hint">24 帧为 1 秒。缩短起势，动作更快。负的刺激帧可承接前镜。</p>';
+ cartoonPerformance(host,a);
  $('addPose').onclick=()=>edit(()=>{const cue={...defaultCue(frame),link:crypto.randomUUID()};writeCue(p,shot(),a,cue,{});a.selectedCue=a.poseCues.length-1;});
  if(a.takeKeys&&shot().frames>=3){
   const count=shot().frames,at=Math.max(1,Math.floor(count/2)),panel=document.createElement('details');
@@ -633,12 +674,19 @@ function inspector(){
 
  }else if(tab==='actor'){
    const a=actor();who=a.actor;const e=key?'end':'start',travel=motion(p,s,a);
-   host.innerHTML='<h3>本镜人物调度</h3>'+select('编辑人物','who',s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor).name,who)).join(''))+'<div class="row">'+button('startKey','起点')+button('endKey','终点')+button('dragActor','拖人物')+'</div>'+select('动作','action',['停留','走','跑','转身','伸手','低身','指向','坐着','跳越'].map(v=>opt(v,({'走':'移动','跑':'快速移动','伸手':'伸向道具','指向':'指向 / 举物','低身':'身体俯倾'})[v]||v,a.action)).join(''))+'<div class="trip">'+['左右 X','前后 Z','身体朝向 °'].map((n,i)=>field(n,'coord'+i,+a[e][i].toFixed(2),'number','step="'+(i===2?5:.1)+'"')).join('')+'</div>'+'<details><summary>反应、跳跃与变身</summary>'+field('反应前停顿 · 秒','reactionDelay',a.reactionDelay||0,'number','min="0" max="5" step=".1"')+field('转身用时 · 秒','turnSeconds',a.turnSeconds??.65,'number','min=".15" max="6" step=".05"')+field('此关键帧的体型倍率','scaleKey',(a.scaleKeys||[1,1])[key],'number','min=".01" max="200" step=".1"')+field('跳高 · 米','jumpHeight',a.jumpHeight||0,'number','step=".1" min="0" max="10"')+field('此端台面高度 · 米','groundLevel',(a.groundLevels||[0,0])[key],'number','step=".1" min="0"')+'</details>'+'<div class="duo">'+[['look','转头 °'],['lookUp','抬头 °'],['lean','前倾 °'],['bank','侧倾 °']].map(([k,n])=>field(n,k,poseKeys(a,k)[key],'number','step="5"')).join('')+'</div><p class="hint">角度相对身体。选择起点、终点可分别设置。深色面片指向视线方向。</p>'+'<p class="hint" id="travelStats">'+esc(travel.label)+' · 路线 '+travel.distance.toFixed(2)+' 米 · 移动 '+travel.time.toFixed(2)+' 秒 · 峰值 '+travel.peak.toFixed(2)+' 米/秒</p>'+field('目标速度倍率（1 为角色设定）','speed',a.speed,'number','step=".1" min=".2" max="4"')+'<div class="duo">'+field('起动前停留 %','holdIn',Math.round((a.holdIn||0)*100),'number','min="0" max="45"')+field('到位后停留 %','holdOut',Math.round((a.holdOut||0)*100),'number','min="0" max="45"')+'</div>'+'<details><summary>剪点速度</summary>'+[['enterMoving','入镜'],['leaveMoving','出镜']].map(([k,n])=>select(n,k,[['auto','衔接相邻镜头'],['yes','已经在移动'],['no','静止']].map(([v,label])=>opt(v,label,a[k]===undefined?'auto':a[k]?'yes':'no')).join(''))).join('')+'</details>'+select('画面主体','focus',s.actions.map(v=>opt(v.actor,p.roles.find(r=>r.id===v.actor).name,s.focus)).join(''))+'<details><summary>道具与交接</summary>'+select('道具示意','propShape',['无','环形','盒子','信封','光点'].map(v=>opt(v,v,s.prop?(s.prop.shape||'环形'):'无')).join(''))+(s.prop?field('道具名','propName',s.prop.name||'钥匙')+['fromActor','toActor'].map((k,i)=>select(['起始持有人','结束持有人'][i],k,s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor).name,s.prop[k])).join(''))).join('')+field('交接时刻 %','propAt',Math.round(s.prop.at*100),'number','min="15" max="85"'):'')+'</details>'+'<p class="hint">局部站位以米为单位。全局悬浮角色在走、跑或停留时都会保持离地。</p><div class="row">'+button('align','对齐前镜落点')+button('addActor','添加在场角色')+'</div>';
+   const role=p.roles.find(r=>r.id===a.actor),vehicle=['赛车','汽车'].includes(role.profile);
+   // 关键帧表演的速度来自记录的轨迹；普通路线可以直接用驾驶者熟悉的公里/小时调整。
+   const speedControl=vehicle
+     ? '<p class="hint">入镜 '+(travel.entry*3.6).toFixed(0)+' · 峰值 '+(travel.peak*3.6).toFixed(0)+' · 出镜 '+(travel.exit*3.6).toFixed(0)+' km/h</p>'+
+       (a.takeKeys?.length>1?'':field('目标车速 · km/h','vehicleKph',+(((a.targetMps??(a.action==='跑'?role.runMps:role.walkMps)??catalog.profiles[role.profile].walk)*(a.speed||1))*3.6).toFixed(1),'number','step="0.1" min="0.2" max="'+(catalog.profiles[role.profile].cap*3.6)+'"'))
+     :field('目标速度倍率（1 为角色设定）','speed',a.speed,'number','step=".1" min=".2" max="4"');
+   host.innerHTML='<h3>本镜人物调度</h3>'+select('编辑人物','who',s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor).name,who)).join(''))+'<div class="row">'+button('startKey','起点')+button('endKey','终点')+button('dragActor','拖人物')+'</div>'+select('动作','action',['停留','走','跑','转身','伸手','低身','指向','坐着','跳越'].map(v=>opt(v,({'走':'移动','跑':'快速移动','伸手':'伸向道具','指向':'指向 / 举物','低身':'身体俯倾'})[v]||v,a.action)).join(''))+'<div class="trip">'+['左右 X','前后 Z','身体朝向 °'].map((n,i)=>field(n,'coord'+i,+a[e][i].toFixed(2),'number','step="'+(i===2?5:.1)+'"')).join('')+'</div>'+'<details><summary>反应、跳跃与变身</summary>'+field('反应前停顿 · 秒','reactionDelay',a.reactionDelay||0,'number','min="0" max="5" step=".1"')+field('转身用时 · 秒','turnSeconds',a.turnSeconds??.65,'number','min=".15" max="6" step=".05"')+field('此关键帧的体型倍率','scaleKey',(a.scaleKeys||[1,1])[key],'number','min=".01" max="200" step=".1"')+field('跳高 · 米','jumpHeight',a.jumpHeight||0,'number','step=".1" min="0" max="10"')+field('此端台面高度 · 米','groundLevel',(a.groundLevels||[0,0])[key],'number','step=".1" min="0"')+'</details>'+'<div class="duo">'+[['look','转头 °'],['lookUp','抬头 °'],['lean','前倾 °'],['bank','侧倾 °']].map(([k,n])=>field(n,k,poseKeys(a,k)[key],'number','step="5"')).join('')+'</div><p class="hint">角度相对身体。选择起点、终点可分别设置。深色面片指向视线方向。</p>'+'<p class="hint" id="travelStats">'+(a.teleport?'瞬移 · 两点相距 '+travel.gap.toFixed(2)+' 米':esc(travel.label)+' · 路线 '+travel.distance.toFixed(2)+' 米 · 移动 '+travel.time.toFixed(2)+' 秒 · 峰值 '+travel.peak.toFixed(2)+' 米/秒')+'</p>'+speedControl+'<div class="duo">'+field('起动前停留 %','holdIn',Math.round((a.holdIn||0)*100),'number','min="0" max="45"')+field('到位后停留 %','holdOut',Math.round((a.holdOut||0)*100),'number','min="0" max="45"')+'</div>'+'<details><summary>剪点速度</summary>'+[['enterMoving','入镜'],['leaveMoving','出镜']].map(([k,n])=>select(n,k,[['auto','衔接相邻镜头'],['yes','已经在移动'],['no','静止']].map(([v,label])=>opt(v,label,a[k]===undefined?'auto':a[k]?'yes':'no')).join(''))).join('')+'</details>'+select('画面主体','focus',s.actions.map(v=>opt(v.actor,p.roles.find(r=>r.id===v.actor).name,s.focus)).join(''))+'<details><summary>道具与交接</summary>'+select('道具示意','propShape',['无','环形','盒子','信封','光点'].map(v=>opt(v,v,s.prop?(s.prop.shape||'环形'):'无')).join(''))+(s.prop?field('道具名','propName',s.prop.name||'钥匙')+['fromActor','toActor'].map((k,i)=>select(['起始持有人','结束持有人'][i],k,s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor).name,s.prop[k])).join(''))).join('')+field('交接时刻 %','propAt',Math.round(s.prop.at*100),'number','min="15" max="85"'):'')+'</details>'+'<p class="hint">局部站位以米为单位。全局悬浮角色在走、跑或停留时都会保持离地。</p><div class="row">'+button('align','对齐前镜落点')+button('addActor','添加在场角色')+'</div>';
    const editor=document.createElement('section');host.prepend(editor);poseEditor(editor,a);
    for(const [k,lo,hi] of [['reactionDelay',0,5],['turnSeconds',.15,6],['jumpHeight',0,10]])bind(k,v=>edit(()=>a[k]=Math.max(lo,Math.min(hi,+v||0))));
    bind('scaleKey',v=>edit(()=>{a.scaleKeys??=[1,1];a.scaleKeys[key]=Math.max(.01,Math.min(200,+v||1));}));bind('groundLevel',v=>edit(()=>{a.groundLevels??=[0,0];a.groundLevels[key]=Math.max(0,Math.min(50,+v||0));}));
    for(const k of ['enterMoving','leaveMoving'])bind(k,v=>edit(()=>{delete a[k==='enterMoving'?'entryMps':'exitMps'];if(v==='auto')delete a[k];else a[k]=v==='yes';}));
    for(const [k,limit] of [['look',180],['lookUp',85],['lean',60],['bank',60]])bind(k,v=>edit(()=>{if(a.takeKeys&&['look','lookUp'].includes(k))a.editTakeGaze=true;a[k]=poseKeys(a,k).slice();a[k][key]=Math.max(-limit,Math.min(limit,Number(v)||0));frame=key?s.frames-1:0;}));
+   bind('vehicleKph',v=>{if(+v>0)edit(()=>{a.targetMps=Math.min(catalog.profiles[role.profile].cap,Math.max(.05,+v/3.6));a.speed=1;});});
    bind('who',v=>{who=v;inspector();});bind('action',v=>edit(()=>a.action=v));bind('focus',v=>edit(()=>s.focus=v));bind('speed',v=>edit(()=>a.speed=Math.min(4,Math.max(.2,+v||1))));
    bind('propShape',v=>edit(()=>{s.prop=v==='无'?null:{...(s.prop||{fromActor:a.actor,toActor:a.actor,at:.5,name:'道具'}),shape:v};}));bind('propName',v=>edit(()=>{s.prop.name=v.trim()||'道具';delete s.prop.id;}));for(const k of ['fromActor','toActor'])bind(k,v=>edit(()=>{s.prop[k]=v;s.prop.offscreen=false;}));bind('propAt',v=>edit(()=>s.prop.at=Math.min(.85,Math.max(.15,+v/100))));
    for(const k of ['holdIn','holdOut'])bind(k,v=>edit(()=>a[k]=Math.min(45,Math.max(0,+v||0))/100));
@@ -784,7 +832,7 @@ function insertContinuation(i){
  const ctx=contextAround('insert',i);
  edit(()=>{
   const template=ctx.prev||ctx.next,s=clone(template);s.id='S-'+crypto.randomUUID().slice(0,8);s.name='承接镜';delete s.directorCard;delete s.colorTag;s.frames=36;s.intent='';s.source='';s.entry=ctx.prev?.exit||'';s.exit=ctx.next?.entry||'';s.move='固定';delete s.cameraPath;delete s.cameraBend;s.cameras=[clone(template.cameras[ctx.prev?1:0]),clone(template.cameras[ctx.prev?1:0])];delete s.aiContext;s.dialogue=[];s.events=[];s.soundCues=[];delete s.trackingId;delete s.settleSeconds;delete s.camHoldOut;
-  for(const a of s.actions){delete a.poseCues;delete a.takeTiming;const start=ctx.prev?a.end:a.start,end=ctx.next?.scene===s.scene?ctx.next.actions.find(v=>v.actor===a.actor)?.start:null;// 承接镜只取两个剪点的真实姿态，避免把上一镜整段冲刺或后仰重演一次。
+  for(const a of s.actions){delete a.poseCues;delete a.takeTiming;delete a.teleport;delete a.elastic;const start=ctx.prev?a.end:a.start,end=ctx.next?.scene===s.scene?ctx.next.actions.find(v=>v.actor===a.actor)?.start:null;// 承接镜只取两个剪点的真实姿态，避免把上一镜整段冲刺或后仰重演一次。
    if(a.takeKeys?.length){const left=keySample(a,ctx.prev?1:0),following=ctx.next?.scene===s.scene&&ctx.next.actions.find(v=>v.actor===a.actor),right=following?.takeKeys?.length?keySample(following,0):left.slice();
     right[1]=(end||start)[0];right[2]=(end||start)[1];right[4]=(end||start)[2];a.takeKeys=[[0,...left.slice(1)],[1,...right.slice(1)]];
    }
@@ -944,7 +992,7 @@ async function exportFilm(single=false){
   }
   if(abortExport)throw Error('已取消本次导出。');
   const res=await api('finish',{id,observations,speeds});id=null;lastOut=res.path;
-  dialog('Seedance 参考包已完成','<p>'+project.shots.length+' 段视频 · '+total+' 帧 · 24 fps</p><p class="hint">'+esc(res.path)+'</p><p>用「Seedance参考」里的 MP4 和同名提示词，也可配合定妆图、场景图。全片可播放「全片预览.mp4」。</p><p>在达芬奇「文件 → 导入 → 时间线」选择时间线.xml。</p><div class="row">'+button('reveal','在访达中显示')+'</div>');$('reveal').onclick=()=>api('reveal',{path:res.path});status('导出完成。');
+  dialog('参考包已导出',(res.preview?'<video id="finalPlayback" controls playsinline preload="metadata" style="width:100%;max-height:54vh;background:#111" src="'+esc(res.preview)+'"></video>':'')+'<p>'+project.shots.length+' 段视频 · '+total+' 帧 · 24 fps</p><p class="hint">'+esc(res.path)+'</p><p>用「Seedance参考」里的 MP4 和同名提示词，也可配合定妆图、场景图。全片可播放「全片预览.mp4」。</p><p>在达芬奇「文件 → 导入 → 时间线」选择时间线.xml。</p><div class="row">'+button('reveal','在访达中显示')+'</div>');$('reveal').onclick=()=>api('reveal',{path:res.path});status('导出完成。');
  }catch(e){if(id)await api('abort',{id}).catch(()=>{});dialog('导出结束','<p>'+esc(e.message)+'</p>');status(e.message);}
  finally{rend?.dispose();busy=false;scheduleThumbs();}
 }
@@ -995,7 +1043,21 @@ function wire(){
  $('reviewFilter').onclick=e=>{const btn=e.target.closest('[data-scope]');if(btn){reviewScope=btn.dataset.scope;review();}};
  $('backToFinding').onclick=returnToReview;
  initWorkspaceLayout();initBoardView({reveal:revealClip,scheduleThumbs});
- if(inEpisode)$('localRulesLabel').textContent='本集补充设定';
+ if(inEpisode){
+  $('localRulesLabel').textContent='本集补充设定';
+  const opener=$('scriptProjectRules');opener.hidden=false;
+  opener.onclick=async()=>{
+   try{
+    const listing=await api('library');
+    const meta=listing.projects.find(m=>m.id===projectId&&!m.trash);if(!meta)throw Error('项目已移入回收站');
+    projectMeta=meta;directorSheet();dialog('项目设定','');
+    projectRulesForm($('dlgBody'),meta,async values=>{
+     projectMeta=await api('library',{op:'rules',project:projectId,version:meta.version,...values});
+     directorSheet();status('项目设定已保存。下一次拆镜会读取新版设定。');
+    },closeDialog);
+   }catch(e){status(e.message);}
+  };
+ }
  $('libraryBack').onclick=async()=>{
   if(busy)return;
   try{pause();clearTimeout(autoTimer);await autosave;
@@ -1207,7 +1269,7 @@ async function boot(){
    const remember=()=>localStorage.setItem('stagecut-view-'+episodeId,JSON.stringify({shot:shot().id,frame}));
    window.addEventListener('pagehide',remember);
    document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();});
-   if(!draft)showPage('script');
+   if(!draft||(requested<0&&awaitingRehearsal()))showPage('script');
   }
   redraw();if(requested>=0){activeCard();revealClip();}$('saved').textContent=draft?'已恢复工程':'示例工程';status('本机工作台已就绪');
   document.body.dataset.ready='true';stage.ready.then(draw).catch(e=>status(e.message));

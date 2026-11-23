@@ -40,7 +40,7 @@ def bind_riders(project):
             if not rider or not vehicle_action or rider.get('action') != '坐着':
                 continue
             # 手工关键帧、上下车过渡、明确取消或已有骑乘绑定时，尊重现有表演。
-            protected = ('rideOn','takeKeys','takeWindow','takeTiming','mount','dismount','via','jumpHeight','hipPivot')
+            protected = ('rideOn','takeKeys','takeWindow','takeTiming','mount','dismount','via','jumpHeight','hipPivot','teleport')
             if any(k in a for a in (rider, vehicle_action) for k in protected):
                 continue
             # 只接受每一端同一基准点（1 毫米仅容浮点舍入），不会把路旁乘客吸到经过的车上。

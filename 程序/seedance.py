@@ -46,6 +46,10 @@ def prompt(project,shot,observed,speeds):
             elif cue.get('touch'):action='从第二落点跑回，减速后双掌压住左侧外壳'
         if cue and cue.get('assist')==r['id']:action='到第一落点俯身扶住泰伦'
         note=f"{r['name']}（参考色 {r['color']}）　{action}。"
+        if fx:=a.get('teleport'):
+            note+=f" 第{min(shot['frames']-1,fx['frame'])}帧由出发点直接切换到落点，两点之间没有行进过程。"
+        if fx:=a.get('elastic'):
+            note+=f" 第{fx['frame']}帧压低约{round(fx['amount']*100)}%，用{fx['attack']}帧蓄力，随后在{fx['release']}帧内伸长并回到原形。"
         m=speeds.get(a['actor'])
         if m and m['distance']>.005:
             if a['action']=='跑' and m['label']=='短距起动':note=f"{r['name']}（参考色 {r['color']}）　短距离起动后到位。"

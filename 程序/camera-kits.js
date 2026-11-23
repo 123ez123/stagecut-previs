@@ -1,6 +1,6 @@
 // 机位关键帧始终存世界坐标。绑定额外补偿真实运动与首尾插值的差，因此手调关键帧后仍能跟车。
 import {Vector3,Raycaster} from 'three';
-import {partHit} from './framing-target.js';
+import {partHit,wheelNode} from './framing-target.js';
 
 export const cameraKits=[
  ['ground','贴地跟拍'],['low','低机位仰拍'],['high','高空俯拍'],['dutch','倾斜构图']
@@ -18,7 +18,7 @@ export function subjectValue(target){
 function subjectNode(stage,target){
  const rig=stage.cast[target.actor];
  if(!rig?.p.visible)return null;
- return target.part?rig.model?.getObjectByName(target.part):target.root?rig.p:rig.head;
+ return target.part?wheelNode(stage,target.actor,target.part):target.root?rig.p:rig.head;
 }
 export function anchorPosition(stage,target){
  const node=target&&subjectNode(stage,target);

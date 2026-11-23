@@ -19,6 +19,22 @@ function element(tag,text,cls){
 function action(text,fn,title=text){
  const b=element('button',text);b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;return b;
 }
+// 项目库与拆镜页共用同一份表单，避免把整部作品的规则混进本集补充设定。
+export function projectRulesForm(box,meta,save,close){
+ const fields={};
+ for(const [key,title] of [['world','世界观'],['roles','人物设定'],['style','表演与摄影风格']]){
+  const label=element('label',title),input=element('textarea');
+  input.rows=3;input.value=meta[key]||'';fields[key]=input;label.append(input);box.append(label);
+ }
+ const error=element('p');error.setAttribute('role','alert');
+ const submit=action('保存',async()=>{
+  const values=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value.trim()]));
+  if(Object.keys(values).every(key=>values[key]===(meta[key]||''))){close();return;}
+  submit.disabled=true;
+  try{await save(values);close();}catch(e){error.textContent=e.message;}finally{submit.disabled=false;}
+ });
+ box.append(error,submit);
+}
 export async function openLibrary(api){
  document.body.classList.add('inLibrary');
  document.querySelector('body>header').hidden=true;document.querySelector('body>main').hidden=true;document.getElementById('stagePage').hidden=true;
@@ -48,9 +64,7 @@ export async function openLibrary(api){
  }
  window.addEventListener('popstate',()=>{selected=new URLSearchParams(location.search).get('project');render();});
  function rules(m){
-  modal('项目设定',box=>{const fields={};for(const [key,title] of [['world','世界观'],['roles','人物设定'],['style','表演与摄影风格']]){
-   const l=element('label',title),v=element('textarea');v.rows=3;v.value=m[key];fields[key]=v;l.append(v);box.append(l);
-  }const error=element('p');box.append(error,action('保存',async()=>{try{await mutate('rules',m,Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value])));dlg.close();}catch(e){error.textContent=e.message;}}));});
+  modal('项目设定',box=>projectRulesForm(box,m,async values=>{await mutate('rules',m,values);},()=>dlg.close()));
  }
  function palette(current,fn){const row=element('div',undefined,'libPalette');for(const c of colors){
   const b=action(c?'●':'×',()=>fn(c),colorNames[colors.indexOf(c)]);b.style.color=c||'inherit';b.setAttribute('aria-pressed',String(c===current));row.append(b);

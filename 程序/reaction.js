@@ -48,7 +48,7 @@ function actorAt(p,s,a,frame){
  const t=frame/Math.max(1,s.frames-1),v=stageActor(p,s,a,t);
  const r=p.roles.find(role=>role.id===a.actor),m=motion(v.p,v.shot,v.a);
  const sample=perform(v.a,r,v.shot,v.t,m);
- const authored=v.a.takeKeys?keySample(v.a,v.t*(v.shot.frames-1)/v.shot.frames):null;
+ const authored=!v.a.teleport&&v.a.takeKeys?keySample(v.a,v.t*(v.shot.frames-1)/v.shot.frames):null;
  return [sample.pos.position[0],sample.pos.position[2],sample.pos.position[1]+sample.altitude,authored?.[4]??sample.yaw,
   authored?.[5]??mix(...(v.a.lean||[0,0]),sample.pos.fraction),authored?.[6]??mix(...(v.a.bank||[0,0]),sample.pos.fraction),
   authored?.[7]??mix(...(v.a.look||[0,0]),sample.head),authored?.[8]??mix(...(v.a.lookUp||[0,0]),sample.head),authored?.[9]??0];
@@ -63,6 +63,15 @@ function cutActor(p,s,a,start,count){
  data.start=[first[1],first[2],first[4]];data.end=[last[1],last[2],last[4]];
  data.groundLevels=[0,0];delete data.jumpHeight;delete data.via;delete data.holdIn;delete data.holdOut;
  for(const [k,column] of [['lean',5],['bank',6],['look',7],['lookUp',8]])data[k]=[first[column],last[column]];
+ // 子镜丢弃原片段引用（如以后手调）时，弹性节拍和瞬移仍以自己的首帧计时。
+ if(data.elastic)data.elastic.frame-=start;
+ if(data.teleport){
+   const local=Math.min(s.frames-1,data.teleport.frame)-start;
+   if(local<=0||local>=count)delete data.teleport;
+   else data.teleport.frame=local;
+   // 首尾存真实台面与悬浮高度，瞬移播放不需要稀疏插值轨迹。
+   if(data.teleport&&a.groundLevels)data.groundLevels=a.groundLevels.slice();
+ }
  for(const cue of data.poseCues||[])cue.signal-=start;
  data.takeWindow={...w,source:clone(w.source),baseline:actorSignature(data)};
  return data;

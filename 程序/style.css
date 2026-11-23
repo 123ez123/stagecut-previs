@@ -318,3 +318,5 @@ html[data-theme="深海"] :is(button:not(.lime):not(.play),input:not([type=range
  #voiceEditPanel label input,#voiceEditPanel label select{display:inline-block!important;width:52px;max-width:110px;height:22px;padding:1px 3px;margin:0}
  #voiceEditPanel label select{width:auto}
 }
+
+.scriptHeading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.scriptHeading h2{margin:0}.scriptHeading button{font-size:12px}

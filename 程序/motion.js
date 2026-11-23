@@ -51,7 +51,7 @@ function edgeSpeed(p,s,a,r,path,enter){
  const index=p.shots.indexOf(s),other=p.shots[index+(enter?-1:1)];
  if(!other||s.scene!==other.scene)return natural;
  const b=other.actions.find(v=>v.actor===a.actor);
- if(!b||(enter?b.holdOut:b.holdIn)>0||(enter?b.leaveMoving:b.enterMoving)===false)return 0;
+ if(!b||b.teleport||(enter?b.holdOut:b.holdIn)>0||(enter?b.leaveMoving:b.enterMoving)===false)return 0;
  const otherPath=track(b,r),otherLimits=limits(b,r,otherPath);
  const x=enter?path.entry:path.exit,y=enter?otherPath.exit:otherPath.entry;
  const endpoints=enter?[a.start,b.end]:[a.end,b.start];
@@ -77,6 +77,18 @@ export function motion(p,s,a){
   return {...carrier,at:t=>attach(carrier.at,t),frameAt:t=>attach(carrier.frameAt,t),label:'随载具移动'};
  }
 
+ if(a.teleport){
+  const role=p.roles.find(r=>r.id===a.actor);
+  const limit=Math.max(0,s.frames-1),switchAt=clamp(a.teleport.frame,0,limit);
+  // 一次瞬移只有出发点和到达点；两点之间没有行驶速度，不能套用跑步最短时长。
+  const at=t=>{
+    // 以最近整帧取两态，快门多次取样也不会在切换帧把出发点叠成残影。
+    const end=Math.round(t*limit+1e-7)>=switchAt?1:0;
+    return {position:point(a,role,end),fraction:end,speed:0};
+  };
+  const gap=length(delta(point(a,role,1),point(a,role,0)));
+  return {at,frameAt:at,distance:0,gap,seconds:limit/fps,time:0,begin:switchAt/fps,minFrames:1,entry:0,exit:0,cap:0,peak:0,acc:0,label:'瞬移'};
+ }
  if(a.takeKeys?.length>1)return takeMotion(s,a);
  const role=p.roles.find(r=>r.id===a.actor),path=track(a,role),d=path.total;
  const {v,acc}=limits(a,role,path);

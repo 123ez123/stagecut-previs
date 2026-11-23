@@ -1,6 +1,20 @@
 import catalog from './catalog.json';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const ease=u=>u*u*(3-2*u);
+// 峰值前压扁，峰值后伸长、收回。横向补偿保持体积，角色原点（脚底）不动。
+export function elasticScale(effect,frame){
+ if(!effect)return [1,1];
+ const age=frame-effect.frame,attack=effect.attack,release=effect.release;
+ if(age<=-attack||age>=release)return [1,1];
+ const amount=effect.amount;
+ let height;
+ if(age<=0)height=1-amount*ease((age+attack)/attack);
+ else{
+   const progress=age/release,peak=.42;
+   height=progress<peak?1-amount+amount*1.55*ease(progress/peak):1+.55*amount*(1-ease((progress-peak)/(1-peak)));
+ }
+ return [1/Math.sqrt(height),height];
+}
 export function physics(role){return catalog.profiles[role.profile]||catalog.profiles['人'];}
 export function turnPlan(a,role){
  const angle=Math.abs(((a.end[2]-a.start[2]+540)%360)-180);
@@ -22,6 +36,11 @@ export function perform(a,r,s,t,plan){
  const phase=(delay,duration)=>duration?ease(clamp((sec-delay)/duration,0,1)):0;
  const body=phase(turn.delay,turn.body),head=phase(turn.delay,turn.head);
  const pos=plan.frameAt(t),flight=jumpPlan(a);let altitude=flight.start;
+ if(a.teleport){
+   // 两个落点可以处于不同高度、朝向。切换发生在同一帧，不经过中间的台面。
+   const end=pos.fraction;
+   return {pos,altitude:(a.groundLevels||[0,0])[end],yaw:(end?a.end:a.start)[2],head:end,scale:(a.scaleKeys||[1,1])[end]};
+ }
  if(flight.time){
    const active=Math.max(0,(s.frames-1)/24-flight.time);
    // 登上高台时，落点靠近水平位移的停止点；留出最后一小段台面减速。
@@ -40,7 +59,7 @@ export function perform(a,r,s,t,plan){
  return {pos,altitude,yaw:a.start[2]+(((a.end[2]-a.start[2]+540)%360)-180)*body,head,scale:keys[0]+(keys[1]-keys[0])*growth};
 }
 export function minimumFrames(a,r){
- if(a.takeKeys?.length>1)return 1; // 已采样的实拍轨迹在剪点截取，保留原帧长。
+ if(a.teleport||a.takeKeys?.length>1)return 1; // 已采样的实拍轨迹在剪点截取，保留原帧长。
  const k=turnPlan(a,r),jump=jumpPlan(a);
  return 1+Math.ceil(24*Math.max((k.body||k.head)?k.delay+Math.max(k.body,k.head):0,jump.time));
 }

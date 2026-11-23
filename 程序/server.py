@@ -2,7 +2,8 @@ from project_store import LocalProjectStore, Conflict
 from voicefiles import append_tracks
 """只监听本机的工作台服务：持久化工程、调度拆镜任务、逐帧编码和 XML 交接。"""
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
-from urllib.parse import urlparse
+from urllib.parse import urlparse,quote,unquote
+import hmac
 import json,os,re,sys,uuid,time,shutil,struct,threading,subprocess,secrets,tempfile,webbrowser,mimetypes
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -151,9 +152,50 @@ class Handler(BaseHTTPRequestHandler):
         try:self.wfile.write(data)
         except (BrokenPipeError,ConnectionResetError):pass
     def local(self):return self.headers.get('Host','').split(':')[0] in ['127.0.0.1','localhost']
+    def play_export(self,path,head=False):
+        parts=path.split('/',3)
+        if not self.local() or len(parts)!=4:return self.send_error(404)
+        name=unquote(parts[3])
+        sig=hmac.digest(TOKEN.encode(),name.encode(),'sha256').hex()
+        if not name or Path(name).name!=name or not hmac.compare_digest(parts[2],sig):return self.send_error(404)
+        directory=(OUT/name).resolve()
+        movie=(directory/'全片预览.mp4').resolve()
+        if directory.parent!=OUT or movie.parent!=directory or not movie.is_file():return self.send_error(404)
+        # 浏览器在拖播放头时按字节分段读取，避免将长片全部读进内存。
+        size=movie.stat().st_size
+        first,last=0,size-1
+        requested=self.headers.get('Range')
+        if requested:
+            span=re.fullmatch(r'bytes=(\d*)-(\d*)',requested)
+            if span and any(span.groups()):
+                a,b=span.groups()
+                first=max(0,size-int(b)) if not a else int(a)
+                last=min(size-1,int(b)) if a and b else size-1
+            else:first=size
+            if first>last:
+                self.send_response(416);self.send_header('Content-Range',f'bytes */{size}');self.end_headers();return
+        self.send_response(206 if requested else 200)
+        self.send_header('Content-Type','video/mp4');self.send_header('Accept-Ranges','bytes')
+        self.send_header('Content-Length',str(last-first+1))
+        if requested:self.send_header('Content-Range',f'bytes {first}-{last}/{size}')
+        self.end_headers()
+        if head:return
+        try:
+            with movie.open('rb') as file:
+                file.seek(first);remaining=last-first+1
+                while remaining:
+                    chunk=file.read(min(262144,remaining))
+                    if not chunk:break
+                    self.wfile.write(chunk);remaining-=len(chunk)
+        except (BrokenPipeError,ConnectionResetError):pass
+    def do_HEAD(self):
+        path=urlparse(self.path).path
+        if path.startswith('/movie/'):return self.play_export(path,True)
+        self.send_error(404)
     def do_GET(self):
         if not self.local():return self.reply({'error':'local only'},code=403)
         path=urlparse(self.path).path
+        if path.startswith('/movie/'):return self.play_export(path)
         if path=='/api/library':
             with lock:return self.reply({'projects':store.listing(),'legacy':[p.name for p in SAVE.glob('*.json') if '自动恢复' in p.name]})
         if path=='/api/mm-info':return self.reply(dict(model=mm.MODEL,emotions=mm.EMOTIONS,envKey=bool(os.getenv('MINIMAX_API_KEY'))))
@@ -229,6 +271,9 @@ class Handler(BaseHTTPRequestHandler):
             elif action=='reuse':result=renders[d['id']].reuse(d['index'])
             elif action=='finish':
                 r=renders[d['id']];result=r.finish(d.get('observations',{}),d.get('speeds',{}));renders.pop(r.key,None)
+                name=Path(result['path']).name
+                sig=hmac.digest(TOKEN.encode(),name.encode(),'sha256').hex()
+                result['preview']='/movie/'+sig+'/'+quote(name,safe='')
             elif action=='abort':
                 r=renders.pop(d['id'],None)
                 if r:r.cancel()

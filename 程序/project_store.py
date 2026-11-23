@@ -68,7 +68,7 @@ class LocalProjectStore:
     def director_settings(self, project, version, local):
         meta=self.meta(project)
         if meta['trash'] or version!=meta['rulesVersion']:
-            raise Conflict('项目设定已更新，请保存返回项目库，重新打开本集')
+            raise Conflict('项目设定已更新，请在拆剧本页打开「项目设定」读取最新版，再生成导演单')
         # 服务端读取所属项目的设定；分集的临时变化放在最后，按本场要求覆盖。
         fields=[('世界观',meta['world']),('人物设定',meta['roles']),('表演与摄影风格',meta['style']),('本集及场次',local)]
         return '\n'.join(name+'：'+value.strip() for name,value in fields if value and value.strip())
