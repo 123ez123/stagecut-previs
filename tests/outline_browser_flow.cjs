@@ -86,6 +86,34 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await click('#outlineStatus [data-field=hide]');
     await browser.send('Page.reload',{ignoreCache:true});
     await has('剧情节拍');assert.equal(provider.requests.length,1);
+    // 全新配置没有本地任务号，工作台必须先向服务器发现原任务。
+    const originalJob=await query("JSON.parse(sessionStorage.getItem('stagecut-outline:'+new URL(location.href).searchParams.get('project')+':'+new URL(location.href).searchParams.get('episode'))).job");
+    await browser.close();
+    browser=await openBrowser('outline-recover');
+    const hook=await browser.send('Page.addScriptToEvaluateOnNewDocument',{source:`
+      const nativeFetch=window.fetch.bind(window);
+      window.outlineQA={lookups:0,submissions:0,recoveredJob:null};
+      window.fetch=async(url,options)=>{
+        const route=new URL(url,location.href).pathname;
+        if(route==='/api/outline')window.outlineQA.submissions++;
+        if(route!=='/api/outline-current')return nativeFetch(url,options);
+        if(++window.outlineQA.lookups===1)return new Response(JSON.stringify({error:'临时不可用'}),{status:503});
+        const response=await nativeFetch(url,options);
+        window.outlineQA.recoveredJob=(await response.clone().json()).job;
+        return response;
+      };`});
+    await browser.send('Page.navigate',{url});
+    await has('无法确认');
+    assert.equal(await query('window.outlineQA.lookups'),1);
+    assert.equal(await query('window.outlineQA.submissions'),0);
+    await shot('06-查询失败可重查');
+    assert.equal(await query("document.querySelector('#planShots').textContent"),'重新查询原任务');
+    await click('#retryOutline');await has('剧情节拍');
+    const discoveryCounts=await query('window.outlineQA');
+    assert.deepEqual(discoveryCounts,{lookups:2,submissions:0,recoveredJob:originalJob});
+    assert.equal(provider.requests.length,1);
+    await browser.send('Page.removeScriptToEvaluateOnNewDocument',{identifier:hook.identifier});
+    passed('新窗口首次查询遇到503时提示无法确认进度；点击重查取得原任务号，两次查询、零次生成，AI仍只有最初的请求。');
     await browser.send('Network.enable');
     await browser.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
     await has('重连');await until("document.querySelector('#retryOutline')?.offsetHeight>0");
@@ -128,6 +156,11 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await has('HTTP 503');await until("document.querySelector('#retryOutline')?.offsetHeight>0");
     assert.equal((await savedData()).planDraft.outline.cards.length,1);
     await shot('05-生成失败保留旧单');passed('再次生成收到 HTTP 503，页面给出失败原因、重试按钮，已保存的导演单仍在。');
+    await click('#split');await waitCall(8);
+    await until("document.querySelector('#dialog').open && document.querySelector('#dlgTitle').textContent==='按导演单排演'");
+    await answer(8,503);await until("document.querySelector('#dlgTitle').textContent==='操作未完成'");
+    assert.equal((await savedData()).planDraft.outline.cards.length,1);
+    passed('从已有导演单进入排演会显示拍摄阶段；排演接口失败仍可保留已审导演单。');
     assert.deepEqual(errors,[]);
   } finally{
     if(out){await fs.mkdir(out,{recursive:true});await fs.writeFile(path.join(out,'用户链路验收.txt'),log.join('\n')+'\n');}
