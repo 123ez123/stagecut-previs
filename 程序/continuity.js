@@ -19,6 +19,7 @@ function completeSceneCast(p,shots){
    function mark(t){return [from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t,from[2]+(((to[2]-from[2]+540)%360)-180)*t];}
    for(let j=i;j<end;j++){
     const s=shots[j],start=clock/duration;clock+=s.frames;
+    if(s.absentActors?.includes(role.id))continue;
     const act={actor:role.id,action:distance>.02?(distance/(duration/24)>2?'跑':'走'):(a.action==='坐着'?'坐着':'停留'),start:mark(start),end:mark(clock/duration),speed:1,continuityExtra:true};
     for(const k of ['scaleKeys','groundLevels','look','lookUp','lean','bank','liftKeys'])if(a[k])act[k]=[a[k][1],a[k][1]];
     s.actions.push(act);changes++;

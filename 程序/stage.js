@@ -285,6 +285,21 @@ export class Stage{
  actorTarget(id){
   const n=this.cast[id];return n?.p.visible?n.head.getWorldPosition(V()).toArray():null;
  }
+ silhouetteCamera(id,cam){
+  const n=this.cast[id];if(!n?.silhouette||!n.p.visible)return null;
+  // 用真正的翼展/星角/树冠测取景，既保留角色正脸，也给上下运动留出余量。
+  const box=silhouetteBounds(n.silhouette.group),center=box.getCenter(V()),target=n.head.getWorldPosition(V());
+  const facing=V(0,0,1).applyQuaternion(n.p.getWorldQuaternion(new T.Quaternion()));facing.y=0;facing.normalize();
+  const old=V().fromArray(cam.eye).sub(center),side=V(facing.z,0,-facing.x);
+  const dir=facing.clone().addScaledVector(side,old.dot(side)>=0?.32:-.32);dir.y=.13;dir.normalize();
+  const right=V(dir.z,0,-dir.x).normalize(),up=dir.clone().cross(right).normalize();
+  const tan=Math.tan(rad(cam.fov)/2);let d=.13;
+  for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
+   const delta=V(x,y,z).sub(target);
+   d=Math.max(d,delta.dot(dir)+Math.max(Math.abs(delta.dot(up))/(tan*.74),Math.abs(delta.dot(right))/(tan*16/9*.78)));
+  }
+  return {...cam,eye:target.clone().addScaledVector(dir,d).toArray(),aim:target.toArray()};
+ }
  pickFrame(clientX,clientY){
   return pickSceneTarget(this,clientX,clientY);
  }

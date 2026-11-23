@@ -60,6 +60,49 @@ function edgeSpeed(p,s,a,r,path,enter){
  return Math.min(free,otherLimits.v,b.enterMoving&&b.leaveMoving?otherLimits.v:Math.sqrt(otherLimits.acc*otherPath.total),
    path.total*fps/Math.max(1,s.frames),otherPath.total*fps/Math.max(1,other.frames));
 }
+function vehicleBoundary(p,shot,act,role){
+ // 每个连续剪点只有一个速度。先看轨迹是否相接，再从两端约束能达到或刹住的速度。
+ const index=p.shots.indexOf(shot);
+ function segment(s,a){
+  if(!a||a.rideOn||a.teleport||a.takeKeys?.length>1)return null;
+  const path=track(a,role),limit=limits(a,role,path);
+  const seconds=s.frames/fps*Math.max(.05,1-(a.holdIn||0)-(a.holdOut||0));
+  return {a,path,limit,cap:Math.min(limit.v,path.total/seconds)};
+ }
+ const here=segment(shot,act);
+ function request(seg,edge,free){
+  const isEntry=edge==='start',a=seg.a,hold=isEntry?a.holdIn:a.holdOut,moving=isEntry?a.enterMoving:a.leaveMoving;
+  if(hold>0||moving===false)return 0;
+  const pinned=isEntry?a.entryMps:a.exitMps;
+  if(Number.isFinite(pinned))return clamp(pinned,0,seg.cap);
+  return free||moving===true?seg.cap:0;
+ }
+ function other(i){
+  const s=p.shots[i];
+  return s&&s.scene===shot.scene?segment(s,s.actions.find(a=>a.actor===act.actor)):null;
+ }
+ function connects(left,right){
+  const x=left.path.exit,y=right.path.entry;
+  return length(x)>0&&length(y)>0&&dot(x,y)/(length(x)*length(y))>=.92&&
+   Math.hypot(left.a.end[0]-right.a.start[0],left.a.end[1]-right.a.start[1])<=.12;
+ }
+ const line=[here];let before=index-1,after=index+1;
+ let leftStop=false,rightStop=false;
+ if(index>=0){
+  for(;before>=0;before--){const v=other(before);if(!v)break;if(!connects(v,line[0])){leftStop=true;break;}line.unshift(v);}
+  for(;after<p.shots.length;after++){const v=other(after);if(!v)break;if(!connects(line.at(-1),v)){rightStop=true;break;}line.push(v);}
+ }
+ const cuts=[leftStop?0:request(line[0],'start',false)];
+ for(let i=1;i<line.length;i++)cuts.push(Math.min(request(line[i-1],'end',true),request(line[i],'start',true)));
+ cuts.push(rightStop?0:request(line.at(-1),'end',false));
+ for(let i=0;i<line.length;i++){
+  const g=line[i];cuts[i+1]=Math.min(cuts[i+1],Math.sqrt(cuts[i]**2+2*g.limit.acc*g.path.total));
+ }
+ for(let i=line.length-1;i>=0;i--){
+  const g=line[i];cuts[i]=Math.min(cuts[i],Math.sqrt(cuts[i+1]**2+2*g.limit.acc*g.path.total));
+ }
+ const at=line.indexOf(here);return [cuts[at],cuts[at+1]];
+}
 function travel(d,acc,u,v,cap){
  const peak=Math.min(cap,Math.sqrt(Math.max(0,acc*d+(u*u+v*v)/2)));
  const rampUp=Math.max(0,(peak-u)/acc),rampDown=Math.max(0,(peak-v)/acc);
@@ -92,7 +135,7 @@ export function motion(p,s,a){
  if(a.takeKeys?.length>1)return takeMotion(s,a);
  const role=p.roles.find(r=>r.id===a.actor),path=track(a,role),d=path.total;
  const {v,acc}=limits(a,role,path);
- const u=edgeSpeed(p,s,a,role,path,true),w=edgeSpeed(p,s,a,role,path,false);
+ const [u,w]=['汽车','赛车'].includes(role.profile)?vehicleBoundary(p,s,a,role):[edgeSpeed(p,s,a,role,path,true),edgeSpeed(p,s,a,role,path,false)];
  // 连续运动的出镜点正好属于下一镜首帧。上一镜提前一帧采样，避免剪点重复同一位置而突然停顿。
  const seconds=Math.max(0,(s.frames-1+(w>0?1:0))/fps);
  const start=seconds*(a.holdIn||0),available=Math.max(0,seconds*(1-(a.holdIn||0)-(a.holdOut||0)));
