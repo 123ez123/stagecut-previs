@@ -10,7 +10,7 @@ import * as T from 'three';
 import {createField,fieldFrame} from './energyfield.js';
 import {elasticScale,perform,eventState,isSignalFixture,signalState} from './performance.js';
 import {poseAt} from './posebeats.js';
-import {keySample} from './keytrack.js';
+import {takeFrameSample} from './keytrack.js';
 import {buildCoast,coastFrame} from './coast.js';
 import {motion} from './motion.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -411,7 +411,7 @@ export class Stage{
    const local=clamp((t-(a.holdIn||0))/(1-(a.holdOut||0)-(a.holdIn||0)),0,1);
    const plan=motion(p,shot,a),pose=perform(a,role,shot,t,plan),sample=pose.pos,[x,air,z]=sample.position;
    const smooth=a.teleport||plan.distance>.005?sample.fraction:local*local*(3-2*local);
-   const authored=!a.teleport&&a.takeKeys?keySample(a,t*(shot.frames-1)/shot.frames):null;
+   const authored=!a.teleport&&a.takeKeys?takeFrameSample(shot,a,t):null;
    const yaw=authored?authored[4]:pose.yaw,vehicle=['汽车','赛车'].includes(role.profile),cat=role.profile==='大型猫科';
    const [wide,tall]=elasticScale(a.elastic,t*(shot.frames-1));
    if(vehicle)n.p.userData.speedKph=sample.speed*3.6;

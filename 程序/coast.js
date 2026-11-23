@@ -1,4 +1,4 @@
-import {keySample} from './keytrack.js';
+import {takeFrameSample} from './keytrack.js';
 import * as T from 'three';
 const PI=Math.PI, TAU=2*PI,mix=T.MathUtils.lerp, clamp=T.MathUtils.clamp;
 const smooth=(a,b,v)=>T.MathUtils.smoothstep(v,a,b);
@@ -193,7 +193,7 @@ export function coastFrame(e,shot,t,cast){
  // 手掌接触点从实际车把求取。松手后仍看得见两只手从握把分离，再回到握把。
  const actor=shot.actions.find(a=>a.actor==='tai');
  if(actor?.takeKeys&&shotNo<=41){
-  const grip=keySample(actor,t*(shot.frames-1)/shot.frames)[9];
+  const grip=takeFrameSample(shot,actor,t)[9];
   if((shotNo<33||shotNo>=39)&&rider.p.visible){
    rider.grips.visible=true;
    for(const hand of rider.grips.children){

@@ -1,3 +1,4 @@
+import {renderSpeedInspector} from './speed-inspector.js';
 import {isSignalTransfer} from './signal-transfer.js';
 import {inheritedFixture,fixturePose,setFixtureKey} from './fixture-motion.js';
 import {rememberCameras,resetCamera,comparisonShot,restoreRenderedKey} from './camera-baseline.js';
@@ -19,10 +20,10 @@ interfaceStyle.textContent=[workspaceLayoutCSS,boardCSS,inspectorCSS,surfaceCSS,
 document.head.append(interfaceStyle);
 import {guardRevision,rememberRevision,restoreRevision,revisionList} from './repair-history.js';
 import {setIcons} from './ui-icons.js';
-import {splitReaction,stageActor} from './reaction.js';
+import {splitReaction} from './reaction.js';
 import {focalLength,verticalFov,aimFromAngles} from './lens.js';
 import {libraryHome,openLibrary,projectRulesForm,inEpisode,projectId,episodeId,changeTheme,styles} from './library.js';
-import {cameraPathMode,initialBend,manualCameraMove,defaultRampPercent} from './camera-path.js';
+import {cameraPathMode,initialBend,manualCameraMove} from './camera-path.js';
 import {ensembleTrack,clearVoiceSelection} from './voiceedit.js';
 import {wheelTargets,partHit,wheelCloseupEye} from './framing-target.js';
 import {dialogueWindow} from './audio-timeline.js';
@@ -145,7 +146,7 @@ function draw(){
  stage.at(display.project,display.shot,s.frames<=1?0:frame/(s.frames-1));const total=sum();
  $('time').textContent=clock(before(idx)+frame)+' / '+clock(total);$('seek').max=total-1;$('seek').value=before(idx)+frame;$('sequenceNeedle').style.left=(64+(before(idx)+frame)*pixelsPerFrame)+'px';const card=$('rail').querySelector('.clip.active');if(card)card.style.setProperty('--playpos',(frame/Math.max(1,s.frames-1)*100)+'%');
  const meter=$('liveVehicleKph');
- if(meter){const speed=stage.cast[who]?.p.userData.speedKph;meter.textContent=Number.isFinite(speed)?speed.toFixed(1):'—';}
+ if(meter){const speed=stage.cast[$('speedSubject').value]?.p.userData.speedKph;meter.textContent=Number.isFinite(speed)?speed.toFixed(1):'—';}
  if(mapOn)drawMap?.();
  $('shotCode').textContent=s.id;$('shotTitle').textContent=s.name;$('shotMeta').textContent=set().name+'  ·  '+s.lens+'  ·  '+s.move;
 }
@@ -157,7 +158,7 @@ async function play(single=false){if(busy)return;if(playing){pause();return;}if(
  try{const ready=await player.start(p,n,(singleStop??(sum()-1))+1);if(serial!==playSerial||!ready)return;run(serial);}
  catch(e){if(serial===playSerial){pause();status('声音启动失败，点击播放重试。'+e.message);}}
 }
-function choose(i,editView=false){if(busy)return;clearVoiceSelection();pause();idx=Math.max(0,Math.min(p.shots.length-1,i));frame=0;key=0;who=shot().focus;setMode('navigate');if(editView){tab='quick';showPage('stage');status('正在编辑 '+shot().id+'。选择起点或终点后，可拖机位或编辑人物。');}activeCard();revealClip();inspector();draw();}
+function choose(i,editView=false){if(busy)return;clearVoiceSelection();pause();idx=Math.max(0,Math.min(p.shots.length-1,i));frame=0;key=0;who=shot().focus;setMode('navigate');if(editView){tab='quick';showPage('stage');status('正在编辑 '+shot().id+'。到「机位」拖摄影机，或到「调度」编辑人物。');}activeCard();revealClip();inspector();draw();}
 function clipTools(){
  if(!p)return;
  $('leftClip').disabled=idx===0;$('rightClip').disabled=idx===p.shots.length-1;$('dropClip').disabled=p.shots.length===1;
@@ -371,7 +372,7 @@ function referenceCast(){
 }
 function refitRoleVoice(role){
  const shots=p.shots.map(s=>({s,lines:(s.dialogue||[]).filter(l=>l.speaker===role.name&&l.clip&&generatedReference(l))})).filter(x=>x.lines.length);
- if(!shots.length)return status('这个角色还没有可替换的参考对白。可先在速调的「参考对白」补配。');
+ if(!shots.length)return status('这个角色还没有可替换的参考对白。可先在构图页的「参考对白」补配。');
  const count=shots.reduce((n,x)=>n+x.lines.length,0);
  dialog('替换「'+role.name+'」的参考对白', '<p>'+((role.referenceVoice||'auto')==='auto'?'MiniMax 按账户用量计费。':'')+count+' 句 · '+shots.length+' 个镜头。保留原入点、对白轨及画面剪点。</p>'+button('confirmLocalRevoice','替换 '+count+' 句'));
  $('confirmLocalRevoice').onclick=()=>working('替换角色参考音',async()=>{
@@ -433,12 +434,6 @@ function poseEditor(host,a){
  host.innerHTML='<h3>动作节拍</h3>'+button('addPose','＋ 在当前帧加反应')+(c?select('反应','cuePick',cues.map((v,i)=>opt(i,v.name,i===current?i:current)).join(''))+field('动作名','cueName',c.name)+'<div class="trip">'+[['signal','刺激帧'],['delay','延迟帧'],['attack','起势帧'],['hold','保持帧'],['release','回收帧'],['yaw','身体转向 °'],['lean','前倾 °'],['bank','侧倾 °'],['look','转头 °'],['pitch','抬头 °']].map(([k,label])=>field(label,'cue_'+k,c[k]||0,'number','step="1"')).join('')+'</div><div class="row">'+button('peakPose','看峰值')+button('delPose',c.link?'删除整段反应':'删除反应')+'</div>':'')+'<p class="hint">24 帧为 1 秒。缩短起势，动作更快。负的刺激帧可承接前镜。</p>';
  cartoonPerformance(host,a);
  $('addPose').onclick=()=>edit(()=>{const cue={...defaultCue(frame),link:crypto.randomUUID()};writeCue(p,shot(),a,cue,{});a.selectedCue=a.poseCues.length-1;});
- if(a.takeKeys&&shot().frames>=3){
-  const count=shot().frames,at=Math.max(1,Math.floor(count/2)),panel=document.createElement('details');
-  panel.innerHTML='<summary>调整轨迹上的动作速度</summary><div class="duo">'+field('原动作点 · 帧','timeSource',Math.round((a.takeTiming?.source??at/count)*count),'number')+field('改在第几帧到达','timePlay',Math.round((a.takeTiming?.play??at/count)*count),'number')+'</div>'+button('setTime','应用变速')+' '+button('clearTime','恢复原速');host.append(panel);
-  $('setTime').onclick=()=>{const value=id=>Math.max(1,Math.min(count-1,Math.round(Number($(id).value)||at)))/count;edit(()=>{a.takeTiming={source:value('timeSource'),play:value('timePlay')};});};
-  $('clearTime').onclick=()=>edit(()=>delete a.takeTiming);
- }
  if(!c)return;
  bind('cuePick',v=>{a.selectedCue=+v;inspector();});bind('cueName',v=>edit(()=>writeCue(p,shot(),a,c,{name:v.trim()||'反应'})));
  for(const k of Object.keys(defaultCue(0)).filter(k=>k!=='name'))bind('cue_'+k,v=>edit(()=>{
@@ -575,31 +570,12 @@ async function fitPreset(s,lens,move){
  finally{off.dispose();}
  if(shot()===s)edit(()=>{clearAimRigs(s);delete s.cameraParts;Object.assign(s,{lens,move,scale,cameras:draft.cameras});},{retime:false});
 }
-function rampLabel(s,pct){
- const travel=(s.frames-1)/24*(1-(s.camHoldIn||0)-(s.camHoldOut||0));
- return pct+'% · '+(travel*pct/100).toFixed(2)+' 秒';
+function cameraRoute(s){
+ const path=cameraPathMode(s);
+ return select('机位路线','cameraPath',['直线','曲线','绕主体'].map(v=>opt(v,v,path)).join(''))+
+  (path==='曲线'?'<div class="duo">'+button('editBend',mapOn?'返回取景':'拖动弯点')+field('弯点升降 · 米','bendHeight',s.cameraBend?.[1]??0,'number','step=".1"')+'</div>':'');
 }
-function rampSlider(s,id,name,other){
- const value=s[id]??defaultRampPercent,limit=100-(s[other]??defaultRampPercent);
- return '<label class="cameraRamp"><span>'+name+' <output id="'+id+'Label" for="'+id+'">'+rampLabel(s,value)+'</output></span>'+
-  '<input type="range" id="'+id+'" aria-label="'+name+'" min="0" max="'+limit+'" step="1" value="'+value+'"></label>';
-}
-function cameraMotionPanel(s){
- const mode=cameraPathMode(s);
- const speeds=[['缓入缓出','缓入缓出'],['渐快','缓入 · 慢起'],['渐慢','缓出 · 慢停'],['匀速','匀速'],['自定义','自定义缓入缓出']];
- if(s.camEase==='平滑')speeds.push(['平滑','平滑（旧版）']);
- return '<div class="duo">'+select('机位路线','cameraPath',['直线','曲线','绕主体'].map(v=>opt(v,v,mode)).join(''))+
- select('运镜速度','camEase',speeds.map(([v,n])=>opt(v,n,s.camEase||'缓入缓出')).join(''))+'</div>'+
- (s.camEase==='自定义'?rampSlider(s,'camRisePct','缓入 · 起速','camFallPct')+rampSlider(s,'camFallPct','缓出 · 收尾','camRisePct'):'')+
- (mode==='曲线'?'<div class="duo">'+button('editBend',mapOn?'返回取景':'拖动弯点')+field('弯点升降 · 米','bendHeight',s.cameraBend?.[1]??0,'number','step=".1"')+'</div>':'');
-}
-function bindCameraMotion(s){
- bind('camEase',v=>edit(()=>{s.camEase=v;s.cameraEaseChosen=true;},{retime:false}));
- for(const id of ['camRisePct','camFallPct']){
-  const slider=$(id);if(!slider)continue;
-  slider.oninput=()=>{$(id+'Label').textContent=rampLabel(s,+slider.value);};
-  slider.onchange=()=>{const value=+slider.value;edit(()=>{s[id]=value;},{retime:false});$(id)?.focus({preventScroll:true});};
- }
+function bindCameraRoute(s){
  bind('cameraPath',v=>edit(()=>{
   s.cameraPath=v;
   if(v==='曲线'){s.cameraBend??=initialBend(s);setMap(true);}
@@ -610,15 +586,13 @@ function bindCameraMotion(s){
   bind('bendHeight',v=>edit(()=>{s.cameraBend??=initialBend(s);s.cameraBend[1]=Number(v)||0;},{retime:false}));
  }
 }
-function quickPanel(s,host){
+function compositionPanel(s,host){
  const preset=['全景','双人','中景','近景','过肩','细节'];
  const screenplay=(s.dialogue||[]).map(l=>l.speaker+'｜'+l.text).join('\n');
  host.innerHTML='<div class="quickhead"><b>'+esc(s.tempo||'平稳')+'</b><span>'+esc(s.scale||s.lens)+' · '+esc(s.support||'平稳')+'</span></div><h3>'+esc(s.intent||s.name)+'</h3>'+
  '<section class="quickSection"><div class="sectionLine"><h4>构图</h4></div><div class="preset">'+preset.map((v,i)=>'<button data-preset="'+v+'" aria-pressed="'+(v===s.lens)+'" title="应用整镜 · '+['交代空间','两人同框','看动作','看反应','过肩看人','看道具'][i]+'">'+(v==='细节'?'特写':v)+'</button>').join('')+'</div></section>'+
- '<section class="quickSection"><div class="sectionLine"><h4>拍法</h4><small>整镜</small></div><div class="preset">'+cameraKits.map(([id,label])=>'<button data-camera-kit="'+id+'" title="整镜应用'+label+'">'+label+'</button>').join('')+'</div></section>'+
- '<section class="quickSection"><div class="sectionLine"><h4>机位</h4><div class="keyPair">'+button('startKey','起点')+button('endKey','终点')+'</div></div>'+
- '<div class="cameraActions">'+button('orbit','拖机位')+'</div><details class="motionExtra"><summary>运镜与速度</summary>'+cameraMotionPanel(s)+'<div class="duo">'+select('稳定方式','support',['平稳','轻手持','追拍手持'].map(v=>opt(v,v,s.support||'平稳')).join(''))+field('镜长 · 秒','quickDuration',(s.frames/24).toFixed(2),'number','step=".1" min=".25"')+'</div>'+
- '</details></section>'+
+ '<div class="row">'+button('reactionCut','切到反应')+'</div>'+
+ '<details><summary>镜头信息</summary>'+field('镜头名','shotName',s.name)+field('时长 · 秒','duration',(s.frames/24).toFixed(2),'number','min=".25" step=".05"')+field('这一镜要看见什么','intent',s.intent)+field('对应原文','source',s.source)+field('入镜状态','entry',s.entry)+field('出镜状态','exit',s.exit)+'</details>'+
  '<details><summary>导演笔记</summary>'+(s.emotion?'<p>'+esc(s.emotion.owner+' · '+s.emotion.before+' → '+s.emotion.after)+'</p><p>'+esc(s.emotion.view+' · '+s.emotion.why)+'</p>':'')+field('为什么在这里切','cutNote',s.cut||'')+field('交给 Seedance 的表演','perfNote',s.performance||'')+'</details>'+
  '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句'+((s.dialogue||[]).some(l=>l.voicePending)?' · 待配':'')+'</summary>'+((s.dialogue||[]).some(l=>l.voicePending)?'<p class="hint">'+esc(s.dialogue.find(l=>l.voicePending).voicePending)+'</p>':'')+'<label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','补配本镜缺失对白')+'</details>'+
  '<div class="sep"></div><div class="row">'+button('quickAI','AI 改这一镜')+button('quickOut','导出本镜')+'</div>';
@@ -627,8 +601,12 @@ function quickPanel(s,host){
  primary.insertAdjacentHTML('beforebegin',select('拍谁','takeSubject',s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,s.focus)).join('')));
  const ref=document.createElement('button');ref.type='button';ref.textContent='构图参考';ref.className='frameLink';
  ref.onclick=()=>dialog('构图参考','<div class="refGrid">'+Object.entries(framingNames).map(([k,n])=>'<figure>'+composition(k)+'<figcaption>'+n+'</figcaption></figure>').join('')+'</div>');primary.querySelector('.sectionLine').append(ref);
- // 先选主体、摆机位，再挑整镜拍法。小屏的常用操作不用翻过两排预设。
- primary.before($('orbit').closest('.quickSection'));
+ bindShotSubject(s,primary);
+ $('reactionCut').disabled=s.actions.length<2||s.frames<2;
+ $('reactionCut').onclick=()=>reactionDialog(s);
+ for(const k of ['intent','entry','exit','source'])bind(k,v=>edit(()=>s[k]=v));
+ bind('shotName',v=>edit(()=>s.name=v));
+ bind('duration',v=>edit(()=>{s.frames=Math.max(6,Math.min(14400,Math.round((+v||.25)*24)));}));
  if(s.directorCard){
   const c=s.directorCard,card=document.createElement('details');card.className='shotIntent';
   card.innerHTML='<summary>导演交接 · '+esc(c.id)+'</summary><div class="frameArt">'+composition(c.framing)+'</div>'+Object.entries(cardFields).map(([k,n])=>'<p><b>'+n+'</b> '+esc(c[k])+'</p>').join('')+
@@ -636,11 +614,6 @@ function quickPanel(s,host){
  }
  $('playShot').onclick=()=>{setMap(false);pause();frame=0;draw();play(true);};
  host.querySelectorAll('[data-preset]').forEach(b=>b.onclick=async()=>{const lens=b.dataset.preset;try{await fitPreset(s,lens,s.move);}catch(e){status(e.message);}});
- host.querySelectorAll('[data-camera-kit]').forEach(b=>b.onclick=()=>{
-  const selected=$('takeSubject').value;
-  edit(()=>applyCameraKit(stage,p,s,b.dataset.cameraKit,selected),{retime:false});
- });
- bind('support',v=>edit(()=>s.support=v));bind('quickDuration',v=>edit(()=>s.frames=Math.max(6,Math.min(14400,Math.round((+v||.25)*24)))));
  bind('cutNote',v=>edit(()=>s.cut=v));bind('perfNote',v=>edit(()=>s.performance=v));$('quickAI').onclick=()=>oneDialog('revise',idx);$('quickOut').onclick=()=>exportFilm(true);
  function readLines(){const originalLines=[...(s.dialogue||[])];const raw=$('lineText').value,wait=Math.max(0,Math.min(30,+$('linePause').value||0));let lines=[];
  for(const text of raw.split(/\n/).filter(x=>x.trim())){const parts=text.match(/^([^｜|：:]+)[｜|：:](.+)$/);if(!parts){status('每行请写成：角色｜台词');return null;}const speaker=parts[1].trim(),words=parts[2].trim();
@@ -694,29 +667,15 @@ function pointCamera(s,hit,closer,subjectId=null,partName=null){
   if(partName||s.cameraParts){s.cameraParts??=[null,null];s.cameraParts[key]=partName;}
   if(subjectId){s.focus=subjectId;who=subjectId;}clearAimRigs(s);s.cameras[key]=cam;setMode('navigate');},{retime:false});
 }
-function cameraTools(host,s){
- const cam=s.cameras[key],panel=document.createElement('section');panel.className='quickSection lensTools';
- const names=s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,s.focus)).join('');
- const targets=selected=>opt('','无',selected)+s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,selected)).join('');
+function bindShotSubject(s,panel){
  const watching=subjectValue(s.cameraLook)||s.lookLock||'',following=subjectValue(s.cameraFollow)||s.trackingId||'';
- panel.innerHTML=(tab==='quick'?'':select('拍谁','takeSubject',names))+
-  '<div class="turnControl">'+field((key?'尾帧':'首帧')+'横滚 °','rollKey',+(cam.roll||0).toFixed(1),'number','step="1" min="-180" max="180"')+button('rollZero','回正')+'</div>'+
-  select('看着谁 · 整镜','lookSubject',targets(watching))+select('跟谁走 · 整镜','followSubject',targets(following))+
-  '<div class="lensPresets">'+[24,35,50,85].map(mm=>'<button data-mm="'+mm+'" title="'+mm+' 毫米">'+mm+'</button>').join('')+'<small>mm</small></div>'+
-  '<div class="lensButtons">'+button('aimHere','对准主体')+button('pickDetail','部件特写')+button('lockTarget',watching?'解除注视':'锁定注视')+button('seeEnds','起落幅')+button('reactionCut','切到反应')+'</div>';
- const target=host.querySelector('.cameraActions')||$('orbit').parentNode;target.after(panel);
- if(tab==='quick'){
-  // 常用的机位操作贴近起止点。光学数值和检查工具仍能从折叠区进入。
-  const actions=target,extra=document.createElement('details');extra.className='lensExtra';
-  extra.innerHTML='<summary>焦距与注视</summary>';
-  actions.append($('aimHere'),$('pickDetail'));actions.after(panel.querySelector('.turnControl'));
-  extra.append(...panel.children);panel.replaceChildren(extra);
- }
- for(const [id,title] of [['orbit','拖动摄影机，滚轮向前后移动'],['aimHere','在预览里点主体，保持机位原地转向'],['pickDetail','点选道具或轮胎，移近拍特写']]){
-  const b=$(id);b.title=title;b.setAttribute('aria-pressed',String(mode===({orbit:'orbit',aimHere:'aim',pickDetail:'detail'})[id]));
+ const subject=$('takeSubject');
+ for(const option of subject.options){
+  const r=p.roles.find(r=>r.id===option.value);
+  if(r&&/^#[a-f0-9]{6}$/i.test(r.color)){option.style.setProperty('--role-dot',r.color);option.dataset.roleColor='';}
  }
  // 等角色模型载入后才提供真实存在的前后轮，换镜离开时丢弃旧请求。
- const take=$('takeSubject'),installWheels=()=>{
+ const take=subject,installWheels=()=>{
   if(!take.isConnected||shot()!==s)return;
   const parts=wheelTargets(stage,s,p),wheels=parts.filter(part=>part.actor===s.focus);
   if(wheels.length){
@@ -733,11 +692,10 @@ function cameraTools(host,s){
   for(const part of parts){
    const item=new Option(part.label,'part:'+part.actor+':'+part.name);item.dataset.actor=part.actor;item.dataset.part=part.name;
    take.add(item);if(s.cameraParts?.[key]===item.value)take.value=item.value;
-   for(const [id,selected] of [['lookSubject',watching],['followSubject',following]])$(id).add(new Option(part.label,item.value,false,selected===item.value));
+   for(const [id,selected] of [['lookSubject',watching],['followSubject',following]])$(id)?.add(new Option(part.label,item.value,false,selected===item.value));
   }
  };
  Promise.resolve().then(()=>stage.ready).then(installWheels).catch(()=>{});
- for(const b of panel.querySelectorAll('[data-mm]'))b.onclick=()=>edit(()=>{cam.fov=verticalFov(+b.dataset.mm);},{retime:false});
  bind('takeSubject',v=>{
   pause();setMap(false);frame=key?s.frames-1:0;draw();
   const option=take.selectedOptions[0];
@@ -745,6 +703,21 @@ function cameraTools(host,s){
   const aim=stage.actorTarget(v);
   if(aim)pointCamera(s,{aim},false,v);
  });
+}
+function cameraTools(host,s){
+ const cam=s.cameras[key],panel=document.createElement('section');panel.className='quickSection lensTools';
+ const targets=selected=>opt('','无',selected)+s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,selected)).join('');
+ const watching=subjectValue(s.cameraLook)||s.lookLock||'',following=subjectValue(s.cameraFollow)||s.trackingId||'';
+ panel.innerHTML=
+  '<div class="turnControl">'+field((key?'尾帧':'首帧')+'横滚 °','rollKey',+(cam.roll||0).toFixed(1),'number','step="1" min="-180" max="180"')+button('rollZero','回正')+'</div>'+
+  select('看着谁 · 整镜','lookSubject',targets(watching))+select('跟谁走 · 整镜','followSubject',targets(following))+
+  '<div class="lensButtons">'+button('lockTarget',watching?'解除注视':'锁定注视')+button('seeEnds','起落幅')+'</div>';
+ host.querySelector('#lensOptions').append(panel);
+ for(const [id,title] of [['orbit','拖动摄影机，滚轮向前后移动'],['aimHere','在预览里点主体，保持机位原地转向'],['pickDetail','点选道具或轮胎，移近拍特写']]){
+  const b=$(id);b.title=title;b.setAttribute('aria-pressed',String(mode===({orbit:'orbit',aimHere:'aim',pickDetail:'detail'})[id]));
+ }
+ bindShotSubject(s,panel);
+ for(const b of host.querySelectorAll('[data-mm]'))b.onclick=()=>edit(()=>{cam.fov=verticalFov(+b.dataset.mm);},{retime:false});
  $('aimHere').onclick=() => {pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='aim'?'navigate':'aim');};
  $('pickDetail').onclick=()=>{pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='detail'?'navigate':'detail');};
  function setTracking(kind,value){
@@ -775,9 +748,7 @@ function cameraTools(host,s){
  $('seeEnds').onclick=async()=>{const off=new Stage(document.createElement('div'),{offscreen:true});
   try{off.resize(384,216);off.prepare(p,s);await off.ready;const imgs=[0,1].map(t=>{off.at(p,s,t);return off.r.domElement.toDataURL('image/jpeg',.85);});
   dialog('起幅与落幅','<div class="endFrames">'+imgs.map((src,i)=>'<figure><img src="'+src+'"><figcaption>'+(i?'落幅':'起幅')+'</figcaption></figure>').join('')+'</div>');}finally{off.dispose();}};
- $('reactionCut').disabled=s.actions.length<2||s.frames<2;
- $('reactionCut').onclick=()=>reactionDialog(s);
- if(tab==='shot'){
+ {
   const diff=cam.aim.map((v,i)=>v-cam.eye[i]),yaw=Math.atan2(diff[0],diff[2])*180/Math.PI,pitch=Math.atan2(diff[1],Math.hypot(diff[0],diff[2]))*180/Math.PI;
   panel.insertAdjacentHTML('beforeend','<details><summary>机位精调</summary>'+['X','Y','Z'].map((label,i)=>field(['机位左右 X · m','机位高度 Y · m','机位前后 Z · m'][i],'eye'+label,+cam.eye[i].toFixed(2),'number','step=".1"')).join('')+button('fitShape','按角色轮廓取景')+field('水平偏转 °','eyeYaw',+yaw.toFixed(1),'number','step="1"')+field('俯仰 °','eyePitch',+pitch.toFixed(1),'number','step="1"')+'</details>');
   for(const [i,label] of ['X','Y','Z'].entries())bind('eye'+label,v=>{if(v!==''&&Number.isFinite(+v))edit(()=>{cam.eye[i]=i===1?Math.max(.05,+v):+v;},{retime:false});});
@@ -833,30 +804,31 @@ function inspector(){
  const oldScroll=same?host.scrollTop:0;
  host.dataset.context=context;
  document.querySelectorAll('[data-tab]').forEach(b=>{const active=tab===b.dataset.tab;b.classList.toggle('on',active);b.setAttribute('aria-pressed',String(active));});
- if(tab==='quick'){quickPanel(s,host);}
- else if(tab==='shot'){
-   const cam=s.cameras[key];
-   host.innerHTML='<h3>单镜编辑</h3>'+field('镜头名','shotName',s.name)+'<div class="duo">'+field('时长（秒）','duration',(s.frames/24).toFixed(2),'number','min=".25" step=".05"')+field('焦距 · mm','focal',focalLength(cam.fov).toFixed(1),'number','min="8.5" max="115.7" step="0.1"')+'</div><div class="sep"></div><div class="row">'+button('startKey','起点')+button('endKey','终点')+button('orbit','拖机位')+'</div><p class="hint">拖机位可绕拍，滚轮推拉，右键拖动取景中心。</p>'+cameraMotionPanel(s)+'<details><summary>景别与停留</summary>'+select('景别','lens',['全景','双人','中景','近景','过肩','俯拍','细节'].map(v=>opt(v,v,s.lens)).join(''))+select('镜头运动','camMove',['固定','推近','拉远','横移','绕拍'].map(v=>opt(v,v,s.move)).join(''))+button('reframe','应用到本镜起止机位')+'<div class="duo">'+field('开头定住 %','camHoldIn',Math.round((s.camHoldIn||0)*100),'number','min="0" max="45"')+field('结尾定住 %','camHoldOut',Math.round((s.camHoldOut||0)*100),'number','min="0" max="45"')+'</div></details>'+field('这一镜要看见什么','intent',s.intent)+'<details><summary>剧本与剪点</summary>'+field('对应原文','source',s.source)+field('入镜状态','entry',s.entry)+field('出镜状态','exit',s.exit)+'</details><div class="sep"></div><div class="row">'+button('oneExport','导出本镜参考')+button('revise','AI 修改本镜')+button('delShot','移除')+'</div>';
-   for(const k of ['intent','entry','exit','source'])bind(k,v=>edit(()=>s[k]=v));bind('shotName',v=>edit(()=>s.name=v));bind('duration',v=>edit(()=>{s.frames=Math.max(6,Math.min(14400,Math.round((+v||.25)*24)));}));bind('focal',v=>edit(()=>cam.fov=Math.max(10,Math.min(100,verticalFov(Math.max(8.5,+v||35)))),{retime:false}));
-   for(const k of ['camHoldIn','camHoldOut'])bind(k,v=>edit(()=>s[k]=Math.min(45,Math.max(0,+v||0))/100));
-   $('reframe').onclick=async()=>{const lens=$('lens').value,move=$('camMove').value;try{await fitPreset(s,lens,move);}catch(e){status(e.message);}};
-   $('oneExport').onclick=()=>exportFilm(true);
-   $('revise').onclick=()=>oneDialog('revise',idx);$('delShot').disabled=p.shots.length===1;$('delShot').onclick=removeClip;
-
+ if(tab==='quick'){compositionPanel(s,host);}
+ else if(tab==='speed'){
+  renderSpeedInspector(host,{project:p,shot:s,frame,actorId:who,onActor:id=>{who=id;inspector();draw();},edit});
+ }else if(tab==='shot'){
+  const cam=s.cameras[key];
+  const names=s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,s.focus)).join('');
+  host.innerHTML='<h3>摄影机</h3>'+select('拍谁','takeSubject',names)+
+   '<div class="sectionLine"><h4>关键帧</h4><div class="keyPair">'+button('startKey','起点')+button('endKey','终点')+'</div></div>'+
+   '<div class="cameraActions">'+button('orbit','拖机位')+button('aimHere','对准主体')+button('pickDetail','部件特写')+'</div>'+
+   field('焦距 · mm','focal',focalLength(cam.fov).toFixed(1),'number','min="8.5" max="115.7" step="0.1"')+
+   '<div class="lensPresets">'+[24,35,50,85].map(mm=>'<button data-mm="'+mm+'" title="'+mm+' 毫米">'+mm+'</button>').join('')+'<small>mm</small></div>'+
+   '<section class="quickSection"><div class="sectionLine"><h4>拍法</h4><small>整镜</small></div><div class="preset">'+cameraKits.map(([id,label])=>'<button data-camera-kit="'+id+'" title="整镜应用'+label+'">'+label+'</button>').join('')+'</div></section>'+
+   '<details><summary>路线与稳定方式</summary>'+cameraRoute(s)+select('稳定方式','support',['平稳','轻手持','追拍手持'].map(v=>opt(v,v,s.support||'平稳')).join(''))+
+   select('镜头运动','camMove',['固定','推近','拉远','横移','绕拍'].map(v=>opt(v,v,s.move)).join(''))+button('reframe','重设整镜机位')+'</details>'+
+   '<details id="lensOptions"><summary>倾斜、注视与跟随</summary></details>';
+  bind('focal',v=>edit(()=>cam.fov=Math.max(10,Math.min(100,verticalFov(Math.max(8.5,+v||35)))),{retime:false}));
+  bind('support',v=>edit(()=>s.support=v,{retime:false}));
+  for(const b of host.querySelectorAll('[data-camera-kit]'))b.onclick=()=>edit(()=>applyCameraKit(stage,p,s,b.dataset.cameraKit,$('takeSubject').value),{retime:false});
+  $('reframe').onclick=async()=>{try{await fitPreset(s,s.lens,$('camMove').value);}catch(e){status(e.message);}};
+  bindCameraRoute(s);cameraTools(host,s);cameraRestoreControls(s,host);
+  $('orbit').onclick=()=>{pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='orbit'?'navigate':'orbit');inspector();};
+  $('orbit').classList.toggle('on',mode==='orbit');
  }else if(tab==='actor'){
    const a=actor();who=a.actor;const e=key?'end':'start',travel=motion(p,s,a);
    const role=p.roles.find(r=>r.id===a.actor),vehicle=['赛车','汽车'].includes(role.profile);
-   // 关键帧表演的速度来自记录的轨迹；普通路线可以直接用驾驶者熟悉的公里/小时调整。
-   const constrained=vehicle?[['entryMps','entry','入镜'],['exitMps','exit','出镜']].flatMap(([field,actual,title])=>
-    Number.isFinite(a[field])&&Math.abs(a[field]-travel[actual])>.03?[title+'要求 '+(a[field]*3.6).toFixed(1)+'，可达 '+(travel[actual]*3.6).toFixed(1)+' km/h']:[]):[];
-   const measured=vehicle&&!a.teleport?metricAudit(p,s).readings.find(row=>row.object===role.name):null;
-   const renderedSpeed=t=>{
-    const source=stageActor(p,s,a,t);return motion(source.p,source.shot,source.a).frameAt(source.t).speed*3.6;
-   };
-   const speedControl=vehicle
-     ? (measured?'<p class="hint" title="当前值跟随播放头，均速包含本镜停留">当前 <b id="liveVehicleKph">'+renderedSpeed(frame/Math.max(1,s.frames-1)).toFixed(1)+'</b> · 均速 '+(measured.meanMps*3.6).toFixed(1)+' km/h · '+measured.meters.toFixed(1)+' 米</p>':'')+'<p class="hint">入镜 '+renderedSpeed(0).toFixed(0)+' · 峰值 '+((measured?.peakMps??travel.peak)*3.6).toFixed(0)+' · 出镜 '+renderedSpeed(1).toFixed(0)+' km/h</p>'+(constrained.length?'<p class="hint">'+esc(constrained.join('；'))+'。请核对两镜的路线方向、目标速度、时长和刹停距离。</p>':'')+
-       (a.takeKeys?.length>1?'':field('目标车速 · km/h','vehicleKph',+(((a.targetMps??(a.action==='跑'?role.runMps:role.walkMps)??catalog.profiles[role.profile].walk)*(a.speed||1))*3.6).toFixed(1),'number','step="0.1" min="0.2" max="'+(catalog.profiles[role.profile].cap*3.6)+'"'))
-     :field('目标速度倍率（1 为角色设定）','speed',a.speed,'number','step=".1" min=".2" max="4"');
    const freePath=!a.teleport&&!a.rideOn&&!(a.takeKeys?.length>1);
    const bendPanel=freePath?'<details'+(a.via?' open':'')+'><summary>米制路线</summary>'+
     (vehicle?select('车头方向','vehicleDirection',opt('auto','按动作与路线',a.directionMode||'auto')+opt('forward','沿路向前',a.directionMode)+opt('reverse','沿路倒车',a.directionMode)+opt('manual','手动朝向／漂移',a.directionMode)):'')+
@@ -864,15 +836,10 @@ function inspector(){
     (a.via?'<div class="duo">'+field('弯点左右 X · 米','viaX',+a.via[0].toFixed(3),'number','step=".1"')+
      field('弯点前后 Z · 米','viaZ',+a.via[1].toFixed(3),'number','step=".1"')+'</div><div class="row">'+
      button('viaPrevious','顺接前镜方向')+button('viaNext','顺接后镜方向')+'</div>':'')+'</details>':'';
-   const boundaryFields=vehicle&&freePath?'<div class="duo">'+
-    [['entryMps','entryKph','入镜'],['exitMps','exitKph','出镜']].map(([k,id,n])=>
-     field(n+'速度 km/h',id,Number.isFinite(a[k])?+(a[k]*3.6).toFixed(2):'','number','min="0" step=".1" placeholder="自动"')).join('')+
-     '</div><p class="hint">留空恢复自动。实际速度受弯道、剪点方向和刹停距离限制。</p>':'';
-   host.innerHTML='<h3>本镜人物调度</h3>'+select('编辑人物','who',s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor).name,who)).join(''))+'<div class="row">'+button('startKey','起点')+button('endKey','终点')+button('dragActor','拖人物')+'</div>'+select('动作','action',['停留','走','跑','转身','伸手','低身','指向','坐着','跳越'].map(v=>opt(v,({'走':'移动','跑':'快速移动','伸手':'伸向道具','指向':'指向 / 举物','低身':'身体俯倾'})[v]||v,a.action)).join(''))+'<div class="trip">'+['左右 X','前后 Z','身体朝向 °'].map((n,i)=>field(n,'coord'+i,+a[e][i].toFixed(2),'number','step="'+(i===2?5:.1)+'"')).join('')+'</div>'+bendPanel+'<details><summary>反应、跳跃与变身</summary>'+field('反应前停顿 · 秒','reactionDelay',a.reactionDelay||0,'number','min="0" max="5" step=".1"')+field('转身用时 · 秒','turnSeconds',a.turnSeconds??.65,'number','min=".15" max="6" step=".05"')+field('此关键帧的体型倍率','scaleKey',(a.scaleKeys||[1,1])[key],'number','min=".01" max="200" step=".1"')+field('跳高 · 米','jumpHeight',a.jumpHeight||0,'number','step=".1" min="0" max="10"')+field('此端台面高度 · 米','groundLevel',(a.groundLevels||[0,0])[key],'number','step=".1" min="0"')+'</details>'+'<div class="duo">'+[['look','转头 °'],['lookUp','抬头 °'],['lean','前倾 °'],['bank','侧倾 °']].map(([k,n])=>field(n,k,poseKeys(a,k)[key],'number','step="5"')).join('')+'</div><p class="hint">角度相对身体。选择起点、终点可分别设置。深色面片指向视线方向。</p>'+'<p class="hint" id="travelStats">'+(a.teleport?'瞬移 · 两点相距 '+travel.gap.toFixed(2)+' 米':esc(travel.label)+' · 路线 '+travel.distance.toFixed(2)+' 米 · 移动 '+travel.time.toFixed(2)+' 秒 · 峰值 '+travel.peak.toFixed(2)+' 米/秒')+'</p>'+speedControl+'<div class="duo">'+field('起动前停留 %','holdIn',Math.round((a.holdIn||0)*100),'number','min="0" max="45"')+field('到位后停留 %','holdOut',Math.round((a.holdOut||0)*100),'number','min="0" max="45"')+'</div>'+'<details'+(Number.isFinite(a.entryMps)||Number.isFinite(a.exitMps)?' open':'')+'><summary>剪点速度</summary>'+boundaryFields+[['enterMoving','入镜'],['leaveMoving','出镜']].map(([k,n])=>select(n,k,[['auto','衔接相邻镜头'],['yes','已经在移动'],['no','静止']].map(([v,label])=>opt(v,label,a[k]===undefined?'auto':a[k]?'yes':'no')).join(''))).join('')+'</details>'+select('画面主体','focus',s.actions.map(v=>opt(v.actor,p.roles.find(r=>r.id===v.actor).name,s.focus)).join(''))+'<details><summary>道具与交接</summary>'+transferEditor(s)+'</details>'+'<p class="hint">局部站位以米为单位。全局悬浮角色在走、跑或停留时都会保持离地。</p><div class="row">'+button('align','对齐前镜落点')+button('addActor','添加在场角色')+button('removeActor','从本镜移出')+'</div>';
+   host.innerHTML='<h3>本镜人物调度</h3>'+select('编辑人物','who',s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor).name,who)).join(''))+'<div class="row">'+button('startKey','起点')+button('endKey','终点')+button('dragActor','拖人物')+'</div>'+select('动作','action',['停留','走','跑','转身','伸手','低身','指向','坐着','跳越'].map(v=>opt(v,({'走':'移动','跑':'快速移动','伸手':'伸向道具','指向':'指向 / 举物','低身':'身体俯倾'})[v]||v,a.action)).join(''))+'<div class="trip">'+['左右 X','前后 Z','身体朝向 °'].map((n,i)=>field(n,'coord'+i,+a[e][i].toFixed(2),'number','step="'+(i===2?5:.1)+'"')).join('')+'</div>'+bendPanel+'<details><summary>反应、跳跃与变身</summary>'+field('反应前停顿 · 秒','reactionDelay',a.reactionDelay||0,'number','min="0" max="5" step=".1"')+field('转身用时 · 秒','turnSeconds',a.turnSeconds??.65,'number','min=".15" max="6" step=".05"')+field('此关键帧的体型倍率','scaleKey',(a.scaleKeys||[1,1])[key],'number','min=".01" max="200" step=".1"')+field('跳高 · 米','jumpHeight',a.jumpHeight||0,'number','step=".1" min="0" max="10"')+field('此端台面高度 · 米','groundLevel',(a.groundLevels||[0,0])[key],'number','step=".1" min="0"')+'</details>'+'<div class="duo">'+[['look','转头 °'],['lookUp','抬头 °'],['lean','前倾 °'],['bank','侧倾 °']].map(([k,n])=>field(n,k,poseKeys(a,k)[key],'number','step="5"')).join('')+'</div><p class="hint">角度相对身体。选择起点、终点可分别设置。深色面片指向视线方向。</p>'+'<p class="hint" id="travelStats">'+(a.teleport?'瞬移 · 两点相距 '+travel.gap.toFixed(2)+' 米':esc(travel.label)+' · 路线 '+travel.distance.toFixed(2)+' 米 · 移动 '+travel.time.toFixed(2)+' 秒 · 峰值 '+travel.peak.toFixed(2)+' 米/秒')+'</p>'+select('画面主体','focus',s.actions.map(v=>opt(v.actor,p.roles.find(r=>r.id===v.actor).name,s.focus)).join(''))+'<details><summary>道具与交接</summary>'+transferEditor(s)+'</details>'+'<p class="hint">局部站位以米为单位。全局悬浮角色在走、跑或停留时都会保持离地。</p><div class="row">'+button('align','对齐前镜落点')+button('addActor','添加在场角色')+button('removeActor','从本镜移出')+'</div>';
    const editor=document.createElement('section');host.prepend(editor);poseEditor(editor,a);
    for(const [k,lo,hi] of [['reactionDelay',0,5],['turnSeconds',.15,6],['jumpHeight',0,10]])bind(k,v=>edit(()=>a[k]=Math.max(lo,Math.min(hi,+v||0))));
    bind('scaleKey',v=>edit(()=>{a.scaleKeys??=[1,1];a.scaleKeys[key]=Math.max(.01,Math.min(200,+v||1));}));bind('groundLevel',v=>edit(()=>{a.groundLevels??=[0,0];a.groundLevels[key]=Math.max(0,Math.min(50,+v||0));}));
-   for(const k of ['enterMoving','leaveMoving'])bind(k,v=>edit(()=>{delete a[k==='enterMoving'?'entryMps':'exitMps'];if(v==='auto')delete a[k];else a[k]=v==='yes';}));
    for(const [k,limit] of [['look',180],['lookUp',85],['lean',60],['bank',60]])bind(k,v=>edit(()=>{if(a.takeKeys&&['look','lookUp'].includes(k))a.editTakeGaze=true;a[k]=poseKeys(a,k).slice();a[k][key]=Math.max(-limit,Math.min(limit,Number(v)||0));frame=key?s.frames-1:0;}));
    bind('viaMode',v=>edit(()=>{
     if(v==='straight')delete a.via;
@@ -892,14 +859,7 @@ function inspector(){
      edit(()=>a.via=[here[0]+size*dx/length,here[1]+size*dz/length]);
     };
    }
-   for(const [id,k,flag] of [['entryKph','entryMps','enterMoving'],['exitKph','exitMps','leaveMoving']]){
-    bind(id,v=>edit(()=>{
-     if(v.trim()===''){delete a[k];delete a[flag];}
-     else{a[k]=Math.max(0,Math.min(catalog.profiles[role.profile].cap,+v/3.6));a[flag]=a[k]>0;}
-    }));
-   }
-   bind('vehicleKph',v=>{if(+v>0)edit(()=>{a.targetMps=Math.min(catalog.profiles[role.profile].cap,Math.max(.05,+v/3.6));a.speed=1;});});
-   bind('who',v=>{who=v;inspector();});bind('action',v=>edit(()=>a.action=v));bind('focus',v=>edit(()=>s.focus=v));bind('speed',v=>edit(()=>a.speed=Math.min(4,Math.max(.2,+v||1))));
+   bind('who',v=>{who=v;inspector();});bind('action',v=>edit(()=>a.action=v));bind('focus',v=>edit(()=>s.focus=v));
    bind('propTransferMode',v=>edit(()=>{
     if(!s.prop&&v==='auto')return;
     s.prop??={name:v==='signal'?'信号':'道具',shape:v==='signal'?'光点':'环形',fromActor:a.actor,toActor:s.actions.find(v=>v.actor!==a.actor)?.actor||a.actor,at:.5};
@@ -908,7 +868,6 @@ function inspector(){
    bind('signalDelay',v=>edit(()=>{s.prop.signalDelayFrames=Math.max(0,Math.min(240,Math.round(+v)||0));},{retime:false}));
    if($('removeSignal'))$('removeSignal').onclick=()=>edit(()=>{s.prop=null;});
    bind('flagMotion',v=>edit(()=>{s.prop.flagMotion=v;},{retime:false}));bind('propShape',v=>edit(()=>{s.prop=v==='无'?null:{...(s.prop||{fromActor:a.actor,toActor:a.actor,at:.5,name:'道具'}),shape:v};}));bind('propName',v=>edit(()=>{s.prop.name=v.trim()||'道具';delete s.prop.id;}));for(const k of ['fromActor','toActor'])bind(k,v=>edit(()=>{s.prop[k]=v;s.prop.offscreen=false;}));bind('propAt',v=>edit(()=>{const signal=isSignalTransfer(p,s);s.prop.at=Math.min(signal?1:.85,Math.max(signal?0:.15,+v/100));}));
-   for(const k of ['holdIn','holdOut'])bind(k,v=>edit(()=>a[k]=Math.min(45,Math.max(0,+v||0))/100));
    bind('vehicleDirection',v=>edit(()=>{if(v==='auto')delete a.directionMode;else a.directionMode=v;}));
    [0,1,2].forEach(i=>bind('coord'+i,v=>edit(()=>{a[e][i]=Number(v)||0;if(i===2&&vehicle)a.directionMode='manual';frame=key?s.frames-1:0;})));
    $('dragActor').onclick=()=>{pause();frame=key?s.frames-1:0;setMode(mode==='actor'?'navigate':'actor');draw();inspector();};$('dragActor').classList.toggle('on',mode==='actor');
@@ -983,28 +942,6 @@ function inspector(){
    bind('changeScene',v=>edit(()=>s.scene=v));$('newScene').onclick=()=>{dialog('新建场次',field('场次名称','sceneName','')+button('makeScene','创建并用于本镜'));$('makeScene').onclick=()=>{const name=$('sceneName').value.trim();if(!name)return;closeDialog();edit(()=>{const id=crypto.randomUUID();p.sets.push({id,name,kind:'empty',assets:[]});s.scene=id;});};};
    bind('kind',v=>edit(()=>scene.kind=v));$('loadAsset').onclick=()=>$('assetFile').click();
    if(a){bind('assetChoice',v=>{selectedAsset=v;inspector();});for(const k of ['x','y','z','scale','yaw'])bind(k,v=>edit(()=>{if(k==='scale')resizeAsset(a,v);else a[k]=+v||0;}));$('removeAsset').onclick=()=>edit(()=>scene.assets=assets.filter(v=>v!==a));}
- }
- if(tab==='quick'||tab==='shot'){
-  bindCameraMotion(s);
-  cameraTools(host,s);cameraRestoreControls(s,host);
-  if(tab==='quick'&&mode==='navigate'){
-   // 浏览构图时把光学与比较工具放在预设之后；进入拖机位会就近展示首尾帧的工具。
-   const kits=host.querySelector('[data-camera-kit]').closest('section');
-   const camera=$('orbit').closest('section'),optics=camera.querySelector('.lensTools');
-   const extra=optics.querySelector('.lensExtra');
-   extra.querySelector('summary').textContent='焦距、倾斜与注视';
-   extra.querySelector('summary').after(camera.querySelector('.turnControl'));
-   const tools=[optics,camera.querySelector('.motionExtra'),camera.querySelector('.cameraCompareBar')];
-   kits.after(...tools.filter(Boolean));
-  }
-  const subject=$('takeSubject');
-  for(const option of subject?.options||[]){
-   const r=p.roles.find(r=>r.id===option.value);
-   if(r&&/^#[0-9a-f]{6}$/i.test(r.color)){option.style.setProperty('--role-dot',r.color);option.dataset.roleColor='';}
-  }
-
-  $('orbit').onclick=()=>{pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='orbit'?'navigate':'orbit');inspector();};
-  $('orbit').classList.toggle('on',mode==='orbit');
  }
  if(tab==='quick'||tab==='shot'){
   const section=document.createElement('details');section.className='repairControls';
@@ -1517,7 +1454,10 @@ function wire(){
  });
  $('check').onclick=()=>working('逐镜检查六项与穿模',async()=>{await verifyProduction(true);review();});
  document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>showPage(b.dataset.page));
- document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{clearVoiceSelection();tab=b.dataset.tab;setMode('navigate');inspector();});
+ document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
+  clearVoiceSelection();tab=b.dataset.tab;setMode('navigate');inspector();draw();
+  const url=new URL(location.href);url.searchParams.set('panel',tab);window.history.replaceState(null,'',url);
+ });
  for(const id of ['scriptInput','rulesInput'])$(id).oninput=()=>{$('scriptInput').dataset.dirty='yes';p.scriptDraft=$('scriptInput').value;p.settingsDraft=$('rulesInput').value;rev++;saveSoon();directorSheet();};
  $('planShots').onclick=()=>{const script=$('scriptInput').value.trim(),settings=projectSettings($('rulesInput').value.trim());if(!script)return status('请输入剧本。');
   working('导演拆镜',async()=>{const library=await sceneLibrary();const {job}=await api('outline',{script,settings,library,project:projectId,localSettings:$('rulesInput').value.trim(),rulesVersion:projectMeta?.rulesVersion});const outline=await poll(job,'核对剧情、视点与剪点');snapshot();p.planDraft={script,settings,outline,rulesVersion:projectMeta?.rulesVersion};rev++;await saveNow();breakdown();status('导演单已保存，可逐镜修改或开始排演。');});};
@@ -1536,7 +1476,7 @@ function wire(){
    edit(()=>{set().assets.push(a);selectedAsset=a.id;});await stage.ready;draw();status('已加入场景，所有使用该场地的镜头都会引用它。');
   }catch(e){status('资产读取失败：'+e.message);}
  };
- $('help').onclick=()=>dialog('使用工作台','<p><b>排镜</b>　拖分隔线调整空间，双击还原。选择镜头，在「拍谁」选人物或车轮，点「拖机位」后直接拖预览画面。</p><p><b>剪辑</b>　在镜头卡或时间尺上滚动鼠标滚轮可前后浏览，点卡间加号插镜。在「时间线」拖波形中间移动对白，拖两端裁剪。点对白可调音量和轨道。</p><p><b>审片</b>　点「开始检查」，从待处理项连看剪点或修改本镜，再点「返回审片」。</p><p class="hint">空格播放，左右键切镜，⌘Z 撤销。工程菜单里可另存文件。</p>');
+ $('help').onclick=()=>dialog('使用工作台','<p><b>排镜</b>　拖分隔线调整空间，双击还原。选择镜头，在「构图」选主体和景别，在「机位」点「拖机位」后拖预览画面。「速度」可调人物、车辆和运镜快慢。</p><p><b>剪辑</b>　在镜头卡或时间尺上滚动鼠标滚轮可前后浏览，点卡间加号插镜。在「时间线」拖波形中间移动对白，拖两端裁剪。点对白可调音量和轨道。</p><p><b>审片</b>　点「开始检查」，从待处理项连看剪点或修改本镜，再点「返回审片」。</p><p class="hint">空格播放，左右键切镜，⌘Z 撤销。工程菜单里可另存文件。</p>');
  const canvas=stage.r.domElement;
  let orbitStart=null;
  function rememberOrbit(){orbitStart={key:clone(shot().cameras[key]),view:stage.cameraData()};}
@@ -1628,6 +1568,8 @@ async function boot(){
   // 审片链接可直达一镜的演员调度，保留工程当前的剪辑顺序和动作。
   const params=new URLSearchParams(location.search),requested=p.shots.findIndex(s=>s.id===params.get('shot'));
   if(requested>=0){idx=requested;who=shot().actions.find(a=>a.actor===params.get('actor'))?.actor||shot().focus;tab=params.has('actor')?'actor':'quick';frame=Math.min(shot().frames-1,Math.max(0,Math.round(Number(params.get('frame'))||0)));}
+  const requestedPanel=params.get('panel');
+  if(['quick','shot','speed','actor','roles','set'].includes(requestedPanel))tab=requestedPanel;
   if(inEpisode&&requested<0&&restoredView){
    const i=p.shots.findIndex(s=>s.id===restoredView.shot);if(i>=0){idx=i;frame=Math.min(shot().frames-1,restoredView.frame||0);who=shot().focus;}
   }

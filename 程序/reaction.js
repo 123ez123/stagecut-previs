@@ -1,7 +1,7 @@
 // 帧窗口保留源表演的真实相位；两个镜头分别拥有自己的曲线和参数，手调其中一镜不影响另一镜。
 import {motion} from './motion.js';
 import {perform} from './performance.js';
-import {keySample} from './keytrack.js';
+import {takeFrameSample} from './keytrack.js';
 import {Vector3} from 'three';
 import {cameraEye,cameraProgress} from './camera-path.js';
 
@@ -48,7 +48,7 @@ function actorAt(p,s,a,frame){
  const t=frame/Math.max(1,s.frames-1),v=stageActor(p,s,a,t);
  const r=p.roles.find(role=>role.id===a.actor),m=motion(v.p,v.shot,v.a);
  const sample=perform(v.a,r,v.shot,v.t,m);
- const authored=!v.a.teleport&&v.a.takeKeys?keySample(v.a,v.t*(v.shot.frames-1)/v.shot.frames):null;
+ const authored=!v.a.teleport&&v.a.takeKeys?takeFrameSample(v.shot,v.a,v.t):null;
  return [sample.pos.position[0],sample.pos.position[2],sample.pos.position[1]+sample.altitude,authored?.[4]??sample.yaw,
   authored?.[5]??mix(...(v.a.lean||[0,0]),sample.pos.fraction),authored?.[6]??mix(...(v.a.bank||[0,0]),sample.pos.fraction),
   authored?.[7]??mix(...(v.a.look||[0,0]),sample.head),authored?.[8]??mix(...(v.a.lookUp||[0,0]),sample.head),authored?.[9]??0];

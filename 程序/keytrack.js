@@ -1,8 +1,7 @@
 // 连续表演的采样按帧边界存储。每行依次是相位、X、Z、高度、朝向、前倾、侧倾、视线、仰角、握把程度。
 // 用相对于首尾插值的残差保留中途表演；在编辑器拖动首尾点或调角度后，整条曲线仍能随之修改。
 const mix=(a,b,t)=>a+(b-a)*t;
-export function keySample(a,u){
- const timing=a.takeTiming;
+export function keySample(a,u,timing=a.takeTiming){
  if(timing&&timing.source>0&&timing.source<1&&timing.play>0&&timing.play<1){
   // 一个时间钉：原来的动作点 source 改在 play 到达。两段三次曲线在钉点速度相同，
   // 时间始终向前；首尾坐标及帧长保留，台词和剪点无需重排。
@@ -20,6 +19,12 @@ export function keySample(a,u){
  adjust(1,a.start[0],a.end[0]);adjust(2,a.start[1],a.end[1]);adjust(4,a.start[2],a.end[2]);
  if(a.lean)adjust(5,...a.lean);if(a.bank)adjust(6,...a.bank);if(a.editTakeGaze){if(a.look)adjust(7,...a.look);if(a.lookUp)adjust(8,...a.lookUp);}
  return out;
+}
+export function takeFrameSample(shot,a,t){
+ // 采用已曝光的帧编号。最后显示的是 N−1 帧，N 帧的数学边界接到下一镜。
+ // 骑手的录制姿势随载具的动作点走。已有独立调速的骑手保留自己的表演节拍。
+ const carrier=a.rideOn&&shot.actions.find(v=>v.actor===a.rideOn.actor);
+ return keySample(a,t*(shot.frames-1)/shot.frames,a.takeTiming??carrier?.takeTiming);
 }
 export function takeMotion(s,a){
  const keys=a.takeKeys,sec=s.frames/24;

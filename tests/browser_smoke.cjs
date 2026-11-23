@@ -210,9 +210,14 @@ async function run(){
   await until("document.body.dataset.ready==='true' && document.querySelector('[aria-current=page]')?.dataset.page==='review'",'刷新保留审片位置');
   await click('[data-page="stage"]');
   await send('Emulation.setDeviceMetricsOverride',{width:1024,height:700,deviceScaleFactor:1,mobile:false});
-  await until("(()=>{const panel=document.getElementById('inspector'),orbit=document.getElementById('orbit');const r=orbit.getBoundingClientRect();return panel.scrollTop===0 && r.bottom<=panel.getBoundingClientRect().bottom && orbit.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()","小窗口速调首屏能直接点拖机位");
+  await click('[data-tab="quick"]');
+  assert(await evaluate("!!document.querySelector('#takeSubject') && !document.querySelector('#orbit') && !document.querySelector('#camEase')"));
+  await click('[data-tab="speed"]');
+  assert(await evaluate("!document.querySelector('#orbit') && !document.querySelector('#takeSubject') && !document.querySelector('#cameraPath')"));
+  await click('[data-tab="shot"]');
+  await until("(()=>{const panel=document.getElementById('inspector'),orbit=document.getElementById('orbit');const r=orbit.getBoundingClientRect();return panel.scrollTop===0 && r.bottom<=panel.getBoundingClientRect().bottom && orbit.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()","小窗口机位首屏能直接点拖机位");
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
-  console.log('通过：后退、前进、刷新回到同一制作阶段，1024 像素宽可直接点拖机位。');
+  console.log('通过：后退、前进、刷新回到同一制作阶段，拖机位仅在机位页，1024 像素宽可直接点击。');
 
   await click('#projectMenu summary');
   await evaluate("const th=document.getElementById('themeChoice');th.value='云白';th.dispatchEvent(new Event('change',{bubbles:true}))");
@@ -228,7 +233,7 @@ async function run(){
   console.log('通过：主题切换、内置样片、50 毫米焦距、删除确认与撤销。');
 
   // 右窗应在编辑首尾帧和按住原机位对照期间继续走自己的时钟。
-  await click('[data-tab="quick"]');await click('#orbit');
+  await click('[data-tab="shot"]');await click('#orbit');
   await until("Number(document.querySelector('.loopScreen')?.dataset.frame)>0",'本镜开始独立循环');
   assert(await evaluate("Math.abs(document.getElementById('screen').clientWidth-document.querySelector('.loopScreen').clientWidth)<3"));
   await click('.duetControls button:nth-child(2)');
