@@ -4,7 +4,7 @@ import {cameraEye,cameraPathMode,pathMiddle,initialBend} from './camera-path.js'
 export function floorplan(canvas,{get,commit,select}){
  const g=canvas.getContext('2d');let basis=null,drag=null,marks=[];
  function draw(){
-  const {project:p,shot:s,key,selected}=get(),set=p.sets.find(v=>v.id===s.scene),edge=key?'end':'start',cam=s.cameras[key];
+  const {project:p,shot:s,key,selected,selectedBlock}=get(),set=p.sets.find(v=>v.id===s.scene),edge=key?'end':'start',cam=s.cameras[key];
   // 拖弯点时只预览临时偏移，松手一次写入历史，撤销能恢复整次拖动。
   let pathShot=s;
   if(drag?.hit.kind==='bend')pathShot={...s,cameraBend:drag.bend.map((v,i)=>v+(i===0?drag.dx:i===2?drag.dz:0))};
@@ -19,15 +19,21 @@ export function floorplan(canvas,{get,commit,select}){
   const origin=xy(0,0);
   g.beginPath();for(let x=origin[0]%spacing;x<w;x+=spacing){g.moveTo(x,0);g.lineTo(x,h);}for(let y=origin[1]%spacing;y<h;y+=spacing){g.moveTo(0,y);g.lineTo(w,y);}g.stroke();
   g.font='16px system-ui';g.textBaseline='middle';
-  function handle(kind,id,point,color,label){
-    const [x,y]=point;marks.push({kind,id,x,y});
+  function handle(kind,id,point,color,label,contains){
+    const [x,y]=point;marks.push({kind,id,x,y,contains});
     g.beginPath();g.arc(x,y,kind==='actor'?10:7,0,Math.PI*2);g.fillStyle=color;g.fill();
-    if(id===selected){g.strokeStyle='#fff';g.lineWidth=3;g.stroke();}
+    if(id===selected||id===selectedBlock){g.strokeStyle='#fff';g.lineWidth=3;g.stroke();}
     g.fillStyle='#edf2f8';g.fillText(label,x+13,y-6);
   }
   for(const b of boxes){
-    const [x,y]=xy(b.x,b.z);g.save();g.translate(x,y);g.rotate(-b.yaw*Math.PI/180);g.fillStyle='#405465';g.fillRect(-b.w*b.scale*view.scale/2,-b.d*b.scale*view.scale/2,b.w*b.scale*view.scale,b.d*b.scale*view.scale);g.restore();
-    handle('block',b.id,[x,y],'#a6b5bc',b.name);
+    const moving=drag?.hit.kind==='block'&&drag.hit.id===b.id;
+    const [x,y]=xy(b.x+(moving?drag.dx:0),b.z+(moving?drag.dz:0));
+    const angle=b.yaw*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle),hw=b.w*b.scale*view.scale/2,hd=b.d*b.scale*view.scale/2;
+    g.save();g.translate(x,y);g.rotate(-angle);g.fillStyle=b.id===selectedBlock?'#608171':'#405465';g.fillRect(-hw,-hd,hw*2,hd*2);g.restore();
+    handle('block',b.id,[x,y],'#a6b5bc',b.name,(px,py)=>{
+     const dx=px-x,dy=py-y;
+     return Math.abs(c*dx-s*dy)<=hw&&Math.abs(s*dx+c*dy)<=Math.max(hd,6);
+    });
   }
   for(const a of s.actions){
     const r=p.roles.find(v=>v.id===a.actor),start=xy(...a.start.slice(0,2)),end=xy(...a.end.slice(0,2));
@@ -45,8 +51,16 @@ export function floorplan(canvas,{get,commit,select}){
   g.fillStyle='#c1cdd8';g.font='14px system-ui';g.fillText('网格 '+Math.round(spacing/view.scale)+' 米',16,h-16);
  }
  function cursor(e){const b=canvas.getBoundingClientRect();return [(e.clientX-b.x)*canvas.width/b.width,(e.clientY-b.y)*canvas.height/b.height];}
- canvas.onpointerdown=e=>{const [x,y]=cursor(e),hit=marks.filter(v=>Math.hypot(v.x-x,v.y-y)<24).sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0];if(!hit)return;canvas.focus();drag={hit,view:basis,x,y,dx:0,dz:0,bend:get().shot.cameraBend||initialBend(get().shot)};canvas.setPointerCapture(e.pointerId);select(hit);};
- canvas.onpointermove=e=>{if(!drag)return;const [x,y]=cursor(e);drag.dx=(x-drag.x)/drag.view.scale;drag.dz=(y-drag.y)/drag.view.scale;draw();if(drag.hit.kind==='bend')return;g.strokeStyle='#d7e6ff';g.beginPath();g.moveTo(drag.x,drag.y);g.lineTo(x,y);g.stroke();g.beginPath();g.arc(x,y,9,0,Math.PI*2);g.stroke();};
+ canvas.onpointerdown=e=>{
+  if(e.button!==0)return;
+  const [x,y]=cursor(e),distance=v=>Math.hypot(v.x-x,v.y-y);
+  const nearby=marks.filter(v=>distance(v)<24).sort((a,b)=>distance(a)-distance(b));
+  // 角色和摄影机优先占各自的圆点，墙体其余区域也可以直接按住。
+  const hit=nearby.find(v=>distance(v)<11)||marks.find(v=>v.contains?.(x,y))||nearby[0];
+  if(!hit)return;canvas.focus();drag={hit,view:basis,x,y,dx:0,dz:0,bend:get().shot.cameraBend||initialBend(get().shot)};
+  canvas.setPointerCapture(e.pointerId);select(hit);draw();
+ };
+ canvas.onpointermove=e=>{if(!drag)return;const [x,y]=cursor(e);drag.dx=(x-drag.x)/drag.view.scale;drag.dz=(y-drag.y)/drag.view.scale;draw();if(['bend','block'].includes(drag.hit.kind))return;g.strokeStyle='#d7e6ff';g.beginPath();g.moveTo(drag.x,drag.y);g.lineTo(x,y);g.stroke();g.beginPath();g.arc(x,y,9,0,Math.PI*2);g.stroke();};
  canvas.onpointercancel=()=>{drag=null;draw();};
  canvas.onpointerup=e=>{if(!drag)return;const [x,y]=cursor(e),{hit,view,x:x0,y:y0}=drag;drag=null;if(Math.hypot(x-x0,y-y0)>2)commit(hit,(x-x0)/view.scale,(y-y0)/view.scale);draw();};
  return draw;

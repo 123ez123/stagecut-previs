@@ -5,7 +5,7 @@
 
 .exampleChoice{display:block;width:100%;margin:6px 0;text-align:left;padding:10px 14px}.exampleChoice:hover{border-color:var(--lime)}
 
-@media(max-width:520px){.transport{display:grid;grid-template-columns:auto auto auto 1fr auto auto;gap:6px}.transport button{white-space:nowrap}.transport #seek{grid-column:1/-1;grid-row:2}.transport strong{font-size:11px;text-align:center}.transport #mute,.transport #guides{padding:5px}.quickhead+h3{font-size:15px}.workspace aside{min-height:365px}}
+@media(max-width:520px){.transport{display:grid;grid-template-columns:auto auto auto auto minmax(0,1fr) auto auto;gap:6px}.transport button{white-space:nowrap}.transport #seek{grid-column:1/-1;grid-row:2}.transport strong{font-size:11px;text-align:center}.transport #mute,.transport #guides{padding:5px}.quickhead+h3{font-size:15px}.workspace aside{min-height:365px}}
 
 #mute{display:inline-flex;align-items:center;gap:6px}#soundMeter{display:inline-block;height:9px;width:18px;border-radius:2px;background:linear-gradient(90deg,#8ddbc6 var(--level,0%),#405050 var(--level,0%));clip-path:polygon(0 75%,17% 75%,17% 100%,24% 100%,24% 50%,42% 50%,42% 100%,49% 100%,49% 25%,68% 25%,68% 100%,75% 100%,75% 0,100% 0,100% 100%,0 100%)}
 
@@ -120,8 +120,8 @@ main{max-width:none;padding:0 clamp(10px,1.5vw,30px) 8px}
 @media(max-width:380px){
  header{gap:5px;padding-inline:8px;grid-template-columns:auto minmax(0,1fr)}header .brand i{display:none}
  header .tools,.historyTools{gap:2px}.tools button,.projectMenu summary{font-size:12px}.tools #export{padding:5px 6px}
- .transport{grid-template-columns:auto auto auto minmax(0,1fr) auto auto;grid-template-areas:"play prev next . mute guides" "time time time seek seek seek"}
- .transport #play{grid-area:play}.transport #previous{grid-area:prev}.transport #next{grid-area:next}.transport #mute{grid-area:mute}.transport #guides{grid-area:guides}.transport #time{grid-area:time}.transport #seek{grid-area:seek;min-width:0}
+ .transport{grid-template-areas:"play loop prev next . mute guides" "time time time time seek seek seek"}
+ .transport #play{grid-area:play}.transport #loopShot{grid-area:loop}.transport #previous{grid-area:prev}.transport #next{grid-area:next}.transport #mute{grid-area:mute}.transport #guides{grid-area:guides}.transport #time{grid-area:time}.transport #seek{grid-area:seek;min-width:0}
 }
 
 /* 先给剪辑轨留出空间，再按剩余宽高等比取景。只有属性和多行配音需要各自滚动。 */

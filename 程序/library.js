@@ -6,7 +6,8 @@ export const params = new URLSearchParams(location.search);
 export const episodeId = params.get('episode');
 export const projectId = params.get('project');
 export const inEpisode = Boolean(projectId && episodeId);
-export const libraryHome = !inEpisode && !['demo','shot','editor'].some(k=>params.has(k));
+export const singleShotHome = !inEpisode && params.get('single')==='1';
+export const libraryHome = !singleShotHome && !inEpisode && !['demo','shot','editor'].some(k=>params.has(k));
 export const styles = ['炭黑','云白','深海'];
 export function changeTheme(name){
  document.documentElement.dataset.theme=styles.includes(name)?name:styles[0];
@@ -160,7 +161,8 @@ export async function openLibrary(api,openSettings){
   home.replaceChildren();const top=element('div',undefined,'libTop'),m=items.find(item=>item.id===selected&&!item.trash);
   const brand=element('a','分镜工作台','brandHome');brand.href='/';brand.title='返回项目首页';brand.setAttribute('aria-label','分镜工作台 · 返回项目首页');top.append(brand);const themes=element('select');themes.setAttribute('aria-label','界面主题');
   for(const t of styles)themes.add(new Option(t,t));themes.value=document.documentElement.dataset.theme;themes.onchange=()=>changeTheme(themes.value);
-  const tools=element('div',undefined,'libConnectionTools');tools.append(themes,settingsButton(openSettings));
+  const tools=element('div',undefined,'libConnectionTools');
+  tools.append(action('单镜头制作',()=>location.assign('/?single=1')),themes,settingsButton(openSettings));
   top.append(tools);home.append(top,notice);
   const bar=element('div',undefined,'libBar');home.append(bar);
   const heading=element('h1',m?m.name:trash?'回收站':'项目库');heading.id='libraryHeading';heading.tabIndex=-1;

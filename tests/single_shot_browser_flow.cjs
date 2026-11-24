@@ -1,0 +1,97 @@
+const assert=require('node:assert/strict');
+const http=require('node:http');
+const {spawnSync}=require('node:child_process');
+const {setTimeout:sleep}=require('node:timers/promises');
+
+module.exports=async function({origin,program,browser,errors}){
+ const {send,evaluate,until,click}=browser;
+ const python=process.env.PYTHON_BIN||'python3';
+ const example=spawnSync(python,['-c',[
+  'import json,sys',
+  "sys.path.insert(0,'tests')",
+  'from test_single_shot import sample_scene',
+  'p=sample_scene()',
+  "p['seconds']=0.75",
+  "p['actors'][0].update(x1=-2,action='停留')",
+  'print(json.dumps(p))'
+ ].join('\n')],{cwd:program,encoding:'utf8',env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+ assert.equal(example.status,0,example.stderr);
+ const model=JSON.parse(example.stdout),brief='操场上有三个人在矮墙前等待，镜头推近。';
+ let calls=0;
+ const fakeModel=http.createServer(async(req,res)=>{
+  let body='';for await(const part of req)body+=part;
+  assert(JSON.stringify(JSON.parse(body).messages).includes(brief));
+  calls++;await sleep(1300);
+  res.setHeader('Content-Type','application/json');
+  res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(model)},finish_reason:'stop'}]}));
+ });
+ await new Promise(resolve=>fakeModel.listen(0,'127.0.0.1',resolve));
+ try{
+  const info=await (await fetch(origin+'/api/info')).json();
+  const headers={'X-Studio-Token':info.token,'Content-Type':'application/json'};
+  const post=async(endpoint,data)=>{
+   const response=await fetch(origin+'/api/'+endpoint,{method:'POST',headers,body:JSON.stringify(data)});
+   assert.equal(response.ok,true);return response.json();
+  };
+  const ordinary=await post('library',{op:'create',name:'保留原项目'});
+  await post('ai-settings',{provider:'compatible',baseUrl:'http://127.0.0.1:'+fakeModel.address().port+'/v1',model:'single-smoke'});
+  // 用模拟识别事件验证转写到生成的完整页面连线。浏览器不需实际占用麦克风。
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:`
+   window.SpeechRecognition=class {
+    start(){queueMicrotask(()=>{
+     if(window.denySingleMic){this.onerror?.({error:'not-allowed'});this.onend?.();return;}
+     this.onresult?.({resultIndex:0,results:[{0:{transcript:${JSON.stringify(brief)}},isFinal:true}]});
+     this.onend?.();
+    });}
+    abort(){}
+   };
+  `});
+  await send('Page.navigate',{url:origin});
+  await until("document.body.dataset.ready==='true' && !!document.querySelector('.libConnectionTools button')");
+  await click('.libConnectionTools button');
+  await until("location.search==='?single=1' && !!document.querySelector('#singleBrief')");
+  await evaluate('window.denySingleMic=true');
+  await click('#singleMic');
+  await until("document.querySelector('.singleError').textContent.includes('麦克风权限')");
+  assert.equal(calls,0);
+  await evaluate('window.denySingleMic=false');
+  await click('#singleMic');
+  await until("document.querySelector('#singlePercent')?.textContent==='20%'",'等待显示阶段进度');
+  await until("document.body.dataset.ready==='true' && document.body.classList.contains('singleShotEditor')",'转写后自动搭建并打开单镜排镜');
+  const project=await evaluate('stagecut.project');
+  assert.equal(calls,1);assert.equal(project.shots.length,1);assert.equal(project.roles.length,3);
+  assert.equal(project.sets[0].blocks[0].name,'矮墙');
+  assert.notDeepEqual(project.shots[0].cameras[0].eye,project.shots[0].cameras[1].eye);
+  assert.equal(await evaluate("document.querySelector('#singleShotEntry').textContent"),'再做一镜');
+  const listed=(await (await fetch(origin+'/api/library')).json()).projects;
+  assert.deepEqual(listed.find(p=>p.id===ordinary.id),ordinary);
+  assert.equal(listed.filter(p=>p.singleShot).length,1);
+
+  await click('[data-tab="shot"]');await click('#lensOptions > summary');
+  await click('#rollKey');await send('Input.insertText',{text:'0'});
+  const beforeRoll=project.shots[0].cameras[0].roll||0;
+  await evaluate("(()=>{const roll=document.querySelector('#rollKey');roll.value=12;roll.dispatchEvent(new Event('change'));})()");
+  await until("document.querySelector('#saved').textContent==='已自动保存'");
+  const saved=await evaluate('stagecut.project.shots[0].cameras[0].roll');
+  assert.notEqual(saved,beforeRoll);assert.equal(saved,12);
+  const editorUrl=await evaluate('location.href');
+  await send('Page.reload');await until("document.body.dataset.ready==='true' && stagecut.project.shots[0].cameras[0].roll===12");
+  assert.equal(await evaluate('location.href'),editorUrl);
+  await click('#export');
+  await until("!!document.querySelector('#finalPlayback') && stagecut.output",'导出单镜预览和达芬奇时间线');
+  const output=await evaluate('stagecut.output');
+  const checked=spawnSync(python,['-c',[
+   'import json,subprocess,sys,xml.etree.ElementTree as ET',
+   'from pathlib import Path',
+   'folder=Path(sys.argv[1])',
+   "timeline=ET.parse(folder/'时间线.xml')",
+   "clips=len(timeline.findall('.//sequence/media/video/track/clipitem'))",
+   "info=subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=nb_frames','-of','json',str(folder/'全片预览.mp4')])",
+   "print(json.dumps([clips,int(json.loads(info)['streams'][0]['nb_frames'])]))"
+  ].join('\n'),output],{encoding:'utf8'});
+  assert.equal(checked.status,0,checked.stderr);
+  assert.deepEqual(JSON.parse(checked.stdout),[1,project.shots[0].frames]);
+  assert.deepEqual(errors,[]);
+  console.log('通过：首页直达、麦克风被拒提示、模拟转写自动生成、阶段进度、独立保存、微调刷新、单镜视频和 XML 导出。');
+ }finally{fakeModel.closeAllConnections();await new Promise(resolve=>fakeModel.close(resolve));}
+};

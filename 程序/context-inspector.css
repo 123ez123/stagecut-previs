@@ -23,6 +23,10 @@
 #rail .clip.voiceAnchor{outline:2px dashed var(--lime);outline-offset:-3px}
 #voiceEditPanel .voiceAnchorName{display:block;color:var(--lime);margin-block:6px}
 #inspector .turnControl{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;margin:6px 0}
-#inspector .turnControl label:has(>input){grid-template-columns:minmax(0,1fr) minmax(0,65px);margin:0}
 #inspector .turnControl button{padding:4px 7px;font-size:12px}
+#inspector .rangeField{display:grid;grid-template-columns:minmax(43px,auto) minmax(28px,1fr) minmax(42px,6ch);gap:5px;align-items:center;margin:4px 0}
+#inspector .rangeField label{display:block;margin:0;font-size:11px;white-space:nowrap}
+#inspector .rangeField input[type=range]{width:100%;min-width:0;margin:0;padding:0;accent-color:var(--lime)}
+#inspector .rangeField input[type=number]{width:100%;min-width:0;margin:0;padding-inline:4px;text-align:end;font-variant-numeric:tabular-nums}
+#inspector .turnControl .rangeField{margin:0}
 #inspector .quickSection .preset:has([data-camera-kit]){grid-template-columns:repeat(2,minmax(0,1fr))}

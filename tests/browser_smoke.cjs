@@ -156,6 +156,8 @@ async function run(){
   const executable=findChrome();
   temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
   const origin=await startService();
+  if(process.argv.includes('--single-shot-flow'))
+    return require('./single_shot_browser_flow.cjs')({origin,program,browser:await startBrowser(executable),errors});
   const noWebGL=process.argv.includes('--no-webgl-flow');
   if(noWebGL||process.argv.includes('--internal-team-flow'))
     return require('./internal_team_browser_flow.cjs')({origin,browser:await startBrowser(executable),errors,noWebGL});
@@ -268,6 +270,7 @@ async function run(){
   assert.equal(await evaluate('document.documentElement.dataset.theme'),'云白');
   await click('#examples');await click('[data-example="8"]');
   await until("stagecut.project.title==='过闸' && document.querySelectorAll('#rail .clip').length===7",'内置样片');
+  assert(await evaluate("document.querySelector('#voiceTrack').hidden && document.querySelector('#foldVoices').getAttribute('aria-expanded')==='false'"));
   await send('Emulation.setDeviceMetricsOverride',{width:1024,height:700,deviceScaleFactor:1,mobile:false});
   await click('[data-tab="quick"]');
   await checkSubjectArrow();
@@ -351,10 +354,81 @@ async function run(){
   await click('.duetControls button:last-child');await click('#undo');await click('#undo');
   console.log('通过：低机位旋转的镜头高度保留地表间隙，撤销恢复。');
 
+  await click('#loopShot');await click('#play');
+  await until("Number(document.querySelector('#seek').value)>35 && document.querySelector('#soundMeter').style.getPropertyValue('--level')!=='0%'",'收起对白轨后仍播放声音');
+  await until("Number(document.querySelector('#seek').value)<20 && stagecut.current===0",'选中镜头回到片头循环');
+  await click('#next');
+  await until("stagecut.current===1 && Number(document.querySelector('#seek').value)>60 && document.querySelector('#play').textContent==='Ⅱ'",'播放中换镜继续循环');
+  await click('#loopShot');
+  await until("stagecut.current>1",'关闭循环后继续顺序播放');
+  await click('#play');await click('#rail .clip:first-of-type');
+  console.log('通过：单镜循环、播放中换镜、恢复顺序播放、对白轨收起时仍有声音。');
+
+  const currentAction="stagecut.project.shots[stagecut.current].actions[0]";
+  const beforeDrag=await evaluate(currentAction);
+  await click('[data-tab="actor"]');await click('#dragActor');
+  await click('.duetControls button:nth-child(2)');
+  assert.equal(await evaluate("document.querySelector('#camState').textContent"),'调整站位 · 终点');
+  await until("Number(document.querySelector('.loopScreen')?.dataset.frame)>0",'拖人物时本镜循环');
+  const body=await evaluate("(()=>{const r=document.querySelector('#screen canvas:not([hidden])').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,...body});
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:body.x+6,y:body.y});
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,x:body.x+6,y:body.y});
+  const afterDrag=await evaluate(currentAction);
+  assert.deepEqual(afterDrag.start,beforeDrag.start);assert.notDeepEqual(afterDrag.end,beforeDrag.end);
+  await click('.duetControls button:last-child');await click('#undo');
+  assert.deepEqual(await evaluate(currentAction),beforeDrag);
+  console.log('通过：拖人物开启双预览，终点单独修改，撤销恢复站位。');
+
+  async function adjustSlider(id,key){
+    await evaluate(`document.getElementById(${JSON.stringify(id)}).focus({preventScroll:true})`);
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key});
+  }
+  await click('[data-tab="shot"]');await click('#endKey');await click('#lensOptions > summary');
+  const rollKeys="stagecut.project.shots[stagecut.current].cameras.map(c=>c.roll||0)";
+  const beforeRoll=await evaluate(rollKeys);
+  await adjustSlider('rollKeyRange','ArrowRight');
+  assert.deepEqual(await evaluate(rollKeys),[beforeRoll[0],beforeRoll[1]+1]);
+  await click('#rollZero');assert.equal((await evaluate(rollKeys))[1],0);
+  await click('#undo');await click('#undo');assert.deepEqual(await evaluate(rollKeys),beforeRoll);
+
+  await click('[data-tab="set"]');
+  const fixture="stagecut.project.sets[0].blocks.at(-1)";
+  for(const kind of ['树','灌木','车','楼体']){
+    await click('#addBlock');
+    await evaluate(`document.querySelector('#blockType').value=${JSON.stringify(kind)}`);
+    await click('#placeBlock');assert.equal(await evaluate(fixture+'.kind'),kind);
+  }
+  const originalX=await evaluate(fixture+'.x');
+  await adjustSlider('block-xRange','ArrowRight');
+  const movedX=await evaluate(fixture+'.x');
+  assert(movedX>originalX);assert.equal(await evaluate("document.getElementById('block-x').valueAsNumber"),movedX);
+  await evaluate("const x=document.getElementById('block-x');x.value='7.25';x.dispatchEvent(new Event('change'))");
+  assert.equal(await evaluate(fixture+'.x'),7.25);
+  await click('[data-tab="quick"]');await click('#mapToggle');
+  const marker=await evaluate(`(()=>{
+    const project=stagecut.project, shot=project.shots[stagecut.current], blocks=project.sets[0].blocks;
+    const points=[...shot.actions.flatMap(a=>[a.start,a.end]),...blocks.map(b=>[b.x,b.z]),...shot.cameras.map(c=>[c.eye[0],c.eye[2]])];
+    const xs=points.map(p=>p[0]), zs=points.map(p=>p[1]);
+    const left=Math.min(...xs), right=Math.max(...xs), back=Math.min(...zs), front=Math.max(...zs);
+    const canvas=document.querySelector('#mapCanvas'),rect=canvas.getBoundingClientRect();
+    const scale=Math.min((canvas.width-140)/Math.max(5,right-left),(canvas.height-100)/Math.max(3,front-back));
+    const line=blocks[0];
+    return {id:line.id,x:rect.x+rect.width*(.5+(line.x-(left+right)/2)*scale/canvas.width),
+      y:rect.y+rect.height*(.5+(line.z-(back+front)/2)*scale/canvas.height)};
+  })()`);
+  for(const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
+    await send('Input.dispatchMouseEvent',{type,button:'left',buttons,x:marker.x,y:marker.y});
+  assert.equal(await evaluate("document.querySelector('#blockChoice')?.value"),marker.id);
+  await click('#mapToggle');
+  await click('#undo');assert.equal(await evaluate(fixture+'.x'),movedX);
+  await click('#undo');assert.equal(await evaluate(fixture+'.x'),originalX);
+  for(let i=0;i<4;i++)await click('#undo');
+  console.log('通过：倾斜滑条只修改选中的关键帧，布景预设、滑条、数字输入、俯视选中和撤销均可用。');
 
   // 在两种排镜视图间往返，验证播放帧、真实插入位置、音轨显隐共用同一份状态。
   const original=await evaluate('stagecut.project.shots.map(s=>s.id)');
-  await click('#foldVoices');
   await evaluate("const seek=document.getElementById('seek');seek.value=17;seek.dispatchEvent(new Event('input'))");
   const before=await evaluate("document.getElementById('time').textContent");
   await click('[data-sequence-view="board"]');

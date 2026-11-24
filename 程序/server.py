@@ -13,6 +13,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from seedance import package as seedance_package
 from render_cache import render_keys,remember,STYLE
+from single_shot import read_brief,build_single_shot
 from voices import voice_shot,audio_tracks
 import minimax_voice as mm
 import ai_connection as ai
@@ -391,7 +392,7 @@ class Handler(BaseHTTPRequestHandler):
             try:return self.reply(mm.public_settings())
             except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':3,'rehearsalPreview':1})
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':3,'rehearsalPreview':1,'singleShot':1})
         if path.startswith('/api/task/'):
             since=parse_qs(urlparse(self.path).query).get('since',[None])[0]
             try:
@@ -467,6 +468,9 @@ class Handler(BaseHTTPRequestHandler):
                         outline_store.remember(key,record)
                         outline_store.finish(key,record)
                     result=public_task(record)
+            elif action=='single-shot':
+                brief=read_brief(d.get('brief'))
+                result=task(lambda update:valid(build_single_shot(brief,update)),report=True,model_job=True)
             elif action=='empty-episode':result=manual('待排镜','')
             elif action in ('outline','outline-current','split'):
                 if d.get('project'):

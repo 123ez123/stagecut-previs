@@ -5,7 +5,7 @@ export class MixPlayer{
  constructor(report){this.report=report;this.nodes=new Set();this.epoch=0;this.decoded=new Map();this.muted=false;}
  stop(){this.epoch++;this.active=false;for(const n of this.nodes){try{n.stop();}catch{}}this.nodes.clear();}
  mute(value){this.muted=value;if(this.gain)this.gain.gain.value=value?0:1;}
- async start(project,frame,last){
+ async start(project,frame,last,{lead=.07}={}){
   this.stop();const epoch=this.epoch;
   this.setup();
   await this.ctx.resume();if(epoch!==this.epoch)return false;
@@ -13,7 +13,7 @@ export class MixPlayer{
   this.events=dialogueEvents(project).filter(e=>e.line.clip&&!e.line.muted);
   await Promise.all(this.events.filter(e=>e.start<frame+72 && e.end>frame).map(e=>this.decode(e.line.clip)));
   if(epoch!==this.epoch)return false;
-  this.voiceKeys=new Set();this.zero=this.ctx.currentTime+.07-frame/24;this.active=true;this.pump();return true;
+  this.voiceKeys=new Set();this.zero=this.ctx.currentTime+lead-frame/24;this.active=true;this.pump();return true;
  }
  setup(){this.ctx??=new AudioContext();if(!this.gain){this.gain=this.ctx.createGain();this.gain.connect(this.ctx.destination);this.meter=this.ctx.createAnalyser();this.meter.fftSize=256;this.gain.connect(this.meter);this.samples=new Float32Array(256);}this.mute(this.muted);}
  async preview(line){

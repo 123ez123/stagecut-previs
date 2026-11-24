@@ -60,3 +60,10 @@
 #inspector :is(.cameraCompareBar,.turnControl){margin-block:3px}
 #time,#timelineInfo,#shotCode{font-variant-numeric:tabular-nums}
 #stagePage :is(button,summary,input,select,textarea,[tabindex="0"]):focus-visible{outline:2px solid var(--lime);outline-offset:-2px}
+.transport #loopShot{min-width:28px;font-size:16px;line-height:1}
+.transport #loopShot[aria-pressed=true]{background:var(--accent-wash);color:var(--accent-ink);border-color:var(--accent-border)}
+#screen.actorEditing canvas:not(#mapCanvas){cursor:grab}
+#screen.actorEditing canvas:not(#mapCanvas):active{cursor:grabbing}
+.mixToolbar:has(#foldVoices[aria-expanded=false]) :is(#newMixTrack,#audioSnap,.laneHeight){display:none}
+.singleShotHome :is(#nav [data-page],.historyTools,#projectMenu,#export),
+.singleShotEditor :is(#nav [data-page="script"],#nav [data-page="review"],.railTools,.between,#open,#examples){display:none!important}

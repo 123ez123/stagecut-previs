@@ -20,18 +20,19 @@ export function createTwinView({screen,read,selectKey,exit,onError}){
   s.change?.disconnect();s.split?.destroy();s.preview?.dispose();
   well.prepend(screen);s.edit.remove();s.loop.remove();well.classList.remove('duet');
  }
- function enter(){
+ function enter(kind){
   if(session)return;
   const edit=document.createElement('div'),loop=document.createElement('div');
   edit.className=loop.className='duetPane';
-  const bar=document.createElement('div');bar.className='duetControls';bar.setAttribute('role','group');bar.setAttribute('aria-label','机位关键帧');
-  const keys=['首帧','尾帧'].map((name,i)=>button(name,'编辑本镜'+name+'机位',()=>selectKey(i)));
-  bar.append(...keys,button('完成','结束拖机位并恢复单画面',exit));
+  const isActor=kind==='actor',subject=isActor?'站位':'机位';
+  const bar=document.createElement('div');bar.className='duetControls';bar.setAttribute('role','group');bar.setAttribute('aria-label',subject+'关键帧');
+  const keys=(isActor?['起点','终点']:['首帧','尾帧']).map((name,i)=>button(name,'编辑本镜'+name+subject,()=>selectKey(i)));
+  bar.append(...keys,button('完成','结束拖'+(isActor?'人物':'机位')+'并恢复单画面',exit));
   edit.append(bar,screen);
   const view=document.createElement('div');view.className='loopScreen';view.setAttribute('role','img');view.setAttribute('aria-label','当前镜头实时循环预览');
   const label=document.createElement('span');label.className='duetBadge';label.textContent='本镜循环';label.title='独立循环播放当前镜头，静音';
   loop.append(view,label);well.append(edit,loop);well.classList.add('duet');
-  const s=session={edit,loop,keys,preview:null,request:0,change:null,split:null,visibility:null};
+  const s=session={kind,edit,loop,keys,preview:null,request:0,change:null,split:null,visibility:null};
   let start=0,last=-Infinity,shotId,limit=640,slow=0;
   try{
    s.preview=new Stage(view,{offscreen:true});
@@ -90,8 +91,9 @@ export function createTwinView({screen,read,selectKey,exit,onError}){
    onError('循环预览暂不可用：'+error.message);view.textContent='循环预览暂不可用';
   }
  }
- return {show(active,key){
-  if(!active){deactivate();return;}
-  enter();session.keys.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===key)));
+ return {show(kind,key){
+  if(session&&session.kind!==kind)deactivate();
+  if(!kind)return;
+  enter(kind);session.keys.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===key)));
  },close:deactivate};
 }

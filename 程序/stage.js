@@ -185,6 +185,11 @@ function architecture(set,route){
       if(!wide){const edge=box(lit,color,face*headW*.5,y,0,.012,r*.80,d*.36);edge.material=lamp.material;}
      }
     }
+   }else if(item.kind==='树'){
+     mesh(solid,rod,'#62594d',0,h*.24,0,w*.065,h*.48,d*.065);
+     ball(solid,item.color?c:'#63846c',0,h*.66,0,w/2,h*.34,d/2);
+   }else if(item.kind==='灌木'){
+     ball(solid,item.color?c:'#749175',0,h*.5,0,w/2,h/2,d/2);
    }else if(item.kind==='坐垫'||(item.kind==='其他'&&/坐垫|圆垫|落脚垫/.test(item.name))){
      mesh(solid,rod,c,0,h/2,0,w/2,h,d/2);
    }else if(['桌子','椅子'].includes(item.kind)){
@@ -427,7 +432,7 @@ export class Stage{
   for(const n of Object.values(this.cast))n.p.visible=false;
   for(const action of timeline.shot.actions){
    const {p,shot,t,a}=stageActor(timeline.p,timeline.shot,action,timeline.t);
-   const role=p.roles.find(r=>r.id===a.actor),n=this.cast[a.actor];if(!n)continue;
+   const role=p.roles.find(r=>r.id===a.actor),n=this.cast[a.actor];if(!n||role.framingAnchor)continue;
    // 站位继承角色规则，浮空优先于局部步态。速度改变抵达过程，起点和终点仍对齐剪点。
    const local=clamp((t-(a.holdIn||0))/(1-(a.holdOut||0)-(a.holdIn||0)),0,1);
    const plan=motion(p,shot,a),pose=perform(a,role,shot,t,plan),sample=pose.pos,[x,air,z]=sample.position;

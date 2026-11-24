@@ -81,6 +81,29 @@ class LocalProjectStore:
 
     def act(self, d, validate):
         op = d['op']
+        if op == 'createSingle':
+            project = d.get('request')
+            dest = self.path(project)
+            if dest.exists():
+                existing = self.meta(project)
+                if existing.get('singleShot') and not existing['trash'] and len(existing['episodes']) == 1 and not existing['episodes'][0].get('trash'):
+                    return existing
+                raise Conflict('单镜头保存标识已被使用')
+            data = validate(d['data'])
+            if len(data['shots']) != 1:
+                raise ValueError('单镜头作品只允许一镜')
+            eid = uid()
+            name = label(data['title'])
+            meta = dict(id=project, name=name, color='', cover='', world='', roles='', style='', version=1,
+                        rulesVersion=1, episodes=[dict(id=eid, name=name)], trash=False, singleShot=True,
+                        updated=time.time())
+            # 数据与目录一起发布。写盘中断时，项目库不会出现一份空作品。
+            with tempfile.TemporaryDirectory(prefix='.single-', dir=self.root) as directory:
+                tmp = Path(directory)
+                write(tmp / (eid + '.json'), dict(revision=0, data=data))
+                write(tmp / '项目设定.json', meta)
+                tmp.rename(dest)
+            return meta
         if op == 'create':
             return self.update(dict(id=uid(), name=label(d['name']), color='', cover='', world='', roles='', style='',
                                     version=0, rulesVersion=1, episodes=[], trash=False))
@@ -94,6 +117,8 @@ class LocalProjectStore:
             if d.get('revision') != current['revision']:
                 raise Conflict('另一窗口已保存新版，请另存当前工程后重新打开')
             data = validate(d['data'])
+            if m.get('singleShot') and len(data['shots']) != 1:
+                raise ValueError('单镜头作品只允许一镜')
             if not m['cover'] and d.get('cover'):
                 m['cover']=cover_image(d['cover'])
             write(path, dict(revision=current['revision']+1, data=data))
