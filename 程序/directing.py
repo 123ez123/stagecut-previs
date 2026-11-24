@@ -1,5 +1,6 @@
 """导演先按情节转折分段，再从每段编排景别、信息揭示、剪点与必要的场景资产。"""
 import colorsys,json,math,re
+from support_layout import apply_support_layout, mount_door_pull
 from script_structure import annotate_beats
 from pathlib import Path
 CAT=json.loads(Path(__file__).with_name('catalog.json').read_text())
@@ -100,6 +101,8 @@ def resolve_events(raw,fixtures):
     raw['event']=valid
 def fixture_kind(asset):
     name=asset['name'];kind=asset['kind']
+    if kind=='其他' and re.fullmatch(r'.*(?:装卸黄线|地面黄线|地面白线|停车线|起跑线|终点线|计时线|标线)(?:[（(].*[）)])?',name):
+        return '标线'
     if kind=='其他' and re.search('坐垫|圆垫|落脚垫',name):return '坐垫'
     if kind=='车' and '推车' in name:return '手推车'
     if kind=='其他' and any(k in name for k in ('登记簿','摊开的书','相册')):return '摊开的书'
@@ -120,12 +123,20 @@ def apply_outline(project,plan,raw,script,*,partial=False):
         if scene is None and partial:continue
         if scene is None:raise ValueError('拍摄时遗漏场景 '+asset['scene'])
         kind=fixture_kind(asset);default=CAT['fixtures'][kind];dims=asset['sizeMeters'] or default
+        if kind=='标线' and not asset['sizeMeters'] and any(k in asset['name'] for k in ('终点线','计时线')):
+            dims=[9 if any(r['profile'] in ('汽车','赛车') for r in project['roles']) else 1.6,.012,.12]
         if kind=='平台' and asset['kind']=='其他' and not asset['sizeMeters']:dims=[4,.02,8]
         if len(dims)!=3 or not all(.005<=v<=100 for v in dims):raise ValueError('明确尺寸应是宽、高、深三个正数；默认用空数组')
         block=dict(id='fixture-'+str(idx+1),name=asset['name'],kind=kind,w=dims[0],h=dims[1],d=dims[2],x=asset['x'],y=0,z=asset['z'],yaw=asset['yaw'],scale=1,source=asset['source'])
         block['sharedSize']=kind+'·'+re.split(r'[（(]',asset['name'])[0]
+        if kind=='标线' and '黄线' in block['name']:block['color']='#e5bb49'
         if kind=='窗框':block['y']=.78
         scene.setdefault('blocks',[]).append(block)
+    # 等本场门与附件都建完再挂门杆，以免依赖清单的先后顺序。
+    explicit_sizes={(asset['scene'],asset['name']) for asset in plan['fixtures'] if asset.get('sizeMeters')}
+    for scene in project['sets']:
+        for block in scene.get('blocks',[]):
+            mount_door_pull(block,scene['blocks'],default_size=(scene['name'],block['name']) not in explicit_sizes)
     covered=set();seen_shots=[]
     positions={c['id']:i for i,c in enumerate(plan.get('cards',[]))} if partial else {}
     last_position=None
@@ -254,6 +265,7 @@ def finish_layout(project):
             if f['kind']=='标线':
                 under=next((b for b in scene.get('blocks',[]) if b['kind']=='平台' and abs(f['z']-b['z'])<=b['d']/2 and abs(f['x']-b['x'])<=b['w']/2),None)
                 if under:f['y']=under['h']+.002
+        apply_support_layout(scene,project['shots'],lib)
         if any(k in scene['name'] for k in ('赛道','公路','赛车测试场','试车场','赛车试验场','封闭测试场','赛车场','高速路','赛车场地','街道')) and any(lib[a['actor']]['profile'] in ('汽车','赛车') for s in same for a in s['actions']):
             pts=[a[k] for s in same for a in s['actions'] for k in ('start','end')]
             scene['road']=[min(a[0] for a in pts)-5,max(a[0] for a in pts)+5,min(a[1] for a in pts)-14,max(a[1] for a in pts)+14]
@@ -355,6 +367,14 @@ def finish_layout(project):
             cam.update(eye=eye,aim=aim,fov=73)
         rig=dict(anchor='head',actor=owner['id'],nominal=[0,height,0],eyes=True,roll=.43)
         if vehicle:rig.update(anchor='body',point=[0,.78,1.49],hideCarrier=True)
+        # 主观镜若明确通过门缝看某一盏灯，瞄点应用实际信标的世界坐标；摄影机仍留在人物眼位。
+        if not target and not sh.get('prop') and sh.get('scale') in ('特写','近景'):
+            lights={e['target'] for e in sh.get('events',[]) if e['kind'] in LIGHT_EVENTS and e['target'] in target_name}
+            scene=next(v for v in project['sets'] if v['id']==sh['scene'])
+            subjects=[f for f in scene.get('blocks',[]) if f['name'] in lights]
+            if len(subjects)==1:
+                f=subjects[0]; sh['fixtureFocus']=f['id']
+                for camera in sh['cameras']:camera['aim']=[f['x'],f['y']+f['h']*f['scale']*.5,f['z']]
         if target:rig.update(gazeActor=target['actor'],aimEndpoints=[c['aim'][:] for c in sh['cameras']])
         sh.update(viewRig=rig,trackingId=owner['id'],move='跟拍',camEase='匀速')
     return project

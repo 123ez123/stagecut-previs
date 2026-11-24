@@ -262,6 +262,7 @@ function dialog(title,html,locked=false){$('dlgTitle').textContent=title;$('dlgB
 function closeDialog(){$('dialog').close();}
 $('dialog').addEventListener('close',()=>$('finalPlayback')?.pause());
 function download(file,data){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+import {evidenceKinds,reviewSummaryLabel} from './review-queue.js';
 import {dimensions,reviewVersion,buildProductionReport} from './production-review.js';
 import {metricAudit} from './metric-audit.js';
 function draw(){
@@ -1950,16 +1951,23 @@ async function verifyProduction(full=false,scope=p.shots){
 }
 function renderProductionSummary(){
  const box=$('productionChecks');box.replaceChildren();const report=productionReport;box.hidden=!report;if(!report)return;
- const head=document.createElement('summary');head.textContent=(report.accepted?'六项复核通过':'六项复核 · '+report.open+' 项待处理')+' · '+report.scannedFrames+' 帧穿模检查';box.append(head);
+ const head=document.createElement('summary');head.textContent=reviewSummaryLabel(report)+' · '+report.scannedFrames+' 帧穿模检查';box.append(head);
  const body=document.createElement('div');box.append(body);
- function row(label,item){
-  const el=document.createElement('p');el.textContent=label+'　'+(item.text||item.label)+(item.reason?' · 已复看：'+item.reason:'');body.append(el);
+ function row(label,item,parent=body){
+  const el=document.createElement('p');el.textContent=label+'　'+(item.text||item.label)+(item.reason?' · 已复看：'+item.reason:'');parent.append(el);
   if(item.repair||item.reason||item.mayConfirm===false)return;
   const b=document.createElement('button');b.textContent='记录复看依据';el.append(' ',b);
   b.onclick=()=>{dialog('人工复看', '<p>'+esc(el.firstChild.textContent)+'</p><label>实际看到的帧、动作或有意保留的理由<textarea id="evidenceNote" rows="3"></textarea></label><button id="signEvidence">记录</button>');
    $('signEvidence').onclick=async()=>{const note=$('evidenceNote').value.trim();if(!note)return;const key=await reviewSignature(p);if(key!==report.signature){closeDialog();status('工程已修改，请重新检查');return;}
     snapshot();if(p.reviewSignoffsFor!==key)p.reviewSignoffs={};p.reviewSignoffsFor=key;p.reviewSignoffs??={};p.reviewSignoffs[item.key]=note;rev++;saveSoon();closeDialog();await verifyProduction();review();};
   };
+ }
+ if(report.repeatedContacts.length){
+  const block=document.createElement('details'),caption=document.createElement('summary');
+  caption.textContent='同场多镜重复相交 · '+report.repeatedContacts.length+' 对实体';block.append(caption);body.append(block);
+  for(const pair of report.repeatedContacts){
+   const el=document.createElement('p');el.textContent=pair.label+' · '+pair.shots.map(x=>x.id).join('、');block.append(el);
+  }
  }
  const timings=document.createElement('details');const title=document.createElement('summary');title.textContent='逐镜时长与实际运动';timings.append(title);body.append(timings);
  for(const shot of report.shots){
@@ -1970,21 +1978,43 @@ function renderProductionSummary(){
   for(const m of shot.readings){
    const el=document.createElement('p');el.textContent=m.kind==='通信信号'?m.object+' · 发讯 / 收讯灯，无实体位移':m.object+' · '+m.kind+' · '+m.meters.toFixed(2)+' 米 · 均速 '+m.meanMps.toFixed(2)+' 米/秒 · 峰值 '+m.peakMps.toFixed(2)+' 米/秒'+(Number.isFinite(m.stationarySeconds)?' · 停留 '+m.stationarySeconds.toFixed(2)+' 秒':'');section.append(el);
   }
-  for(const item of shot.findings)row(shot.id+' · '+dimensions[item.area],item);
+  for(const group of shot.groups){
+   const items=group.indices.map(i=>shot.findings[i]),container=document.createElement('details');
+   const label=document.createElement('summary');
+   label.textContent=shot.id+' · '+groupTitle(shot,group);container.append(label);body.append(container);
+   for(const item of items)row(dimensions[item.area],item,container);
+  }
+  const signed=shot.findings.filter(f=>f.reason);
+  if(signed.length){
+   const container=document.createElement('details'),label=document.createElement('summary');
+   label.textContent=shot.id+' · 已签核 '+signed.length+' 项';container.append(label);body.append(container);
+   for(const item of signed)row(dimensions[item.area],item,container);
+  }
  }
  for(const item of report.gaps)row('未覆盖的模型',item);
  if(!report.scanned)body.append('点击「开始检查」逐帧核对穿模。');
 }
+function groupTitle(shot,group){
+ const first=shot.findings[group.indices[0]];
+ if(group.kind==='coverage')return '待核验画面 · '+group.indices.map(i=>dimensions[shot.findings[i].area]).join('、');
+ const status=group.repair?'需返修 · ':'';
+ if(group.kind==='contact'){
+  return status+'三维相交 · '+first.contact.label+' · 第 '+(group.start+1)+'–'+(group.end+1)+' 帧'+(group.indices.length>1?'（'+group.indices.length+' 条部位记录）':'');
+ }
+ return status+(evidenceKinds[group.kind]||dimensions[first.area])+' · '+first.text;
+}
 function reviewFindings(items,report){
  if(!report)return '<p class="'+(items.length?'warn':'hint')+'">'+(items.length?items.map(n=>esc(n.level+' · '+n.msg)).join('<br>'):'本镜的逐帧检查结果尚未生成。')+'</p>';
- const open=report.findings.filter(f=>!f.reason);
- if(!open.length)return '<p class="ok">本镜检查通过</p>';
- const missing=f=>f.text===dimensions[f.area]+'缺少本版画面复核';
- const missingCount=open.filter(missing).length,concrete=open.filter(f=>!missing(f));
- const summary=f=>'<li><b>'+esc(dimensions[f.area])+'</b>　'+esc(f.text)+'</li>';
+ const coverage=report.groups.find(g=>g.kind==='coverage'),concrete=report.groups.filter(g=>g.kind!=='coverage');
+ if(!concrete.length&&!coverage)return '<p class="ok">本镜检查通过</p>';
+ const summary=g=>{
+  const item=report.findings[g.indices[0]],frame=g.start??item.frame;
+  const locate=Number.isInteger(frame)?' <button type="button" data-review-shot="'+esc(report.id)+'" data-review-frame="'+frame+'">定位画面</button>':'';
+  return '<li>'+esc(groupTitle(report,g))+locate+'</li>';
+ };
  const lines=concrete.length?'<ul class="findingPoints">'+concrete.slice(0,2).map(summary).join('')+'</ul>':'';
- const more=concrete.length>2?'<details class="moreFindings"><summary>其余 '+(concrete.length-2)+' 项</summary><ul class="findingPoints">'+concrete.slice(2).map(summary).join('')+'</ul></details>':'';
- return lines+more+(missingCount?'<p class="scriptHint">'+missingCount+' 项待画面复核</p>':'');
+ const more=concrete.length>2?'<details class="moreFindings"><summary>其余 '+(concrete.length-2)+' 条线索</summary><ul class="findingPoints">'+concrete.slice(2).map(summary).join('')+'</ul></details>':'';
+ return lines+more+(coverage?'<p class="scriptHint">'+esc(groupTitle(report,coverage))+'</p>':'');
 }
 function review(){
  renderProductionSummary();
@@ -2003,15 +2033,22 @@ function review(){
  if(!issues){$('reviewSummary').textContent='先点「开始检查」。点结果里的「连看剪点」，可以回放前镜尾和本镜起。';return;}
  const oldVisual=p.visualReview&&(p.visualReview.stale||p.visualReview.version!==reviewVersion||(productionReport&&p.visualReview.signature!==productionReport.signature));
  const rows=p.shots.map((s,i)=>({s,i,items:issues.filter(n=>n.id===s.id),visual:p.visualReview?.rows?.find(v=>v.id===s.id),report:productionReport?.shots.find(v=>v.id===s.id)}));
- const pending=rows.filter(({items,visual,report})=>report?report.findings.some(f=>!f.reason):items.length||(visual&&(oldVisual||visual.result!=='通过')));
- const visible=reviewScope==='all'?rows:pending;
- $('reviewSummary').textContent=p.shots.length+' 镜 · '+(p.shots.length-1)+' 个剪点 · '+pending.length+' 镜待处理';
+ const pending=rows.filter(({items,visual,report})=>report?report.groups.some(g=>g.kind!=='coverage'):items.length||(visual&&(oldVisual||visual.result!=='通过')));
+ const coverage=rows.filter(({report})=>report?.groups.some(g=>g.kind==='coverage'));
+ const visible=reviewScope==='all'?rows:reviewScope==='coverage'?coverage:pending;
+ $('reviewSummary').textContent=p.shots.length+' 镜 · '+(p.shots.length-1)+' 个剪点 · '+(productionReport?reviewSummaryLabel(productionReport):pending.length+' 镜有核查线索');
  for(const btn of filter.querySelectorAll('button')){
-  btn.setAttribute('aria-pressed',String(btn.dataset.scope===reviewScope));
-  btn.textContent=btn.dataset.scope==='all'?'全部镜头 '+rows.length:'待处理 '+pending.length;
+  const scope=btn.dataset.scope;
+  btn.setAttribute('aria-pressed',String(scope===reviewScope));
+  btn.textContent=scope==='all'?'全部镜头 '+rows.length:scope==='coverage'?'缺画面核验 '+coverage.length:'有线索 '+pending.length;
  }
- if(!visible.length){list.innerHTML='<p class="reviewEmpty">当前检查没有待处理项，可切换到全部镜头顺看。</p>';return;}
+ if(!visible.length){list.innerHTML='<p class="reviewEmpty">'+(reviewScope==='coverage'?'当前没有待核验的镜头。':'当前没有具体线索，可切换到缺画面核验或全部镜头。')+'</p>';return;}
  list.innerHTML=visible.map(({s,i,items,visual,report})=>'<article tabindex="-1" data-shot-id="'+esc(s.id)+'" class="reviewcard"><div class="strip"><b>'+esc(s.id+'  '+s.name)+'</b><div class="row"><button data-cut="'+i+'">'+(i?'连看剪点':'看开场')+'</button><button data-viewshot="'+i+'">修改本镜</button></div></div>'+reviewFindings(items,report)+(s.entry&&s.exit?'<p>'+esc(s.entry)+' → '+esc(s.exit)+'</p>':'')+(visual?'<p><b>AI · '+esc(visual.result)+(oldVisual?'（修改前）':'')+'</b> '+esc(visual.evidence)+'</p><p>'+esc(visual.fix)+'</p>'+(!oldVisual&&visual.fix&&visual.result!=='通过'?'<button data-repair="'+i+'">按建议修改本镜</button>':''):'')+'<details class="reviewNote"'+(s.review?' open':'')+'><summary>审片记录</summary><input id="review-'+i+'" name="review-note" autocomplete="off" aria-label="'+esc(s.id+' 的审片记录')+'" value="'+esc(s.review||'')+'"></details></article>').join('');
+ for(const button of list.querySelectorAll('[data-review-frame]'))button.onclick=()=>{
+  const index=p.shots.findIndex(s=>s.id===button.dataset.reviewShot);if(index<0)return;
+  returnShotId=p.shots[index].id;$('backToFinding').hidden=false;pause();showPage('stage');
+  locate(before(index)+Math.min(p.shots[index].frames-1,Math.max(0,Number(button.dataset.reviewFrame))));
+ };
  list.querySelectorAll('[data-viewshot]').forEach(b=>b.onclick=()=>openFromReview(+b.dataset.viewshot,false));
  list.querySelectorAll('[data-cut]').forEach(b=>b.onclick=()=>openFromReview(+b.dataset.cut,true));
  for(const [j,card] of [...list.children].entries()){
@@ -2093,7 +2130,7 @@ async function repairReviewedShots(){
 function showExportResult(res){
  lastOut=res.path;
  dialog('参考包已导出',(res.preview?'<video id="finalPlayback" controls playsinline preload="metadata" style="width:100%;max-height:54vh;background:#111" src="'+esc(res.preview)+'"></video>':'')+
-  '<p>'+res.shots+' 段视频 · '+res.total+' 帧 · 24 fps</p><p>'+esc(res.review?.accepted?'六项复核通过':'工作预览 · '+(res.review?.open??0)+' 项待复核')+'</p>'+
+  '<p>'+res.shots+' 段视频 · '+res.total+' 帧 · 24 fps</p><p>'+esc(res.review?.accepted?'六项复核通过':'工作预览 · '+reviewSummaryLabel(res.review))+'</p>'+
   (res.warnings||[]).map(line=>'<p class="warn">'+esc(line)+'</p>').join('')+'<p class="hint">'+esc(res.path)+'</p><p>用「Seedance参考」里的 MP4 和同名提示词。达芬奇导入「时间线.xml」。</p><div class="row">'+button('reveal','在访达中显示')+'</div>');
  $('reveal').onclick=()=>api('reveal',{path:res.path});status('导出完成。');
 }
@@ -2410,16 +2447,21 @@ function wire(){
      let report=await verifyProduction(true);
      if(!report.accepted){await repairReviewedShots();report=await verifyProduction(true);}
      accepted=report.accepted;review();
-     if(!accepted){$('productionChecks').open=true;status('本版有 '+report.open+' 项待处理，可在六项复核中查看镜号和原因。');}
+     if(!accepted){$('productionChecks').open=true;status(reviewSummaryLabel(report)+'。点镜号可查看证据。');}
    });
    if(accepted)await exportFilm();
  };
  $('visual').onclick=()=>working('AI 看画面审片',auditVisual);
  $('clearance').onclick=()=>working('正在逐帧查穿模',async()=>{
-  const q=await scanClearance(p,thumbStage,p.shots,clearanceProgress);
-  const box=$('clearRows');box.innerHTML='<h3>穿模复核</h3><p class="hint">'+q.frames+' 帧 · '+q.rows.length+' 段疑似相交。检查人物头身、地面、模型表面及机位。'+esc(q.uncovered.join('、'))+(q.uncovered.length?'需画面复查。':'')+'</p>';
+  const report=await verifyProduction(true),q=lastClearance.data;
+  const contacts=report.shots.flatMap(s=>s.groups.filter(g=>g.kind==='contact').map(g=>({shot:s,group:g})));
+  review();
+  const box=$('clearRows');box.innerHTML='<h3>穿模复核</h3><p class="hint">'+q.frames+' 帧 · '+contacts.length+' 段待核相交 · '+q.rows.length+' 条原始记录。'+esc(q.uncovered.join('、'))+(q.uncovered.length?'需画面复查。':'')+'</p>';
   if(Object.keys(q.sandContacts).length){const info=document.createElement('p');info.className='hint';info.textContent='剧情入沙深度 · '+Object.entries(q.sandContacts).map(([name,m])=>name+' '+Math.round(m*100)+' 厘米').join(' / ');box.append(info);}
-  for(const row of q.rows){const b=document.createElement('button');b.textContent=row.id+' · '+(row.start+1)+'–'+(row.end+1)+' 帧 · '+row.label;b.onclick=()=>{choose(p.shots.findIndex(s=>s.id===row.id),true);frame=row.start;draw();};box.append(b);}
+  for(const {shot,group} of contacts){
+   const b=document.createElement('button');b.textContent=shot.id+' · '+groupTitle(shot,group);
+   b.onclick=()=>{choose(p.shots.findIndex(s=>s.id===shot.id),true);frame=group.start;draw();};box.append(b);
+  }
  });
  $('check').onclick=()=>working('逐镜检查六项与穿模',async()=>{await verifyProduction(true);review();});
  document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>showPage(b.dataset.page));

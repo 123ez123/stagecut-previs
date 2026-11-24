@@ -44,3 +44,14 @@ const setup=(s=s0,p=p0)=>({format:'stagecut/1',fps:24,title:'剪点保护',roles
  assert(reverseTravel(a,b));b.axisIntent='中途沿轴移到对侧';assert.equal(reverseTravel(a,b),null);
 }
 console.log('通过同场门口/递信文戏、换场及运动越轴：调度继承、起始持有修正、锁定、明确越轴与清除恢复。');
+
+// 切到第三个人的单人反应时，两个画外陪演也会按连续时钟留在调度表里。
+{
+ const p=setup(),[prev,next]=p.shots;
+ next.actions[0].start=[0,0,0];next.focus='watch';next.actions.unshift(person('watch',1,4));
+ p.roles.push({id:'watch',name:'观察者',height:1.6,profile:'人'});
+ assert.equal(crossesAxis(prev,next,p),false,'画外陪演不能代替正在拍的观察者成为两人轴线');
+ next.focus='b';next.actions.push(person('guest',4,1));
+ assert.equal(crossesAxis(prev,next,p),true,'有额外角色时，确切的正反打仍能检出');
+ next.cameras=twin(1,2,-.035);assert.equal(crossesAxis(prev,next,p),false,'落在轴上的中性机位构成过渡');
+}

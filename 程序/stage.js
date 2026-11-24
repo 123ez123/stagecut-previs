@@ -15,7 +15,7 @@ import {elasticScale,perform,eventState,isSignalFixture,signalState} from './per
 import {poseAt} from './posebeats.js';
 import {takeFrameSample} from './keytrack.js';
 import {buildCoast,coastFrame} from './coast.js';
-import {motion} from './motion.js';
+import {motion,wheelPhase} from './motion.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 const V=(x,y,z)=>new T.Vector3(x,y,z);
@@ -185,6 +185,11 @@ function architecture(set,route){
    const support=item.supportId&&set.blocks.find(b=>b.id===item.supportId);
    const base=group(root,item.x,support?support.y+support.h*support.scale:item.y,item.z);base.rotation.y=rad(item.yaw);base.scale.setScalar(item.scale);
    base.userData.fixture=item.id;base.userData.label=item.name;
+   if(item.motionActor&&Array.isArray(item.motionOrigin)&&item.motionOrigin.length===4){
+    base.userData.motionActor=item.motionActor;base.userData.motionOrigin=item.motionOrigin;
+    base.userData.motionCarrier=!!item.motionCarrier;base.userData.fixtureHeight=item.h;
+   }
+   if(item.kind==='标线'&&item.h*item.scale<=.025)base.userData.paint=true;
    const w=item.w,h=item.h,d=item.d,c=/^#[a-f0-9]{6}$/i.test(item.color||'')?item.color:'#98a59d';
    const solid=group(base),broken=group(base);broken.visible=false;base.userData.parts={solid,broken};
    if(item.whitebox?.length){
@@ -268,7 +273,8 @@ function architecture(set,route){
      for(const side of [-1,1])box(solid,c,side*w*.48,h*.5,0,w*.09,h,d);
      box(solid,c,0,h*.98,0,w,h*.06,d);if(item.closed)box(solid,'#899993',0,h*.48,0,w*.88,h*.91,d*.55);
    }else if(item.kind==='标线'){
-     for(let j=0;j<12;j++)box(solid,j%2?'#273740':'#faf9f4',w*((j+.5)/12-.5),h*.5,0,w/12,h,Math.max(d,.2));
+     if(/终点线|计时线/.test(item.name))for(let j=0;j<12;j++)box(solid,j%2?'#273740':'#faf9f4',w*((j+.5)/12-.5),h*.5,0,w/12,h,d);
+     else box(solid,item.color||'#f2eee1',0,h*.5,0,w,h,d);
    }else if(item.kind==='车'){box(solid,c,0,h*.34,0,w,h*.68,d);box(solid,c,0,h*.81,-d*.07,w*.85,h*.38,d*.53);}
    else box(solid,c,0,h/2,0,w,h,d);
    // 双面纸卡的正反面使用独立材质，翻面前不会透出照片内容。
@@ -381,7 +387,8 @@ export class Stage{
  previewMetrics(){return this.previewScheduler?.snapshot()??null;}
  resize(w,h){this.r.setSize(w,h,false);this.cam.aspect=w/h;this.cam.updateProjectionMatrix();}
  actorTarget(id){
-  const n=this.cast[id];return n?.p.visible?n.head.getWorldPosition(V()).toArray():null;
+  const n=this.cast[id];if(!n?.p.visible)return null;
+  return this.motionCarriers?.has(id)?this.subjectPoint(id,.6).toArray():n.head.getWorldPosition(V()).toArray();
  }
  silhouetteCamera(id,cam){
   const n=this.cast[id];if(!n?.silhouette||!n.p.visible)return null;
@@ -480,7 +487,7 @@ export class Stage{
    const yaw=authored?authored[4]:pose.yaw,vehicle=['汽车','赛车'].includes(role.profile),cat=role.profile==='大型猫科';
    const [wide,tall]=elasticScale(a.elastic,t*(shot.frames-1));
    if(vehicle)n.p.userData.speedKph=sample.speed*3.6;
-   n.p.visible=true;n.p.scale.setScalar(role.height*pose.scale);
+   n.body.visible=true;n.p.visible=true;n.p.scale.setScalar(role.height*pose.scale);
    n.body.scale.set(wide,tall,wide);n.p.rotation.y=rad(yaw);n.p.position.set(x,air+pose.altitude,z);
    if(n.signal){
     const color=signalState(p,shot,role.name,t,'off');
@@ -533,9 +540,10 @@ export class Stage{
     const pitch=authored?authored[5]:a.lean?angle('lean'):clamp(-acceleration*direction*.52,-5,5);
     n.body.rotation.x=rad(pitch);n.body.rotation.z=-rad(authored?authored[6]:angle('bank'));
     const width=role.widthScale??1,depth=role.depthScale??1;
+    const phase=wheelPhase(p,shot,a,role,plan,sample.fraction,pose.scale);
     for(const wheel of n.axles.children){
      wheel.position.set(wheel.userData.side*.593*width,.205,wheel.userData.beam*.91*depth);
-     wheel.getObjectByName('hub').rotation.x=direction*sample.fraction*plan.distance/(.205*role.height*pose.scale);
+     wheel.getObjectByName('hub').rotation.x=phase;
     }
    }
    const beat=poseAt(a.poseCues,t*(shot.frames-1));
@@ -597,6 +605,19 @@ export class Stage{
     const current=rider.p.worldToLocal(worldHip);
     rider.body.position.add(contact.sub(current));
    }
+  }
+  // 推车和车上货物共用已排好的行动轨迹，尺寸、材质与本镜道具微调仍取自原布景。
+  // 不在当前镜出演时，回到布景原位。跳着看镜头与顺序播放使用相同的坐标。
+  this.motionCarriers??=new Map();this.motionCarriers.clear();
+  for(const fixture of this.set.children){
+   const data=fixture.userData;
+   if(!data.motionActor)continue;
+   const rig=this.cast[data.motionActor];
+   if(!rig?.p.visible)continue;
+   const [x,y,z,yaw]=data.motionOrigin,dyaw=rig.p.rotation.y-rad(yaw);
+   fixture.position.sub(V(x,y,z)).applyAxisAngle(V(0,1,0),dyaw).add(rig.p.position);
+   fixture.rotation.y+=dyaw;data.animated=true;
+   if(data.motionCarrier&&fixture.visible){rig.body.visible=false;this.motionCarriers.set(data.motionActor,fixture);}
   }
   if(this.coast&&shot.coastCue)coastFrame(this.coast,shot,t,this.cast);
   this.lightTrail.visible=false;
@@ -761,14 +782,19 @@ export class Stage{
   const proj=targets.map(pt=>pt.project(this.cam));
   return {hidden:hidden.filter(Boolean).length>=2,span:Math.hypot(proj[2].x-proj[0].x,proj[2].y-proj[0].y)};
  }
+ subjectPoint(id,fraction){
+  const fixture=this.motionCarriers?.get(id);
+  // 移动布景用实际高度取样，镜头和遮挡检查共用画面中的实体。
+  return fixture?fixture.localToWorld(V(0,fixture.userData.fixtureHeight*fraction,0)):this.cast[id].body.localToWorld(V(0,fraction,0));
+ }
  occluded(id){
-  const n=this.cast[id].p,blockers=Object.entries(this.cast).filter(([k,r])=>k!==id&&r.p.visible).map(([,r])=>r.p);
-  blockers.push(this.set);
-  const hidden=f=>{const end=this.cast[id].body.localToWorld(V(0,f,0)),dir=end.clone().sub(this.cam.position),distance=dir.length();const ray=new T.Raycaster(this.cam.position,dir.normalize(),.05,distance-.09);return ray.intersectObjects(blockers,true).some(hit=>{for(let node=hit.object;node;node=node.parent)if(!node.visible)return false;return true;});};
+  const blockers=Object.entries(this.cast).filter(([k,r])=>k!==id&&r.p.visible).map(([,r])=>r.p);
+  blockers.push(...this.set.children.filter(node=>node.userData.motionActor!==id));
+  const hidden=f=>{const end=this.subjectPoint(id,f),dir=end.clone().sub(this.cam.position),distance=dir.length();const ray=new T.Raycaster(this.cam.position,dir.normalize(),.05,distance-.09);return ray.intersectObjects(blockers,true).some(hit=>{for(let node=hit.object;node;node=node.parent)if(!node.visible)return false;return true;});};
   return hidden(.86)&&hidden(.62);
  }
  project(id,heightFraction=.75){
-  const n=this.cast[id].body;const pt=n.localToWorld(V(0,heightFraction,0));const screen=pt.clone().project(this.cam);
+  const pt=this.subjectPoint(id,heightFraction);const screen=pt.clone().project(this.cam);
   return {x:screen.x,y:screen.y,visible:screen.z>=-1&&screen.z<=1&&Math.abs(screen.x)<=1&&Math.abs(screen.y)<=1};
  }
  async jpg(){

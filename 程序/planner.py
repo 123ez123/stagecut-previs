@@ -1,8 +1,12 @@
 from script_structure import director_structure_prompt
+from support_layout import platform_brief
+from directing import CAT as LAYOUT_CATALOG
 from directing import frame_open_window
 """剧本拆解与镜头表编译。几何单位为米，时间统一为 24 fps 的整数帧。"""
 from rider_binding import bind_riders
+from vehicle_lanes import separate_parallel_lanes
 from previs_rules import DIMENSIONS,DIRECTION,plan_schema,validate_plan
+from rolling_fixtures import bind_rolling_fixtures
 from director_sheet import METHOD,NOTES, sheet_schema, complete_legacy_cards, build_cards, check_cards, shoot_groups, apply_cards, review_cards, normalize_motion_names
 from task_progress import RehearsalProgress
 from functools import partial
@@ -55,7 +59,13 @@ REHEARSAL_SHOT=obj({**{k:v for k,v in SHOT['properties'].items() if k not in CAR
                     'event':seq(obj(dict(target=S,kind=enum([*SHOT['properties']['event']['items']['properties']['kind']['enum'],'熄灯']),at=N)))})
 REHEARSAL_SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(REHEARSAL_SHOT)))
 PREVIOUS_REHEARSAL_SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(obj({'scene':S,**REHEARSAL_SHOT['properties']}))))
-REHEARSAL_OUTPUT_NOTE=(
+REHEARSAL_SPATIAL_NOTE=(
+    '导演写明画左或画右时，在给出机位前把该动作起点和终点投到本镜画面上核对。若前景车要遮挡再露出后轮，安排车道和观察侧，使进入方向、遮满时刻与下一镜露轮能同时成立；迎面变大不代表横向经过。'
+    '剧情依靠灯亮灭、台边或地面线时，在事件帧给这个对象预留实际视线，检查观察者、窗框、同行车和目标的位置。'
+    ' 连续剪点先确定上一镜可见主体和下一镜实际反应者，再确定双方的视线或行进轴，以明确参照保持方向。只在画外继续走位的两名陪演不会自动构成当前拍摄轴。车辆倒行时 yaw0、yaw1 是车头朝向，与所走路径相反；切到静止或反应镜后沿用停车时的车头朝向，直至发生真实转向。'
+    '\n几何净空：普通汽车白模实际宽为车高×1.226、长为车高×2.993（轮轴另占少量宽度）。两辆并排经过的车要按车壳宽度分车道，前景遮住后车应通过机位投影实现。画有标线及停车位置的地面用标线，不建路障；车、人、手推车应在台面以外，站上台时写真实台面高度 ground。'
+)
+REHEARSAL_OUTPUT_NOTE=REHEARSAL_SPATIAL_NOTE+'\n'+(
     '输出只填写 schema 中的排演字段。导演卡已经锁定场名、原文、节拍、时长、视点、目的和剪接点，工作台会按 directorId 填回；拍摄时须落实该节拍所属场地的空间与道具。\n'
     '主观镜的观察者必须出现在 actions，即使其身体不会入画，因为摄影机需要实际眼位。'
     '只实现每镜运动表已确认的位移。对白或反应镜里其他不入画的对象可以省略；仍在画内且导演表无位移时，承接上镜落点，保留朝向和表演。'
@@ -368,6 +378,7 @@ def compile_rehearsal(raw,outline,script,settings,*,partial=False):
         fixture=next((b for b in scene.get('blocks',[]) if b['name']==event.get('target')),None)
         camera_stage(shot,next(r for r in project['roles'] if r['id']==shot['focus']),fixture)
     finish_layout(project)
+    bind_rolling_fixtures(project)
     for shot,spec in zip(project['shots'],raw['shots']):
         if not shot.get('viewRig',{}).get('eyes'):
             marks,adjustments=camera_marks(spec)
@@ -376,7 +387,10 @@ def compile_rehearsal(raw,outline,script,settings,*,partial=False):
         frame_open_window(shot,next(scene for scene in project['sets'] if scene['id']==shot['scene']))
         shot['directorCamera']=True
         if partial:shot['id']='S%03d'%positions[spec['directorId']]
-    return bind_riders(project)
+    project=bind_riders(project)
+    # 在导演与模型提供所有机位后一起检查整场车道。每个镜头独立挪车会在剪点处跳位。
+    separate_parallel_lanes(project)
+    return project
 
 
 def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outline_only=False,approved=None,*,progress_event=None,on_batch=None,cached_preview=False):
@@ -598,6 +612,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                     r=REHEARSAL_OUTPUT_NOTE+'\n'+r
                     s=REHEARSAL_SCHEMA
                     options['reply_validator']=validate_rehearsal_reply
+                else:r=REHEARSAL_SPATIAL_NOTE+'\n'+r
+                r+=platform_brief(outline.get('fixtures',[]),{outline['beats'][i-1]['scene'] for i in beat_ids},LAYOUT_CATALOG)
                 return ask_codex(r,s,c,imgs,**options)
             def retry_smaller(r,s,c,imgs):
                 # 先恢复完整批次；拆小标记仅在父组尚未保存时使用，避免重开又等一次同样的长请求。

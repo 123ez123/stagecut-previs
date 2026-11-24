@@ -30,7 +30,7 @@ export function readBlockingFrame(stage,shot,frame){
   }
   actors.set(who,reading);
  }
- return {frame,actors};
+ return {frame,actors,eye:stage.cameraData?.().eye};
 }
 function facingIssue(p,s,a,samples){
  const r=p.roles.find(r=>r.id===a.actor);

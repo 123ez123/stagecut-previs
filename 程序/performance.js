@@ -85,6 +85,8 @@ export function perform(a,r,s,t,plan){
      const first=plan.frameAt(begin/total).position,last=plan.frameAt((begin+flight.time)/total).position;
      for(const i of [0,2])pos.position[i]=first[i]+(last[i]-first[i])*elapsed/flight.time;
    }
+ }else if(Number.isFinite(plan.stepOff)){
+   altitude=Math.max(flight.end,flight.start-.5*9.81*Math.max(0,sec-plan.stepOff)**2);
  }else altitude=flight.start+(flight.end-flight.start)*pos.fraction;
  const keys=a.scaleKeys||[1,1],growth=phase(a.scaleDelay??turn.delay,a.scaleSeconds??Math.min(1.25,Math.max(.15,(s.frames-1)/24-turn.delay)));
  return {pos,altitude,yaw:vehiclePathYaw(a,r,s,pos.pathU??pos.fraction)??(a.start[2]+(((a.end[2]-a.start[2]+540)%360)-180)*body),head,scale:keys[0]+(keys[1]-keys[0])*growth};

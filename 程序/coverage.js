@@ -1,3 +1,7 @@
+import {fitFreshFloorMark} from './floor-mark-coverage.js';
+import {fitWindowSignal} from './window-signal.js';
+import {fitFreshWheel} from './wheel-visibility.js';
+import {fitFreshFace} from './face-coverage.js';
 import {detailFixture,fixtureReading,fitFreshFixture} from './framing-target.js';
 import {reverseTravel} from './cut_axis.js';
 import {crossesAxis} from './qa.js';
@@ -12,6 +16,11 @@ export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
    await new Promise(resolve=>setTimeout(resolve,0));
   }
   stage.prepare(p,s);await stage.ready;
+  const signal=firstRehearsal?await fitWindowSignal(p,s,stage):false;
+  if(signal){
+   s.windowSignalFit=signal;
+   stage.prepare(p,s);await stage.ready;
+  }
   const fixture=detailFixture(p,s);
   const subject=s.viewRig?.gazeActor||s.focus,original=structuredClone(s.cameras),main=p.roles.find(r=>r.id===subject);
   const interaction=s.prop&&(s.events||[]).find(e=>['取物','放下','滑动'].includes(e.kind));
@@ -51,6 +60,12 @@ export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
   if(s.directorCamera){
    if(firstRehearsal&&fixture&&fitFreshFixture(p,s,fixture,stage)){
     s.fixtureFocus=fixture.id;report.push({id:s.id,before,after:score(),framedFixture:fixture.id});
+   }else if(firstRehearsal&&!fixture&&fitFreshWheel(p,s,stage)){
+    report.push({id:s.id,before,after:score(),framedWheel:true});
+   }else if(firstRehearsal&&!fixture&&fitFreshFloorMark(p,s,stage)){
+    report.push({id:s.id,before,after:score(),framedFloorMark:true});
+   }else if(firstRehearsal&&!fixture&&fitFreshFace(p,s,stage)){
+    report.push({id:s.id,before,after:score(),framedFace:subject});
    }else report.push({id:s.id,before,after:min});
    continue;
   }

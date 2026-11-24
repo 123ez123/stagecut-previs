@@ -1,3 +1,4 @@
+import {evidenceKind,reviewGroups,repeatedContacts,summarizeReview,reviewSummaryLabel} from './review-queue.js';
 import {missingPropMotions} from './motion-representation.js';
 import {dialogueEvents} from './audio-timeline.js';
 // 数值、画面意见、人工复看的原话分别保留。有意遮挡可以说明；已证实的错误需要返修。
@@ -44,19 +45,25 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
   const visual=current&&p.visualReview.rows.find(v=>v.id===s.id);
   const {issues:physical,readings}=measure(p,s,clearance?.propReadings?.[s.id]);
   const findings=[];
-  function add(area,text,repair=false,mayConfirm=true){
-   const key=JSON.stringify([s.id,area,text]);
-   findings.push({area,text,repair,key,mayConfirm,reason:mayConfirm&&!repair?p.reviewSignoffs?.[key]||'':''});
+  function add(area,text,repair=false,mayConfirm=true,evidence={kind:'motion'}){
+   // 同名布景也可能有相同接触帧段；签一条证据只能对应到这一对实体。
+   const pair=evidence.contact?.pairIds;
+   const key=JSON.stringify(pair?.length===2?[s.id,area,text,[...pair].sort()]:[s.id,area,text]);
+   findings.push({area,text,repair,key,mayConfirm,...evidence,reason:mayConfirm&&!repair?p.reviewSignoffs?.[key]||'':''});
   }
-  for(const n of issues.filter(n=>n.id===s.id))add(dimensionOf(n.level),n.msg,n.severity==='repair');
-  for(const n of physical)add('physics',n.object+' · '+n.message,n.severity==='repair');
+  for(const n of issues.filter(n=>n.id===s.id)){
+   const {id,msg,level,severity,...detail}=n;
+   add(dimensionOf(level),msg,severity==='repair',true,{...detail,kind:evidenceKind(n),source:level});
+  }
+  for(const n of physical)add('physics',n.object+' · '+n.message,n.severity==='repair',true,{kind:'motion',code:n.code,object:n.object});
   for(const row of clearance?.rows||[]){
-   if(row.id===s.id)add('occlusion',row.label+' · 第 '+(row.start+1)+'–'+(row.end+1)+' 帧相交');
+   if(row.id===s.id)add('occlusion',row.label+' · 第 '+(row.start+1)+'–'+(row.end+1)+' 帧相交',row.severity==='repair',true,
+    {kind:'contact',contact:{pairIds:row.pairIds,label:row.label,start:row.start,end:row.end}});
   }
   for(const [area,title] of Object.entries(dimensions)){
    const check=visual?.checks?.[area];
-   if(!check){add(area,title+'缺少本版画面复核');continue;}
-   if(check.status==='返修'||check.status==='待复看')add(area,check.evidence,check.status==='返修');
+   if(!check){add(area,title+'缺少本版画面复核',false,true,{kind:'coverage'});continue;}
+   if(check.status==='返修'||check.status==='待复看')add(area,check.evidence,check.status==='返修',true,{kind:'visual'});
   }
   // 距离是导演预计，一项表演可能由数段动作构成。未能对应的对象列为待查，防止漏拍道具。
   const planned=s.directorCard?.previs?.motions||[];
@@ -104,7 +111,7 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
   if(mover&&unmarked>=6&&widest[1]-widest[0]>=s.frames*.45&&!inSpeech){
    add('rhythm',mover.object+' 本镜移动 '+mover.meters.toFixed(1)+' 米。第 '+widest[0]+'–'+widest[1]+' 帧期间没有标记的刺激、反应或对白，持续 '+unmarked.toFixed(2)+' 秒。连看路标、主体和前后景的变化，决定在哪里切或为何保留长镜。');
   }
-  return {id:s.id,name:s.name,frames:s.frames,readings,findings,checks:visual?.checks||null,
+  return {id:s.id,name:s.name,scene:s.scene,frames:s.frames,readings,findings,groups:reviewGroups(findings),checks:visual?.checks||null,
    rhythm:{markedFrames:sorted.slice(1,-1),longestUnmarkedFrames:widest}};
  });
  const frames=scope.reduce((v,s)=>v+s.frames,0);
@@ -115,7 +122,8 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
  const gaps=uncovered.map(label=>{
   const key=JSON.stringify(['模型覆盖',label]);return {label,key,reason:p.reviewSignoffs?.[key]||''};
  });
- return {version:reviewVersion,frames,scanned,scannedFrames:clearance?.frames||0,gaps,shots,
+ const report={version:reviewVersion,frames,scanned,counts:summarizeReview(shots,gaps,scanned),repeatedContacts:repeatedContacts(shots),scannedFrames:clearance?.frames||0,gaps,shots,
   open:unresolved.length+gaps.filter(g=>!g.reason).length+(scanned?0:1),
   accepted:scanned&&!unresolved.length&&gaps.every(g=>g.reason)&&shots.length>0};
+ report.summary=reviewSummaryLabel(report);return report;
 }

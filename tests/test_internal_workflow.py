@@ -35,7 +35,11 @@ class InternalWorkflow(unittest.TestCase):
     def test_capability_inventory_never_performs_model_or_voice_request(self):
         import ai_connection,minimax_voice,planner
         with patch.object(ai_connection,'cli_path',return_value='/test/codex'),patch.object(ai_connection,'chat',side_effect=AssertionError('model must not call')),patch.object(planner,'ask_codex',side_effect=AssertionError('model must not call')),patch.object(minimax_voice,'public_settings',return_value={'configured':False}):
-            result=self.request('work-readiness')
+            # 两种机器环境都验证，测试不依赖开发者电脑是否已下载本地语音模型。
+            with patch.object(self.server,'qwen_available',return_value=False):
+                result=self.request('work-readiness')
+            with patch.object(self.server,'qwen_available',return_value=True):
+                self.assertEqual(self.request('work-readiness')['voice'],'qwen-local')
         self.assertEqual(result['model'],'codex-available')
         self.assertIn(result['voice'],{'unconfigured','local-possible'})
         self.assertEqual(set(result),{'model','voice','encoding'})

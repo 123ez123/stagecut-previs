@@ -36,6 +36,14 @@ module.exports=async function internalTeamBrowserFlow({origin,browser,errors,noW
     await until("document.querySelector('#reviewSummary').textContent.includes('3 镜')",'无 WebGL 仍可做几何检查');
     console.log('通过：禁用 WebGL 后仍可逐镜检查，画面审片、返修和导出入口保持禁用。');
   }
+  if(!noWebGL){await click('button[data-page=review]');await click('#check');}
+  await until("!stagecut.busy && document.querySelector('#productionChecks summary')?.textContent.includes('3 镜缺画面核验')",'缺证应按镜汇总');
+  await click('#reviewFilter [data-scope=coverage]');
+  await until("document.querySelectorAll('#reviewList .reviewcard').length===3");
+  await click('#productionChecks summary');
+  assert.ok(await evaluate("document.querySelector('#productionChecks').textContent.includes('待核验画面')"),'保留六个待核验维度');
+  await click('#reviewFilter [data-scope=issues]');
+  assert.equal(await evaluate("document.querySelector('#reviewFilter [data-scope=issues]').getAttribute('aria-pressed')"),'true');
   assert.deepEqual(errors,[]);
-  console.log('通过：真实 Chrome 从新建作品直达剧本、能力提示、无镜头态与占位建镜完成后的工作区。');
+  console.log('通过：真实 Chrome 从建作品到拆镜、审片；区分待核验画面和具体线索并保留逐项原始证据。');
 };

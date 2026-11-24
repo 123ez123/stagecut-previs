@@ -1,3 +1,4 @@
+import {stepOffTime} from './support-step.js';
 import {prescribedSlide} from './fixture-motion.js';
 import {span} from './audio-timeline.js';
 // 所有运动均在场景米制坐标中计算，播放与导出共享同一条轨迹。
@@ -16,12 +17,19 @@ const length=v=>Math.hypot(...v);
 const dot=(p,q)=>p.reduce((sum,v,i)=>sum+v*q[i],0);
 let paths=new WeakMap();
 function track(a,r){
- const signature=[...a.start,...a.end,...(a.via||[]),...(a.liftKeys||[]),r.float,r.lift].join('/');
+ // 支撑面高度也会改变实际路程。纯竖直升降不能依赖水平位移来推进时间。
+ const levels=a.jumpHeight?null:a.groundLevels;
+ const signature=[...a.start,...a.end,...(a.via||[]),...(a.liftKeys||[]),...(levels||[]),r.float,r.lift].join('/');
+ function worldPoint(u){
+   const pos=point(a,r,u);
+   if(levels)pos[1]+=levels[0]*(1-u)+levels[1]*u;
+   return pos;
+ }
  const hit=paths.get(a);if(hit?.signature===signature)return hit;
- const divisions=a.via?96:1,dist=[0],points=[point(a,r,0)];
+ const divisions=a.via?96:1,dist=[0],points=[worldPoint(0)];
  let curve=0;
  for(let i=1;i<=divisions;i++){
-   const pos=point(a,r,i/divisions),v=delta(pos,points[i-1]),ds=length(v);dist.push(dist[i-1]+ds);
+   const pos=worldPoint(i/divisions),v=delta(pos,points[i-1]),ds=length(v);dist.push(dist[i-1]+ds);
    if(i>1&&ds>1e-7){
      const prev=delta(points[i-1],points[i-2]),old=length(prev);
      if(old>1e-7)curve=Math.max(curve,Math.acos(clamp(dot(prev,v)/(old*ds),-1,1))/((old+ds)/2));
@@ -44,7 +52,7 @@ function limits(a,r,path){
  return {v:Math.min(clamp(nominal*(a.speed||1),.05,ceiling),path.curve>.001?Math.sqrt(.6*fullAccel/path.curve):Infinity),acc:fullAccel*(path.curve>.001?.8:1)};
 }
 function edgeSpeed(p,s,a,r,path,enter){
- if((enter?a.holdIn:a.holdOut)>0)return 0;
+ if((enter?a.holdIn:a.holdOut)>0||directorRests(s,a,r,enter))return 0;
  const own=limits(a,r,path),manual=enter?a.enterMoving:a.leaveMoving;
  if(manual===false)return 0;
  const rolling=a.enterMoving&&a.leaveMoving;
@@ -55,7 +63,7 @@ function edgeSpeed(p,s,a,r,path,enter){
  const index=p.shots.indexOf(s),other=p.shots[index+(enter?-1:1)];
  if(!other||s.scene!==other.scene)return natural;
  const b=other.actions.find(v=>v.actor===a.actor);
- if(!b||b.teleport||(enter?b.holdOut:b.holdIn)>0||(enter?b.leaveMoving:b.enterMoving)===false)return 0;
+ if(!b||b.teleport||directorRests(other,b,r,!enter)||(enter?b.holdOut:b.holdIn)>0||(enter?b.leaveMoving:b.enterMoving)===false)return 0;
  const otherPath=track(b,r),otherLimits=limits(b,r,otherPath);
  const x=enter?path.entry:path.exit,y=enter?otherPath.exit:otherPath.entry;
  const endpoints=enter?[a.start,b.end]:[a.end,b.start];
@@ -71,12 +79,13 @@ function vehicleBoundary(p,shot,act,role){
   if(!a||a.rideOn||a.teleport||a.takeKeys?.length>1)return null;
   const path=track(a,role),limit=limits(a,role,path);
   const seconds=s.frames/fps*Math.max(.05,1-(a.holdIn||0)-(a.holdOut||0));
-  return {a,path,limit,frames:s.frames,average:Math.min(limit.v,path.total/seconds)};
+  const win=boundWindow(s,a,role);
+  return {a,s,path,limit,frames:s.frames,average:Math.min(limit.v,path.total/(win?.duration||seconds))};
  }
  const here=segment(shot,act);
  function request(seg,edge,free,otherPinned=false){
   const isEntry=edge==='start',a=seg.a,hold=isEntry?a.holdIn:a.holdOut,moving=isEntry?a.enterMoving:a.leaveMoving;
-  if(hold>0||moving===false)return 0;
+  if(hold>0||moving===false||directorRests(seg.s,a,role,isEntry))return 0;
   const pinned=isEntry?a.entryMps:a.exitMps;
   if(Number.isFinite(pinned))return clamp(pinned,0,seg.limit.v);
   return free||moving===true?(otherPinned?seg.limit.v:seg.average):0;
@@ -100,7 +109,7 @@ function vehicleBoundary(p,shot,act,role){
   if(stopped)return 0;
   const boundary=request(seg,enter?'start':'end',false);
   if(index<0)return boundary;
-  const s=p.shots[i],b=s?.scene===shot.scene?s.actions.find(b=>b.actor===act.actor):null;
+  const s=p.shots[i],b=s&&s.scene===shot.scene?s.actions.find(b=>b.actor===act.actor):null;
   if(!b)return boundary;
   if(b.teleport||b.rideOn)return 0;
   if(!b.takeKeys?.length)return boundary;
@@ -186,9 +195,20 @@ function travel(d,acc,u,v,cap){
 // 只把导演明确写出的单段现实平移绑定到初次排演。编辑距离、时长、速度或全局运动设定后，
 // 旧的时间窗自动让位给新的操作；冻结的反应镜仍能沿用源镜相同的运动曲线。
 function motionSetup(s,a,r){
- return JSON.stringify([s.frames,a.action,a.start.slice(0,2),a.end.slice(0,2),a.via,a.liftKeys,
+ const values=[s.frames,a.action,a.start.slice(0,2),a.end.slice(0,2),a.via,a.liftKeys,
    a.speed??1,a.targetMps,a.holdIn||0,a.holdOut||0,a.enterMoving,a.leaveMoving,
-   r.profile,r.float,r.lift,r.walkMps,r.runMps,r.floatMps,r.accel]);
+   r.profile,r.float,r.lift,r.walkMps,r.runMps,r.floatMps,r.accel];
+ if(a.groundLevels&&a.groundLevels[0]!==a.groundLevels[1])values.push(a.groundLevels);
+ return JSON.stringify(values);
+}
+function boundWindow(s,a,r){
+ const w=a.directorMotion;
+ return w&&w.setup===motionSetup(s,a,r)&&Number.isFinite(w.start)&&Number.isFinite(w.duration)&&w.duration>0?w:null;
+}
+// 镜头边界内有明确停顿时，两侧都以零速接剪点，不能自动把整段动作推迟到下一镜前。
+function directorRests(s,a,r,enter){
+ const w=boundWindow(s,a,r);
+ return !!w&&(enter?w.start>.5/fps:w.start+w.duration<(s.frames-1.5)/fps);
 }
 function bindDirectorMotions(p,shots){
  for(const s of shots){
@@ -248,7 +268,8 @@ export function motion(p,s,a){
  // 两个剪点都在移动时将多余时间分给巡航；只有停止端允许留白。
 
  const window=a.directorMotion;
- const span=window?.duration,from=window?.start;
+ const from=window?.start;
+ const span=window&&Math.abs(from+window.duration-seconds)<=1/fps+1e-8?seconds-from:window?.duration;
  // 建议窗口不能突破加速度和剪点连续性，也不能把明显不合距离的长时段硬填成爬行。
  // 四倍自然行程时间是预演的保守兜底，遇到这种情况仍交给逐镜复核判断是否刻意缓慢。
  const canFit=window&&window.setup===motionSetup(s,a,role)&&Number.isFinite(span)&&Number.isFinite(from)&&
@@ -256,16 +277,20 @@ export function motion(p,s,a){
    (!u||from<.5/fps)&&(!w||Math.abs(from+span-seconds)<.5/fps)&&
    (!Number.isFinite(a.entryMps)||Math.abs(a.entryMps-u)<1e-6)&&(!Number.isFinite(a.exitMps)||Math.abs(a.exitMps-w)<1e-6)&&
    cruisingDistance(span,u,w,Math.max(0,(u+w-acc*span)/2),acc)<=d+1e-8;
+ // 有效的制动指令短于物理刹停时间时，用刚好能完成的行程，余下镜长用于停车。
+ // 这样不会因为车子入镜时在动，就把不足一秒的刹车摊满整条长镜。
+ const nearWindow=boundWindow(s,a,role)&&from>=0&&span>0&&span<profile.time&&
+   from+profile.time<=seconds+1e-8&&(!u||from<.5/fps)&&w===0;
  if(canFit){
    profile=fitCruise(span,d,u,w,v,acc);
- }else if(motor&&(u>0||w>0)&&available>=profile.time-1e-8){
+ }else if(!nearWindow&&motor&&(u>0||w>0)&&available>=profile.time-1e-8){
    profile=fitCruise(Math.max(available,profile.time),d,u,w,v,acc);
  }else if(u>0&&w>0&&available>profile.time+.0001){
    let lo=Math.max(u,w),hi=profile.peak;
    for(let i=0;i<28;i++){const m=(lo+hi)/2;if(travel(d,acc,u,w,m).time>available)lo=m;else hi=m;}
    profile=travel(d,acc,u,w,hi);
  }
- const begin=canFit?from:start+(w>0&&u===0?Math.max(0,available-profile.time):0);
+ const begin=(canFit||nearWindow)?from:start+(w>0&&u===0?Math.max(0,available-profile.time):0);
  const {peak,rampUp,rampDown,cruise,time}=profile,middle=profile.middle??peak;
  function at(t){
    const local=clamp(t*seconds-begin,0,time);
@@ -282,9 +307,38 @@ export function motion(p,s,a){
  }
  const label=d<.005?'原地':role.float?'悬浮移动':a.action==='跑'&&peak<2?'短距起动':a.action==='跑'?'快速移动':'移动';
  const frameAt=t=>at(w>0?t*(s.frames-1)/s.frames:t);
- return {at,frameAt,distance:d,seconds,peak,time,begin,acc,minFrames,entry:u,exit:w,label,cap:v};
+ return {at,frameAt,distance:d,seconds,peak,time,begin,acc,minFrames,entry:u,exit:w,label,cap:v,stepOff:stepOffTime(p,s,a,role,frameAt)};
 }
+const axleOrigins=new WeakMap();
+function wheelTurn(a,role,distance,scale){
+ const dx=a.end[0]-a.start[0],dz=a.end[1]-a.start[1],yaw=a.start[2]*Math.PI/180;
+ const sign=dx*Math.sin(yaw)+dz*Math.cos(yaw)<-.015?-1:1;
+ return sign*distance/(.205*role.height*scale);
+}
+export function wheelPhase(p,s,a,role,plan,fraction,scale){
+ let origins=axleOrigins.get(p);
+ if(!origins){origins=new Map();axleOrigins.set(p,origins);}
+ if(!origins.has(a)){
+  // 按剧情顺序从前一镜接轮辐，而非从上一次屏幕播放帧接。任意跳镜、单镜导出都能重现同一角度。
+  let phase=0,last=null,previousScene=null;
+  for(const shot of p.shots){
+   const action=shot.actions.find(x=>x.actor===a.actor);
+   if(shot.scene!==previousScene||shot.jumpCut||shot.continuityBreak){phase=0;last=null;}
+   previousScene=shot.scene;
+   if(!action)continue;
+   if(last&&Math.hypot(action.start[0]-last[0],action.start[1]-last[1])>.15)phase=0;
+   origins.set(action,phase);
+   if(action===a)break;
+   const leg=motion(p,shot,action);
+   phase+=wheelTurn(action,role,leg.distance,action.scaleKeys?.[1]||1);
+   last=action.end;
+  }
+ }
+ return (origins.get(a)||0)+wheelTurn(a,role,plan.distance*fraction,scale);
+}
+
 export function conform(p,{recordInitial=false,bindDirectorWindows=false,onlyShot=null}={}){
+ axleOrigins.delete(p);
  const shots=onlyShot?[onlyShot]:p.shots;
  const adjusted=new Set();
  // 打开已有工程也会检查最短时长。仅在导演单新排演时绑定，保护旧片手调过的节奏。

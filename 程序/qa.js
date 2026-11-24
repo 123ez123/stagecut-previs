@@ -1,3 +1,6 @@
+import {screenTravelIssues} from './screen-travel.js';
+import {signalVisibilityIssues} from './signal-visibility.js';
+import {specifiedWheel,readWheel,checkWheel} from './wheel-visibility.js';
 import {isSignalTransfer} from './signal-transfer.js';
 import {closeupPresets,sceneBlocks} from './closeup-props.js';
 import {validWhitebox} from './whitebox.js';
@@ -10,22 +13,42 @@ import {blockingIssues,continuityFrames,cutTimingIssues,readBlockingFrame,stageC
 // 可量化的检查只给出证据；视线、动机、遮挡和有意越轴仍由看片判断。
 import {motion} from './motion.js';
 import catalog from './catalog.json';
-export function crossesAxis(prev,s,p){
- if(!prev||prev.scene!==s.scene||axisIntent(s))return false;
- const common=s.actions.filter(a=>!a.continuityExtra&&prev.actions.some(old=>old.actor===a.actor&&!old.continuityExtra));
- if(common.length<2)return false;
- // 两辆同向赛车互相超越时，连接两车的线会旋转。以赛道行进轴检查空间方向。
- if(p&&common.slice(0,2).every(a=>['赛车','汽车'].includes(p.roles.find(r=>r.id===a.actor)?.profile))){
-  const tracks=common.slice(0,2).map(a=>[a.end[0]-a.start[0],a.end[1]-a.start[1]]);
-  const [u,v]=tracks;if(Math.hypot(...u)>.5&&Math.hypot(...v)>.5&&(u[0]*v[0]+u[1]*v[1])>.9*Math.hypot(...u)*Math.hypot(...v))return false;
+// 镜头表中的同场角色也包括画外动作，轴线应来自这次切镜的表演关系。
+function cutAxis(prev,s,p,before,after){
+ if(!prev||prev.scene!==s.scene||s.jumpCut||axisIntent(s))return null;
+ const participants=sh=>sh.actions.filter(a=>!a.continuityExtra).map(a=>a.actor);
+ const left=participants(prev),right=participants(s),common=right.filter(id=>left.includes(id));
+ if(common.length<2)return null;
+ const focus=s.focus,oldFocus=prev.focus;
+ const relevant=[focus,oldFocus,s.shoulderActor,prev.shoulderActor,s.viewRig?.gazeActor,prev.viewRig?.gazeActor,
+  ...(s.requiredOnScreen||[]),...(prev.requiredOnScreen||[])];
+ const subjects=[...new Set(relevant.filter(id=>id&&common.includes(id)))];
+ // 正反打两人的连线明确；多人的镜头若有数种连线，就不能按演员表顺序猜。
+ if(subjects.length===1&&common.length===2&&common.includes(focus)&&common.includes(oldFocus))subjects.push(common.find(id=>id!==subjects[0]));
+ if(subjects.length!==2||!common.includes(focus)||!common.includes(oldFocus))return null;
+ const [a,b]=subjects;
+ // 两辆并行车由行进轴检查，而非两车间不断旋转的连线。
+ if(p&&subjects.every(id=>['赛车','汽车'].includes(p.roles.find(r=>r.id===id)?.profile))){
+  const [u,v]=subjects.map(id=>{const m=s.actions.find(row=>row.actor===id);return [m.end[0]-m.start[0],m.end[1]-m.start[1]];});
+  if(Math.min(Math.hypot(...u),Math.hypot(...v))>.5&&u[0]*v[0]+u[1]*v[1]>.9*Math.hypot(...u)*Math.hypot(...v))return null;
  }
- function side(shot,end){
-  const at=end?'end':'start',loc=a=>shot.actions.find(other=>other.actor===a.actor)[at];
-  const a=loc(common[0]),b=loc(common[1]),eye=shot.cameras[end?1:0].eye;
-  return (b[0]-a[0])*(eye[2]-a[1])-(b[1]-a[1])*(eye[0]-a[0]);
+ function side(sh,end,sample){
+  function position(id){
+   if(!sample)return sh.actions.find(row=>row.actor===id)[end?'end':'start'];
+   const actor=sample.actors.get(id);return actor?[actor.x,actor.z]:null;
+  }
+  const eye=sample?.eye||sh.cameras[end?1:0].eye;
+  const x=position(a),y=position(b);if(!x||!y)return 0;
+  const dx=y[0]-x[0],dz=y[1]-x[1],length=Math.hypot(dx,dz);
+  if(length<.1)return 0;
+  const offset=((eye[2]-x[1])*dx-(eye[0]-x[0])*dz)/length;
+  // 在演员眼位、中性轴上及远机位的近轴角都不能断定银幕方向翻转。
+  const distance=Math.min(Math.hypot(eye[0]-x[0],eye[2]-x[1]),Math.hypot(eye[0]-y[0],eye[2]-y[1]));
+  return Math.abs(offset)<=Math.max(.10,distance*Math.sin(10*Math.PI/180))?0:Math.sign(offset);
  }
- return side(prev,true)*side(s,false)<-.2;
+ return side(prev,true,before)*side(s,false)<0?subjects:null;
 }
+export function crossesAxis(prev,s,p){return !!cutAxis(prev,s,p);}
 export function inspect(p,stage){
  const out=[],add=(s,msg,level='提示')=>out.push({id:s.id,msg,level});
  const actor=(s,r)=>s.actions.find(a=>a.actor===r);
@@ -33,16 +56,23 @@ export function inspect(p,stage){
  for(let i=0;i<p.shots.length;i++){
    const s=p.shots[i],prev=p.shots[i-1],fixture=detailFixture(p,s),handDetail=inspectHandProp(s,p);let off=0,propEdge=0,propHidden=0,fixtureMiss=0,occlusion=0,positions=[];const required=new Map();
    for(const warning of groundOverlaps(p,s))add(s,warning,'地面重叠');
+   const wheel=specifiedWheel(p,s),wheelSamples=[],povWithoutActor=s.viewRig?.eyes&&!s.viewRig?.gazeActor;
    const last=s.frames-1,quarterFrames=new Set([0,.25,.5,.75,1].map(q=>Math.round(q*last))),samples=[];
-   for(const f of continuityFrames(s,p.fps)){
+   const frames=new Set(continuityFrames(s,p.fps));
+   if(wheel)for(const sec of [.25,.45,.65,.85,1.05,1.25,1.5])frames.add(Math.min(last,Math.round(sec*p.fps)));
+   for(const f of [...frames].sort((a,b)=>a-b)){
      stage.at(p,s,f/Math.max(1,last),false);
      samples.push(readBlockingFrame(stage,s,f));
+     if(wheel)wheelSamples.push({frame:f,...readWheel(stage,wheel)});
      if(!quarterFrames.has(f))continue;
-     if(fixture){const v=fixtureReading(stage,fixture);if(!v.inFrame||v.blocked)fixtureMiss++;}const subject=s.viewRig?.gazeActor||s.focus,c=stage.project(subject,.72);if(!s.viewRig?.hideCarrier||s.viewRig?.gazeActor){if(!c.visible)off++;else if(stage.occluded(subject))occlusion++;}positions.push(c);for(const id of s.requiredOnScreen||[]){if(id!==s.focus&&s.actions.some(a=>a.actor===id)&&!stage.project(id,.7).visible)required.set(id,(required.get(id)||0)+1);}if(handDetail&&stage.prop.visible){if(stage.detailVisibility().hidden)propHidden++;const key=stage.prop.position.clone().project(stage.cam);if(Math.abs(key.y)>.88||Math.abs(key.x)>.9)propEdge++;}
+     if(fixture){const v=fixtureReading(stage,fixture);if(!v.inFrame||v.blocked)fixtureMiss++;}const subject=s.viewRig?.gazeActor||s.focus,c=stage.project(subject,.72);if(!povWithoutActor&&!wheel){if(!c.visible)off++;else if(stage.occluded(subject))occlusion++;}positions.push(c);for(const id of s.requiredOnScreen||[]){if(id!==s.focus&&s.actions.some(a=>a.actor===id)&&!stage.project(id,.7).visible)required.set(id,(required.get(id)||0)+1);}if(handDetail&&stage.prop.visible){if(stage.detailVisibility().hidden)propHidden++;const key=stage.prop.position.clone().project(stage.cam);if(Math.abs(key.y)>.88||Math.abs(key.x)>.9)propEdge++;}
    }
    out.push(...blockingIssues(p,s,samples),...cutTimingIssues(p,prev,s,previousSamples.at(-1)),...stageCutIssues(p,prev,s,previousSamples,samples));
+   const axis=cutAxis(prev,s,p,previousSamples.at(-1),samples[0]);
    previousSamples=samples;
+   out.push(...screenTravelIssues(p,s,stage),...signalVisibilityIssues(p,s,stage));
    for(const [id,count] of required)add(s,p.roles.find(r=>r.id===id).name+' 必须留在画内，现有 '+count+'/'+quarterFrames.size+' 个采样点出画。','构图');
+   if(wheel){const issue=checkWheel(s,wheel,wheelSamples,p.fps);if(issue)out.push(issue);}
    if(fixtureMiss)add(s,'拍摄对象「'+fixture.name+'」在 '+fixtureMiss+'/'+quarterFrames.size+' 个采样点遇到画框边缘或遮挡。','道具构图');
    if(propHidden>=3)add(s,'道具「'+s.prop.name+'」在 '+propHidden+'/'+quarterFrames.size+' 个采样点被实体遮住。','道具遮挡');
    if(propEdge)add(s,'关键道具在 '+propEdge+'/'+quarterFrames.size+' 个采样点贴近画框边缘。','道具构图');
@@ -68,7 +98,10 @@ export function inspect(p,stage){
    if(!prev||prev.scene!==s.scene)continue;
    if(prev.prop&&s.prop&&!isSignalTransfer(p,s)&&!isSignalTransfer(p,prev)&&!prev.prop.restOn&&!s.prop.restOn&&!(prev.events||[]).some(e=>['放下','滑动'].includes(e.kind))&&(prev.prop.id||prev.prop.name)===(s.prop.id||s.prop.name)&&prev.prop.toActor!==s.prop.fromActor)add(s,'上一镜结束和本镜开头的道具持有人不同。','道具');
    if(reverseTravel(prev,s))add(s,'同向行进的角色切镜后在银幕上反向，复看片段或用中性机位过渡。','运动方向');
-   if(crossesAxis(prev,s,p))add(s,'机位跨过两人的连线，连看前后镜检查银幕方向。','轴线');
+   if(axis){
+    const names=axis.map(id=>p.roles.find(r=>r.id===id)?.name||id);
+    out.push({id:s.id,previousId:prev.id,previousFrame:prev.frames-1,frame:0,code:'actor-axis',level:'轴线',msg:prev.id+' 末帧至 '+s.id+' 首帧，机位换到了 '+names.join(' 与 ')+' 连线的另一侧，请连看剪点。'});
+   }
  }
  return out;
 }

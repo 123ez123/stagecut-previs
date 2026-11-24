@@ -30,7 +30,7 @@ PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); ta
 # 每次核验规则或渲染方式变化，旧的通过记录都须重算。
 import hashlib
 REVIEW_BUILD=hashlib.sha256(STYLE.encode()+b''.join((ROOT/name).read_bytes() for name in
-    ('qa.js','ground-overlap.js','shot-continuity.js','production-review.js','motion-representation.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
+    ('qa.js','screen-travel.js','signal-visibility.js','ground-overlap.js','shot-continuity.js','production-review.js','review-queue.js','wheel-visibility.js','framing-target.js','support_layout.py','motion-representation.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
 store=LocalProjectStore(SAVE/'项目库')
 outline_store=OutlineStore(SAVE/'.拆镜任务',store)
 rehearsals=RehearsalStore(SAVE/'.排演任务',store)
@@ -378,7 +378,8 @@ class Render:
             if isinstance(report,dict) and report.get('version')==2:
                 atomic(self.temp/'逐镜预演复核.json',report)
                 label='已通过六项复核' if report.get('accepted') else '工作预览 · 尚有待复核项'
-                log.extend(['','审片状态　'+label,'逐帧穿模已检查 '+str(report.get('scannedFrames',0))+' 帧，待处理 '+str(report.get('open',0))+' 项。详见《逐镜预演复核.json》。'])
+                summary=report.get('summary') or ('旧版记录 · '+str(report.get('open',0))+' 项未签核')
+                log.extend(['','审片状态　'+label,summary,'逐帧穿模已检查 '+str(report.get('scannedFrames',0))+' 帧。原始记录及归组详见《逐镜预演复核.json》。'])
             else:
                 log.extend(['','审片状态　旧版工作预览 · 缺少六项复核'])
             (self.temp/'剪辑交接单.txt').write_text('\n'.join(log),encoding='utf8')

@@ -66,3 +66,39 @@ assert.match(missingPropMotions(example,absent)[0],/彩色糖纸船/);
 assert.deepEqual(missingPropMotions(example,{...absent,scene:'别的场次'}),[]);
 assert.deepEqual(missingPropMotions(example,{...absent,prop:placedProp.prop}),[]);
 assert.deepEqual(missingPropMotions({...example,sets:[{id:'canal',blocks:[{name:'彩色糖纸船（白模）'}]}]},absent),[]);
+
+// 两个部位的同一段接触只能提示一次；漏检的镜头要继续单列，不能因此通过。
+const section={id:'A',name:'码头',frames:48};
+const collisions=[
+ {id:'A',pairIds:['cart','M'],label:'车 / 人·头部',start:2,end:6},
+ {id:'A',pairIds:['M','cart'],label:'人·躯干 / 车',start:5,end:8},
+ {id:'A',pairIds:['cart','M'],label:'车 / 人·头部',start:31,end:36},
+ {id:'A',pairIds:['cart','N'],label:'车 / 人·头部',start:2,end:6},
+];
+const grouped=(signoffs={})=>buildProductionReport({fps:24,shots:[section],reviewSignoffs:signoffs},
+ [{id:'A',level:'轴线',msg:'两人轴两侧的机位需核对。',previousId:'X'},
+  {id:'A',level:'遮挡',msg:'主角在4个取样点被遮。',frame:5,severity:'repair'}],
+ {frames:48,rows:collisions},metered);
+let groupedReport=grouped();
+assert.equal(groupedReport.open,12,'原始未签核明细总数不变');
+assert.equal(groupedReport.counts.coverageShots,1);
+assert.equal(groupedReport.counts.coverageChecks,6);
+assert.equal(groupedReport.counts.inspect,4,'三个接触事件和一个越轴线索');
+assert.equal(groupedReport.counts.repair,1);
+const contact=groupedReport.shots[0].groups.filter(x=>x.kind==='contact');
+assert.deepEqual(contact.map(g=>[g.start,g.end,g.indices.length]),[[2,8,2],[31,36,1],[2,6,1]]);
+assert.equal(groupedReport.shots[0].findings[0].previousId,'X');
+assert.equal(groupedReport.shots[0].findings[1].frame,5);
+assert.ok(!groupedReport.accepted);
+assert.match(groupedReport.summary,/4 条核查线索 · 1 镜缺画面核验/);
+console.log('通过：分开画面缺证、可确认线索与强制返修，使用实体编号和相交帧段归组，剪点和原始证据保留。');
+const collisionsForShot=groupedReport.shots[0].findings.filter(f=>f.kind==='contact');
+assert.notEqual(collisionsForShot[0].key,collisionsForShot.at(-1).key);
+groupedReport=grouped({[collisionsForShot[0].key]:'有意接触。'});
+assert.equal(groupedReport.counts.rawOpen,11,'同名但编号不同的角色不能连带签核');
+const {repeatedContacts}=await import('../程序/review-queue.js');
+const shot=groupedReport.shots[0],other={...shot,id:'B',scene:'码头'};
+assert.deepEqual(repeatedContacts([{...shot,scene:'岸上'},other]),[]);
+const recurring=repeatedContacts([{...shot,scene:'码头'},other]);
+assert.equal(recurring.length,2);
+assert.deepEqual(recurring[0].shots.map(x=>x.id),['A','B']);

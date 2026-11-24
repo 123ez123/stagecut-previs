@@ -25,5 +25,13 @@ export function directionIntent(a,r,s){
   const bare=String(s.performance||'').match(/^(?:正在|开始|继续|缓慢|迅速|突然|高速|低速|快速|慢慢|向后|向左|向右){0,3}(倒[车退行](?!镜)|后[撤退]|漂移|甩尾|侧滑|侧移|侧步)/);
   if(bare)return classify(bare[1]);
  }
+ // 导演排演已给出车头朝向和行驶路线。两个车头标记均与当地切线相反时，
+ // 按倒车行驶，避免因剧本用了简称或车在画外，下一镜停车就突然掉头。
+ if(['汽车','赛车'].includes(r.profile)&&!a.directionMode&&!a.movementMode&&(s?.directorCamera||s?.directorCard)&&a.start&&a.end){
+  const [cx,cz]=a.via||[(a.start[0]+a.end[0])/2,(a.start[1]+a.end[1])/2];
+  const opposite=(mark,dx,dz)=>Math.hypot(dx,dz)>.025&&
+   Math.cos(mark[2]*Math.PI/180-Math.atan2(dx,dz))<-.90;
+  if(opposite(a.start,cx-a.start[0],cz-a.start[1])&&opposite(a.end,a.end[0]-cx,a.end[1]-cz))return 'reverse';
+ }
  return 'forward';
 }

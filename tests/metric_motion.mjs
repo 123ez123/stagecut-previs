@@ -76,3 +76,17 @@ const sub=stageActor(chase,divided[1],divided[1].actions[0],.45);
 const originalPhase=sub.t;
 assert.ok(Math.abs(perform(sub.a,blue,sub.shot,sub.t,motion(sub.p,sub.shot,sub.a)).yaw-pose(originalPhase).yaw)<1e-5);
 console.log('通过：弯道车头逐帧切线、倒车、停车、手动、对手漂移隔离、切反应镜承接原朝向');
+
+// 角色用全名登记，镜头文字使用简称时，排演给出的两端车头仍是可用的方向证据。
+{
+ const van={id:'van',name:'物资运输车',height:1.8,profile:'汽车'};
+ const shot={scene:'院内',frames:72,focus:'driver',source:'车渐渐停稳。',directorCamera:true};
+ const reversing={actor:'van',action:'走',start:[0,0,90],end:[-2,0,90],speed:1};
+ const still={actor:'van',action:'停留',start:[-2,0,90],end:[-2,0,90],speed:1,continuityExtra:true};
+ shot.actions=[reversing];const next={...shot,actions:[still]};const p={roles:[van],shots:[shot,next]};
+ const yaw=(s,a,t)=>perform(a,van,s,t,motion(p,s,a)).yaw;
+ const difference=(a,b)=>Math.abs((a-b+540)%360-180);
+ assert(difference(yaw(shot,reversing,1),yaw(next,still,0))<.001,'从倒车切停车不能翻头');
+ assert(difference(yaw(shot,{...reversing,directionMode:'forward'},.5),-90)<.001,'手动指定前进优先');
+ assert(difference(yaw(shot,{...reversing,end:[-2,0,-90]},.5),-90)<.001,'两端只有一端背向不足以判作倒车');
+}

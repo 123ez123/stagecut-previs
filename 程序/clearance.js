@@ -39,6 +39,21 @@ function hitsMesh(vol,broad,node){
  }
  return false;
 }
+// 车轮是已绕 Z 转过的 24 边柱。保留轮缘弧度和底盘下方的空隙，不能把整车塞进人体碰撞盒。
+function tyrePrism(node){
+ const g=node.geometry;if(g.userData.prism)return;
+ const pos=g.attributes.position,index=g.index,vertices=[],planes=[];
+ for(let i=0;i<pos.count;i++)vertices.push(V().fromBufferAttribute(pos,i));
+ for(let i=0;i<index.count;i+=3){
+  const a=vertices[index.getX(i)],b=vertices[index.getX(i+1)],c=vertices[index.getX(i+2)];
+  const normal=V().subVectors(b,a).cross(V().subVectors(c,a));
+  if(normal.lengthSq()<1e-10)continue;
+  normal.normalize();if(normal.dot(a)>0)normal.negate();
+  const d=normal.dot(a);
+  if(!planes.some(([n,old])=>n.dot(normal)>.99999&&Math.abs(old-d)<1e-5))planes.push([normal,d]);
+ }
+ g.userData.prism={planes,vertices};
+}
 function overlap(a,b){return a.isSphere?(b.isSphere?a.intersectsSphere(b):b.intersectsSphere(a)):(b.isSphere?a.intersectsSphere(b):a.intersectsOBB(b));}
 function visibleMeshes(root,owner,label,parts){if(root?.visible)root.traverseVisible(n=>{if(n.isMesh&&!n.isInstancedMesh)parts.push({owner,label,node:n});});}
 export async function scanClearance(p,st,shots,onProgress=()=>{}){
@@ -49,9 +64,13 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
   st.prepare(p,s);await st.ready;const scene=p.sets.find(v=>v.id===s.scene),prev=new Map();
   for(let f=0;f<s.frames;f++){
    st.at(p,s,f/Math.max(1,s.frames-1),false);st.world.updateMatrixWorld(true);frames++;
-   const marks=new Set(),people=[],parts=[],silhouettes=[];
+   const marks=new Map(),people=[],parts=[],silhouettes=[];
+   const mark=(label,first,second)=>{
+    const pairIds=[first,second].sort(),key=JSON.stringify([pairIds,label]);
+    marks.set(key,{label,pairIds});
+   };
    for(const a of s.actions){
-    const n=st.cast[a.actor];if(!n?.p.visible)continue;
+    const n=st.cast[a.actor];if(!n?.p.visible||n.body?.visible===false&&!(s.viewRig?.hideCarrier&&s.viewRig.actor===a.actor))continue;
     const name=p.roles.find(r=>r.id===a.actor)?.name||a.actor;
     if(n.silhouette){
      for(const piece of n.silhouette.group.children){
@@ -61,12 +80,25 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
      continue;
     }
     if(n.model){visibleMeshes(n.model,a.actor,name,parts);continue;}
+    if(n.axles){
+     const cabin=n.head.children.find(mesh=>mesh.isMesh&&mesh.visible&&mesh.geometry.type==='BoxGeometry');
+     for(const [node,piece] of [[n.torso,'车身'],[cabin,'车舱']])if(node){
+      people.push({id:a.actor,label:name+'·'+piece,v:boxOf(node)});
+      parts.push({owner:a.actor,label:name+'·'+piece,node,volumeTested:true});
+     }
+     for(const wheel of n.axles.children){
+      const tyre=wheel.children[0];tyrePrism(tyre);
+      silhouettes.push({id:a.actor,name:name+'·车轮',volume:prismVolume(tyre,tol)});
+      parts.push({owner:a.actor,label:name+'·车轮',node:tyre});
+     }
+     continue;
+    }
     people.push({id:a.actor,label:name+'·躯干',v:boxOf(n.torso)});
     people.push({id:a.actor,label:name+'·头部',v:new T.Sphere(n.head.getWorldPosition(V()),(.16*(n.helmet.visible?1:0)||.14)*n.p.scale.x-tol)});
    }
    for(const n of st.set.children){
-    if(n.userData.fixture&&!n.userData.paint)visibleMeshes(n,n.uuid,n.userData.label||'布景',parts);
-    else if(n.userData.auditAsset)visibleMeshes(n,n.uuid,n.userData.auditAsset,parts);
+    if(n.userData.fixture&&!n.userData.paint)visibleMeshes(n,'布景:'+n.userData.fixture,n.userData.label||'布景',parts);
+    else if(n.userData.auditAsset)visibleMeshes(n,'资产:'+n.userData.auditAsset,n.userData.auditAsset,parts);
    }
    if(st.coast){
     visibleMeshes(st.coast.faceFish,'fish','拍脸飞鱼',parts);uncovered.add('海浪、群鱼与其余实例化赛道布景');
@@ -77,7 +109,7 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
      // 硬路面和软沙面有各自的判据。入沙必须同时满足地点、动作号和可见陷入深度。
      const inSand=x>=coast.sand&&x<=coast.sand+15&&s.coastCue?.number>=33;
      const depth=(inSand?.0325:0)-min,limit=inSand?.46:.035;
-     if(depth>limit)marks.add(label+(inSand?' / 沙地过深':' / 硬路面'));
+     if(depth>limit)mark(label+(inSand?' / 沙地过深':' / 硬路面'),'bike','地面');
      else if(inSand&&depth>.035)sandContacts[label]=Math.max(depth,sandContacts[label]||0);
     }
    }
@@ -87,20 +119,24 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
     visibleMeshes(st.prop,'prop',propName,parts);
    }
    for(const {id,name,volume} of silhouettes){
-    if(volume.bounds.min.y<(scene.coast?0:scene.floorOffset||0)-.012)marks.add(name+' / 地面');
-    if(!(s.viewRig?.eyes&&s.viewRig.actor===id)&&volume.containsPoint(st.cam.position))marks.add('机位 / '+name);
+    if(volume.bounds.min.y<(scene.coast?0:scene.floorOffset||0)-.012)mark(name+' / 地面',id,'地面');
+    if(!(s.viewRig?.eyes&&s.viewRig.actor===id)&&volume.containsPoint(st.cam.position))mark('机位 / '+name,'机位',id);
     for(const part of parts)if(part.owner!==id&&volume.intersects(part.node)){
-     const label=[name,part.label].sort().join(' / ');marks.add(label);
+     const label=[name,part.label].sort().join(' / ');mark(label,id,part.owner);
     }
    }
    for(const [i,a] of people.entries()){
     const bb=bounds(a.v),floor=scene.coast?0:scene.floorOffset||0;
-    if(bb.min.y<floor-.012)marks.add(a.label+' / 地面');
-    for(const b of people.slice(i+1))if(a.id!==b.id&&overlap(a.v,b.v))marks.add(a.label+' / '+b.label);
-    for(const b of parts)if(b.owner!==a.id&&hitsMesh(a.v,bb,b.node))marks.add(a.label+' / '+b.label);
-    if(!(s.viewRig?.eyes&&s.viewRig.actor===a.id)&&a.v.containsPoint(st.cam.position))marks.add('机位 / '+a.label);
+    if(bb.min.y<floor-.012)mark(a.label+' / 地面',a.id,'地面');
+    for(const b of people.slice(i+1))if(a.id!==b.id&&overlap(a.v,b.v))mark(a.label+' / '+b.label,a.id,b.id);
+    for(const b of parts)if(b.owner!==a.id&&!b.volumeTested&&hitsMesh(a.v,bb,b.node))mark(a.label+' / '+b.label,a.id,b.owner);
+    if(!(s.viewRig?.eyes&&s.viewRig.actor===a.id)&&a.v.containsPoint(st.cam.position))mark('机位 / '+a.label,'机位',a.id);
    }
-   for(const label of marks){let row=prev.get(label);if(!row||row.end!==f-1){row={id:s.id,label,start:f,end:f};rows.push(row);prev.set(label,row);}row.end=f;}
+   for(const [key,{label,pairIds}] of marks){
+    let row=prev.get(key);
+    if(!row||row.end!==f-1){row={id:s.id,label,pairIds,start:f,end:f};rows.push(row);prev.set(key,row);}
+    row.end=f;
+   }
    if(f%12===0||f===s.frames-1){onProgress(s.id,f,frames,totalFrames);await new Promise(r=>setTimeout(r,0));}
   }
   if(propName)propReadings[s.id]={object:propName,kind:'道具·世界轨迹',...propMeter.reading(),...(unfinished?{unfinishedTransfer:unfinished}:{})};

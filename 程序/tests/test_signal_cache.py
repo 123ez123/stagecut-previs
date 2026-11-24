@@ -24,4 +24,15 @@ class SignalCacheTest(unittest.TestCase):
         changed['shots'][0]['events'][0]['kind']='熄灯'
         self.assertNotEqual(a[1],render_keys(changed)[1])
 
+    def test_wheel_phase_from_earlier_travel(self):
+        source=dict(sets=[dict(id='车库'),dict(id='路口')],roles=[dict(id='车',profile='汽车')],shots=[])
+        for i,scene in enumerate(['车库','车库','车库','路口']):
+            source['shots'].append(dict(scene=scene,frames=48,actions=[
+                dict(actor='车',start=[0,i,0],end=[0,i+1,0])]))
+        changed=copy.deepcopy(source)
+        changed['shots'][0]['actions'][0]['via']=[.4,.5]
+        old,new=render_keys(source),render_keys(changed)
+        self.assertNotEqual(old[2],new[2])
+        self.assertEqual(old[3],new[3])
+
 if __name__=='__main__':unittest.main()
