@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 // 真实工作台入口，走点击创建和实际存储；不发模型或付费配音请求。
-module.exports=async function internalTeamBrowserFlow({origin,browser,errors}){
+module.exports=async function internalTeamBrowserFlow({origin,browser,errors,noWebGL=false}){
   const {send,evaluate,until,click}=browser;
   const value=async (selector,text)=>{
     await evaluate(`(()=>{const f=document.querySelector(${JSON.stringify(selector)});f.value=${JSON.stringify(text)};f.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -24,6 +24,18 @@ module.exports=async function internalTeamBrowserFlow({origin,browser,errors}){
   await click('.scriptAdvanced summary');
   await click('#manual');
   await until("window.stagecut.project.shots.length===3 && document.querySelector('#emptyStage').hidden && !document.querySelector('#stagePage .timeline').hidden");
+  if(noWebGL){
+    await click('button[data-page=stage]');
+    assert.equal(await evaluate("!document.querySelector('#webglNotice').hidden"),true);
+    await click('button[data-page=review]');
+    const enabled=id=>evaluate("!document.getElementById("+JSON.stringify(id)+").disabled");
+    for(const id of ['visual','autoRepair','reviewExport','export'])assert.equal(await enabled(id),false,id);
+    for(const id of ['check','clearance'])assert.equal(await enabled(id),true,id);
+    assert.equal(await evaluate("!document.querySelector('#reviewWebGL').hidden"),true);
+    await click('#check');
+    await until("document.querySelector('#reviewSummary').textContent.includes('3 镜')",'无 WebGL 仍可做几何检查');
+    console.log('通过：禁用 WebGL 后仍可逐镜检查，画面审片、返修和导出入口保持禁用。');
+  }
   assert.deepEqual(errors,[]);
   console.log('通过：真实 Chrome 从新建作品直达剧本、能力提示、无镜头态与占位建镜完成后的工作区。');
 };

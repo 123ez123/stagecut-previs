@@ -1376,11 +1376,10 @@ function taskDock(){
  switcher.onclick=()=>expand(switcher.getAttribute('aria-expanded')!=='true');
  expand(true);
  return {body,
-  finish(message){
-   expand(true);switcher.hidden=true;delete host.dataset.running;
-   const note=document.createElement('p');note.setAttribute('role','status');note.textContent=message;
-   const close=document.createElement('button');close.type='button';close.textContent='关闭任务提示';close.onclick=()=>{host.hidden=true;};
-   body.replaceChildren(note,close);
+  finish(){
+   // 完成消息走页内状态区，悬浮任务面板让出时间线。只在焦点还在面板内时恢复到当前工作页。
+   if(host.contains(document.activeElement))document.querySelector('#nav [aria-current=page]')?.focus();
+   delete host.dataset.running;host.hidden=true;body.replaceChildren();
   },
   error(message){
    expand(true);switcher.hidden=true;delete host.dataset.running;
@@ -1395,7 +1394,7 @@ async function working(title,fn,onError,{background=false}={}){
  const dock=background?taskDock():null;
  if(dock){activeTaskMeter=runMeter(dock.body);taskStep('正在准备'+title+'…');updateDirectorActions();}
  else startProgress(title,'正在准备'+title+'…');
- try{const result=await fn(dock?.body||$('dlgBody'));if(dock)dock.finish(result||'排演已完成。');else closeDialog();}
+ try{await fn(dock?.body||$('dlgBody'));if(dock)dock.finish();else closeDialog();}
  catch(e){
   if(dock)dock.error(e.message);
   else dialog('操作未完成','<p role="alert">'+esc(e.message)+'</p>');
@@ -1559,8 +1558,13 @@ function review(){
  renderProductionSummary();
  const list=$('reviewList'),filter=$('reviewFilter');
  if(!issues&&p.visualReview)issues=inspect(p,thumbStage);
- const empty=awaitingRehearsal();
- for(const id of ['check','clearance','visual','autoRepair','reviewExport']){$(id).disabled=empty;$(id).hidden=empty;}
+ const empty=awaitingRehearsal(),canRender=stage.hasWebGL;
+ for(const id of ['check','clearance','visual','autoRepair','reviewExport']){
+  const needsPicture=['visual','autoRepair','reviewExport'].includes(id),control=$(id);
+  control.hidden=empty;control.disabled=empty||(needsPicture&&!canRender);
+  if(needsPicture&&!canRender)control.title='当前浏览器不支持 WebGL，无法采样三维画面。';
+ }
+ $('reviewWebGL').hidden=empty||canRender;
  $('reviewScript').hidden=!empty;
  filter.hidden=empty||!issues;list.replaceChildren();
  if(empty){$('reviewSummary').textContent='还没有可审的镜头，先输入剧本并排演。';return;}
@@ -2043,8 +2047,8 @@ function wire(){
    }else{loadProject(fresh,'生成时');await saveNow();}
    rehearsalIssue=null;if(!persistent||page==='script')showPage('script');else{void partialDesk?.enter(true);redraw();}
    const pending=fresh.shots.flatMap(v=>v.dialogue||[]).filter(l=>l.voicePending);
-   const message='已保存 '+fresh.shots.length+' 个排演镜头。'+(pending.length?pending.length+' 句对白待配。'+pending[0].voicePending:stage.hasWebGL?'点「排镜头」查看画面。':'当前浏览器不支持 WebGL，镜头数据已可编辑。');
-   status(message);return message;
+   const message='已保存 '+fresh.shots.length+' 个排演镜头。'+(pending.length?pending.length+' 句对白待配。'+pending[0].voicePending:stage.hasWebGL?(page==='stage'?'':'点「排镜头」查看画面。'):'当前浏览器不支持 WebGL，镜头数据已可编辑。');
+   status(message);
   },(e,host)=>{
    if(e.rehearsalDownload){
     const save=document.createElement('button');save.type='button';save.textContent='下载本次排演';

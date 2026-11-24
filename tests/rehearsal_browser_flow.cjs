@@ -195,7 +195,7 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     await until("document.querySelector('#taskTime')?.innerText.includes('重新确认保存')");
     await shot('03b-恢复丢失的保存回执');
     await waitFor(async()=>{const p=await readProject();return p.shots.length===2&&p.shots.every(s=>s.frames===72);},'保存两镜各72帧',15000);
-    await until("document.querySelector('#rehearsalDockBody')?.innerText.includes('已保存')");
+    await until("document.querySelector('#rehearsalDock').hidden && document.querySelector('#status').textContent.includes('已保存')");
     assert.equal(await apiCount(),0);
     const commits=await query('window.qaCommits');assert.equal(commits.length,2);
     assert(commits[0].job&&Number.isInteger(commits[0].revision));assert.deepEqual(commits[0],commits[1]);
@@ -208,6 +208,9 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     await until("document.querySelector('#planSheet details.taskTiming summary')?.textContent==='上次排演耗时'");
     pass('网页重开后，已保存的导演单可回看上次排演耗时。');
     await click('#nav button[data-page=stage]');await until("document.querySelector('#play')?.offsetHeight>0");
+    await click('#rail .clip[aria-label="S002 转向窗外"]');
+    await until("stagecut.current===1",'排演成功后可以直接点击第二镜');
+    await click('#previous');
     await click('#play');await until("document.querySelector('#time').textContent.startsWith('00:01')");
     await shot('04-排演后播放');
     assert.equal(provider.requests.length,8);

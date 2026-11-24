@@ -96,6 +96,7 @@ async function startBrowser(executable, profileName='browser') {
   const profile=path.join(temporary,profileName);
   const child=launch(executable,['--headless','--no-first-run','--disable-background-networking',
     '--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader',
+    ...(process.argv.includes('--no-webgl-flow')?['--disable-webgl']:[]),
     '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank']);
   const port=await waitFor(async()=>{
     try {return (await fsp.readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];}
@@ -155,7 +156,9 @@ async function run(){
   const executable=findChrome();
   temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
   const origin=await startService();
-  if(process.argv.includes('--internal-team-flow'))return require('./internal_team_browser_flow.cjs')({origin,browser:await startBrowser(executable),errors});
+  const noWebGL=process.argv.includes('--no-webgl-flow');
+  if(noWebGL||process.argv.includes('--internal-team-flow'))
+    return require('./internal_team_browser_flow.cjs')({origin,browser:await startBrowser(executable),errors,noWebGL});
   if(process.argv.includes('--settings-voice-flow'))return require('./settings_voice_flow.cjs')({origin,browser:await startBrowser(executable),waitFor});
   if(process.argv.includes('--partial-preview-copy')){
     return require('./partial_preview_flow.cjs').checkCopy({origin,temporary,openBrowser:profile=>startBrowser(executable,profile),errors});
