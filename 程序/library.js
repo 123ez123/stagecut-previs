@@ -75,6 +75,14 @@ export async function openLibrary(api,openSettings){
  const dismiss=document.getElementById('dismiss');dismiss.onclick=()=>dlg.close();
  dlg.setAttribute('aria-labelledby','dlgTitle');
  dlg.addEventListener('cancel',e=>{if(dlg.dataset.saving)e.preventDefault();});
+ home.addEventListener('keydown',e=>{
+  const menu=e.target.closest('.projectTile details[open],.episodeRow details[open]');
+  if(e.key==='Escape'&&menu){e.preventDefault();menu.open=false;menu.querySelector('summary').focus();}
+ });
+ document.addEventListener('click',e=>{
+  for(const menu of home.querySelectorAll('.projectTile details[open],.episodeRow details[open]'))
+   if(!menu.contains(e.target))menu.open=false;
+ });
  function saving(active){if(active)dlg.dataset.saving='1';else delete dlg.dataset.saving;dismiss.disabled=active;}
  let selected=projectId,trash=params.get('trash')==='1',query=params.get('q')||'',filter=colors.includes(params.get('color'))?params.get('color'):'',list=localStorage.getItem('stagecut-library-view')==='list',items=[],legacy=[];
  const notice=element('p','','libNotice');notice.setAttribute('role','status');
@@ -106,7 +114,7 @@ export async function openLibrary(api,openSettings){
   });
  }
  function inputName(title,initial,commit){
-  modal(title,box=>{const form=element('form'),input=element('input'),error=element('p');
+  modal(title,box=>{const form=element('form',undefined,'libNameForm'),input=element('input'),error=element('p');
    input.value=initial;input.required=true;input.name='name';input.autocomplete='off';error.setAttribute('role','alert');input.oninput=()=>input.setCustomValidity('');input.maxLength=160;input.setAttribute('aria-label',title);
    const submit=element('button','保存','lime');form.append(input,error,submit);box.append(form);
    form.onsubmit=async e=>{
@@ -141,13 +149,19 @@ export async function openLibrary(api,openSettings){
   const menu=element('details'),sum=element('summary','•••');sum.title='项目操作';sum.setAttribute('aria-label',m.name+'的操作');menu.append(sum);
   const actions=element('div',undefined,'tileMenu');menu.append(actions);card.append(menu);
   if(trash){actions.append(action('恢复',async()=>{try{await mutate('trash',m,{value:false});notice.textContent='已恢复「'+m.name+'」';document.getElementById('libraryHeading').focus();}catch(e){report(e);}}));}
-  else{actions.append(action('重命名',()=>inputName('项目名称',m.name,name=>mutate('rename',m,{name}))),action('复制',()=>inputName('副本名称',m.name+' 副本',name=>mutate('duplicate',m,{name}))),palette(m.color,c=>mutate('color',m,{color:c}).catch(report)),action('移入回收站',()=>confirmTrash(m.name,()=>mutate('trash',m,{value:true}))));}
+  else{
+   const tags=element('div',undefined,'projectMenuTags');
+   tags.append(element('small','颜色标签'),palette(m.color,c=>mutate('color',m,{color:c}).catch(report)));
+   const remove=action('移入回收站',()=>confirmTrash(m.name,()=>mutate('trash',m,{value:true})));
+   remove.className='projectMenuRemove';
+   actions.append(action('重命名',()=>inputName('项目名称',m.name,name=>mutate('rename',m,{name}))),action('复制',()=>inputName('副本名称',m.name+' 副本',name=>mutate('duplicate',m,{name}))),tags,remove);
+  }
   return card;
  }
  async function importData(m,data){
   if(data?.format!=='stagecut/1')throw Error('请选择工作台导出的工程 JSON');
   let cover='';
-  if(!m.cover && data.shots?.length){
+  if(data.shots?.length){
    let preview;
    try{
     preview=new Stage(document.createElement('div'),{offscreen:true});preview.resize(320,180);
@@ -167,27 +181,45 @@ export async function openLibrary(api,openSettings){
   const bar=element('div',undefined,'libBar');home.append(bar);
   const heading=element('h1',m?m.name:trash?'回收站':'项目库');heading.id='libraryHeading';heading.tabIndex=-1;
   home.dataset.view=m?'folder':trash?'trash':'projects';
-  if(m){bar.append(action('‹',()=>enter(null),'返回项目库'),heading,action('＋ 新建作品',()=>inputName('作品名称','',async name=>{
+  if(m){const newEpisode=()=>inputName('作品名称','',async name=>{
    // 不二次刷新列表：写入成功后的刷新失败不能被误认为“作品还没创建”。
    const result=await api('library',{op:'episode',project:m.id,version:m.version,name});
    const prior=new Set(m.episodes.map(e=>e.id)),episode=result.episodes.find(e=>!prior.has(e.id));
    if(!episode){await refresh();report('作品已创建。请选择作品继续。');return;}
    location.assign('/?'+new URLSearchParams({project:m.id,episode:episode.id,page:'script',fresh:'1'}));
-  })));
+  });
+   bar.append(action('‹',()=>enter(null),'返回项目库'),heading,action('＋ 新建作品',newEpisode));
    const file=element('input');file.setAttribute('aria-label','导入作品工程');file.type='file';file.accept='.json';file.hidden=true;file.onchange=async()=>{try{await importData(m,JSON.parse(await file.files[0].text()));}catch(e){report(e);}};
    bar.append(action('导入工程',()=>file.click()),file);
    if(legacy.length)bar.append(action('旧版存档',()=>modal('导入旧版存档',box=>legacy.forEach(name=>box.append(action(name,async()=>{try{await importData(m,await api('library',{op:'legacy',name}));dlg.close();}catch(e){report(e);}}))))));
    const doc=action('项目设定',()=>rules(m));doc.className='projectBible';doc.innerHTML='<span aria-hidden="true">▤</span><b>项目设定</b><small>世界观 · 人物 · 表演与摄影</small>';
    const grid=element('div',undefined,'episodeList');home.append(doc,grid);
-   if(!m.episodes.some(e=>!e.trash))grid.append(element('p','尚未添加作品','libEmpty'));
+   const viewKey='stagecut-episode-view-'+m.id,sizeKey='stagecut-episode-size-'+m.id;
+   const size=element('input');size.type='range';size.min='150';size.max='340';size.step='10';size.className='episodeSize';
+   size.value=localStorage.getItem(sizeKey)||'220';size.setAttribute('aria-label','作品缩略图大小');size.title='作品缩略图大小';
+   let thumb=localStorage.getItem(viewKey)==='grid';
+   function applyView(){
+    grid.classList.toggle('episodeGrid',thumb);size.hidden=!thumb;
+    grid.style.setProperty('--episode-width',size.value+'px');
+    toggle.textContent=thumb?'列表':'缩略图';
+    toggle.setAttribute('aria-pressed',String(thumb));
+   }
+   const toggle=action('缩略图',()=>{thumb=!thumb;localStorage.setItem(viewKey,thumb?'grid':'list');applyView();},'作品缩略图视图');
+   size.oninput=()=>{grid.style.setProperty('--episode-width',size.value+'px');localStorage.setItem(sizeKey,size.value);};
+   bar.append(toggle,size);applyView();
    for(const [i,ep] of m.episodes.filter(e=>!e.trash).entries()){
     const row=element('div',undefined,'episodeRow'),a=element('a');a.href='/?project='+m.id+'&episode='+ep.id;
     a.innerHTML='<small>'+String(i+1).padStart(2,'0')+'</small><b>'+safe(ep.name)+'</b><span>打开 ›</span>';
+    const art=element('div',undefined,'tileArt episodeArt');
+    if(ep.cover){const img=element('img');img.width=320;img.height=180;img.loading='lazy';img.alt='';img.src=ep.cover;art.append(img);}
+    else art.textContent=String(i+1).padStart(2,'0');
+    a.prepend(art);
     const menu=element('details'),summary=element('summary','•••'),options=element('div',undefined,'tileMenu');summary.title='作品操作';summary.setAttribute('aria-label',ep.name+'的操作');
     const editEpisode=(op,extra)=>mutate(op,m,{episode:ep.id,...extra});
     options.append(action('重命名',()=>inputName('作品名称',ep.name,name=>editEpisode('renameEpisode',{name}))),action('复制',()=>inputName('副本名称',ep.name+' 副本',name=>editEpisode('copyEpisode',{name}))),action('移入回收站',()=>confirmTrash(ep.name,()=>editEpisode('trashEpisode',{value:true}))));
     menu.append(summary,options);row.append(a,menu);grid.append(row);
    }
+   const addEpisode=action('＋',newEpisode,'添加作品');addEpisode.className='libraryAdd episodeAdd';grid.append(addEpisode);
    if(m.episodes.some(e=>e.trash)){
     const bin=element('details'),summary=element('summary','已移除作品');bin.append(summary);
     for(const ep of m.episodes.filter(e=>e.trash))bin.append(action('恢复 · '+ep.name,()=>mutate('trashEpisode',m,{episode:ep.id,value:false}).catch(report)));
@@ -198,24 +230,21 @@ export async function openLibrary(api,openSettings){
   bar.append(heading);
   const input=element('input');input.type='search';input.name='q';input.autocomplete='off';input.placeholder='搜索项目…';input.value=query;input.setAttribute('aria-label','搜索项目');
   const grid=element('div'),empty=element('p','','libEmpty');empty.setAttribute('role','status');
+  const newProject=()=>inputName('新建项目','',async name=>{const created=await mutate('create',null,{name});enter(created.id);});
   const clearFilter=action('清除筛选',()=>{query=filter='';reflectFilter();render();home.querySelector('input[type=search]')?.focus();});
   clearFilter.className='clearProjectFilters';
   function draw(){
    grid.className='projectGrid'+(list?' listView':'');
    const rows=items.filter(m=>m.trash===trash&&m.name.toLowerCase().includes(query.trim().toLowerCase())&&(!filter||m.color===filter));
    grid.replaceChildren(...rows.map(tile));empty.hidden=rows.length>0||(!items.length&&!trash);
+   if(!trash&&!list){const add=action('＋',newProject,'添加项目');add.className='libraryAdd projectAdd createTile';grid.append(add);}
    empty.textContent=rows.length?'':query||filter?'没有匹配的项目':trash?'回收站为空':'还没有项目';
    if(!rows.length&&(query||filter))empty.append(clearFilter);
   }
   input.oninput=()=>{query=input.value;reflectFilter();draw();};
-  if(!items.length&&!trash){
-   const create=action('＋ 新建项目',()=>inputName('新建项目','',async name=>{const created=await mutate('create',null,{name});enter(created.id);}));create.className='createTile';
-   home.append(create);
-   if(!legacy.length)return;
-   // 有旧版自动存档时仍保留导入入口，避免首次升级后误以为原稿丢失。
-  }
+  if(!items.length&&!trash)list=false;
   if(items.length||trash)bar.append(input,action(list?'▦':'☰',()=>{list=!list;localStorage.setItem('stagecut-library-view',list?'list':'grid');render();home.querySelector('[aria-label=切换项目视图]')?.focus();},'切换项目视图'),action(trash?'项目库':'回收站',()=>{trash=!trash;query=filter='';reflectFilter();render();document.getElementById('libraryHeading').focus();}));
-  if(!trash&&items.length)bar.append(action('＋ 新建项目',()=>inputName('新建项目','',async name=>{const created=await mutate('create',null,{name});enter(created.id);})));
+  if(!trash)bar.append(action('＋ 新建项目',newProject));
   if(!trash&&legacy.length)bar.append(action('导入旧版存档',()=>modal('导入旧版存档',box=>{
    for(const name of legacy)box.append(action(name.replace(/\.json$/,''),async()=>{
     try{const data=await api('library',{op:'legacy',name});const project=await mutate('create',null,{name:data.title.split(' · ')[0]||data.title});await importData(project,data);dlg.close();}catch(e){report(e);}

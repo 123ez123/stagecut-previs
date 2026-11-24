@@ -67,3 +67,15 @@
 .mixToolbar:has(#foldVoices[aria-expanded=false]) :is(#newMixTrack,#audioSnap,.laneHeight){display:none}
 .singleShotHome :is(#nav [data-page],.historyTools,#projectMenu,#export),
 .singleShotEditor :is(#nav [data-page="script"],#nav [data-page="review"],.railTools,.between,#open,#examples){display:none!important}
+.cleanPreview .monitor>.strip,.cleanPreview .monitor>.transport{display:none!important}
+#stagePage.cleanPreview .monitor{grid-template-rows:minmax(0,1fr)}
+.transport #mute{color:var(--ink);padding-inline:7px}
+.transport #mute[aria-pressed=true]{color:var(--muted);opacity:.58}
+.monitor #expandPreview{display:inline-grid;place-items:center;padding-inline:6px}
+#inspector .inspectorSlider{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:6px;min-width:0}
+#inspector .inspectorSlider input{width:100%;min-width:0;margin:0;padding:0}
+#inspector .inspectorSlider output{min-width:3ch;text-align:right;font-variant-numeric:tabular-nums}
+#inspector .inspectorSlider button{grid-column:2;font-size:11px;padding:1px 4px}
+#inspector :is(.duo,.trip):has(.inspectorSlider){grid-template-columns:minmax(0,1fr)}
+#inspector input[hidden]{display:none!important}
+#inspector .rangeField output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}

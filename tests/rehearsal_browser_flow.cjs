@@ -238,9 +238,18 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     const exportGeometry=await query(`(()=>{const b=document.querySelector('#dlgBody progress'),t=document.querySelector('#dlgBody [role=status],#exportInfo');return {above:t.getBoundingClientRect().bottom<=b.getBoundingClientRect().top+1,text:t.textContent,frame:b.value};})()`);
     assert(exportGeometry.above&&exportGeometry.text.trim()&&exportGeometry.frame>=1);
     await shot('06-按帧导出');
-    await waitFor(()=>query("document.querySelector('#taskTime')?.textContent.includes('合成预览视频')"),'渲染结束后显示实际封装阶段',90000);
-    await geometry();assert.equal((await metric())[0],null,'编码完成前不能显示100%');
-    assert((await query("document.querySelector('#taskDetail').textContent")).includes('144 帧'));
+    const envelope=await waitFor(()=>query(`(()=>{const title=document.querySelector('#taskTime')?.textContent;
+      if(title?.includes('合成预览视频')){
+        const time=document.querySelector('#taskTime'),bar=document.querySelector('#taskProgress');
+        return {indeterminate:!bar.hasAttribute('value'),textAbove:time.getBoundingClientRect().bottom<=bar.getBoundingClientRect().top+1,
+          detail:document.querySelector('#taskDetail').textContent};
+      }
+      return document.querySelector('#dlgTitle').textContent==='参考包已导出'?{done:true}:null;
+    })()`),'渲染结束后显示封装或已完成',90000);
+    if(!envelope.done){
+      assert(envelope.indeterminate&&envelope.textAbove,'编码完成前应显示状态，避免显示虚假的100%');
+      assert(envelope.detail.includes('144 帧'));
+    }
     await waitFor(()=>query("document.querySelector('#dlgTitle').textContent==='参考包已导出'"),'完成可用参考包',120000);
     const folders=await fs.readdir(path.join(temporary,'export'),{withFileTypes:true});
     const folder=folders.find(f=>f.isDirectory()&&!f.name.startsWith('.'));
@@ -252,7 +261,7 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     assert.equal(media.streams[0].r_frame_rate,'24/1');
     assert.equal(Number(media.streams[0].duration),6);
     assert((await fs.readFile(path.join(pack,'时间线.xml'),'utf8')).includes('<duration>144</duration>'));
-    pass('从工作台导出两镜，实际帧数推进，封装阶段切换为等待状态。ffprobe核实成片6秒、24fps、144帧，剪辑XML为144帧。');
+    pass('从工作台导出两镜，实际帧数推进。'+(envelope.done?'封装在本次页面轮询间隔内完成。':'封装阶段切换为等待状态。')+'ffprobe核实成片6秒、24fps、144帧，剪辑XML为144帧。');
     assert.deepEqual(errors,[]);
   } catch(error){
     if(browser){

@@ -36,6 +36,13 @@ def cards_in(prompt):
     return json.JSONDecoder().raw_decode(text)[0]
 
 class BoundedRehearsalTests(unittest.TestCase):
+    def test_descriptions_of_moving_objects_use_the_same_directory_name(self):
+        names=['备用电池摆渡车','物资摆渡车']
+        labels=['载有备用电池的摆渡车','物资摆渡车','载有工具的摆渡车','装电池的箱车']
+        plan={'motions':[{'object':label} for label in labels]}
+        planner.normalize_motion_names(plan,names)
+        self.assertEqual([r['object'] for r in plan['motions']],[names[0],*labels[1:]])
+
     def test_timeout_keeps_valid_child_and_rechecks_full_parent(self):
         directory=TemporaryDirectory();self.addCleanup(directory.cleanup)
         events=[];calls=[];broken=True
@@ -83,9 +90,10 @@ class BoundedRehearsalTests(unittest.TestCase):
         cards=fixture()['cards']
         full=[shot(c) for c in cards]
         compact=[{k:v for k,v in sh.items() if k not in planner.CARD_OWNED_FIELDS} for sh in full]
-        self.assertEqual(sum(map(len,full))-sum(map(len,compact)),36)
+        self.assertEqual(sum(map(len,full))-sum(map(len,compact)),40)
         frames=[]
-        for rows in (full,compact):
+        previous=[dict(sh,scene='站台') for sh in compact]
+        for rows in (full,compact,previous):
             def chat(config,prompt,schema,images,timeout):
                 self.assertEqual(schema,planner.REHEARSAL_SCHEMA)
                 self.assertIn('按 directorId 填回',prompt)
@@ -95,13 +103,31 @@ class BoundedRehearsalTests(unittest.TestCase):
                 frames.append(planner.split_ai(SOURCE,approved=fixture()))
                 self.assertEqual(model.call_count,1)
         self.assertEqual(frames[0],frames[1])
+        self.assertEqual(frames[1],frames[2])
         required=set(planner.SHOT['properties'])-set(planner.REHEARSAL_SHOT['properties'])
-        self.assertEqual(required,{'beat','alsoCovers','source','intent','entry','exit','cut','seconds','viewChoice'})
+        self.assertEqual(required,{'scene','beat','alsoCovers','source','intent','entry','exit','cut','seconds','viewChoice'})
         for missing in ('startCamera','endCamera','actions','perspective','performance','dialogue','directorId'):
             for sh in (full[0],compact[0]):
                 reply=dict(title='等灯',roles=[],shots=[{k:v for k,v in sh.items() if k!=missing}])
                 with self.subTest(field=missing,legacy='source' in sh),self.assertRaises(ValueError):
                     planner.validate_rehearsal_reply(reply)
+
+    def test_both_batches_use_the_exact_location_locked_to_each_card(self):
+        outline=fixture(2)
+        outline['beats']=[dict(outline['beats'][0],scene=place) for place in ('第1场　站台','第2场　装卸区')]
+        outline['cards'][1]['beat']=2
+        def chat(config,prompt,schema,images,timeout):
+            cards=cards_in(prompt)
+            # 旧回答里普通空格和全角空格混用。新版回答完全不用重打场名。
+            shots=[dict(shot(card),scene='第1场 站台') if card['beat']==1 else shot(card) for card in cards]
+            if cards[0]['beat']==2:
+                shots=[{k:v for k,v in row.items() if k not in planner.CARD_OWNED_FIELDS} for row in shots]
+            return json.dumps(dict(title='交接',roles=[dict(name='阿宁',height=1.7,floating=False,lift=0,rule='')],shots=shots))
+        with patch.object(planner.ai,'active',return_value=CONFIG),patch.object(planner.ai,'chat',side_effect=chat) as model:
+            project=planner.split_ai(SOURCE,approved=outline)
+            self.assertEqual(model.call_count,2)
+        self.assertEqual([s['name'] for s in project['sets']],['第1场　站台','第2场　装卸区'])
+        self.assertEqual([s['scene'] for s in project['shots']],['set1','set2'])
 
     def test_retry_prompt_uses_only_the_last_reply_and_masks_cause(self):
         events=[];prompts=[]

@@ -37,3 +37,25 @@ body.inLibrary main.library{width:min(1376px,100%);padding:0 clamp(18px,4vw,58px
 .library .episodeList{grid-template-columns:minmax(0,1fr)}.library .episodeRow{min-width:0}
 
 #libraryHome .clearProjectFilters,.libEmpty .clearProjectFilters{margin-inline-start:10px;color:var(--ink);font-size:12px}
+
+.library .tileMenu{width:min(232px,calc(100vw - 30px));padding:7px;border-radius:12px;box-shadow:0 10px 28px #0006}
+.library .tileMenu>button{min-height:35px;padding:7px 10px}
+.library .projectTile details[open],.library .episodeRow details[open]{z-index:6}
+.library .projectMenuTags{padding:7px 8px 5px;border-top:1px solid var(--border);margin-top:4px}
+.library .projectMenuTags small{color:var(--muted);font-size:11px}
+.library .tileMenu .libPalette{justify-content:space-between;flex-wrap:wrap;gap:2px;margin-top:4px}
+.library .tileMenu .libPalette button{min-width:28px;min-height:28px}
+.library .projectMenuRemove{border-top:1px solid var(--border);margin-top:4px}
+.library .projectTile:nth-child(odd) .tileMenu{max-width:calc(100vw - 38px)}
+.libNameForm{display:grid;gap:12px}.libNameForm input{margin:0}.libNameForm p:empty{display:none}.libNameForm button{justify-self:end}
+.library .libraryAdd{display:grid;place-items:center;min-height:54px;width:100%;border:1px dashed var(--border);border-radius:9px;background:transparent;color:var(--muted);font-size:26px;line-height:1}
+.library .libraryAdd:hover,.library .libraryAdd:focus-visible{border-color:var(--lime);background:var(--surface);color:var(--lime)}
+.library .projectAdd,.library .episodeGrid .episodeAdd{height:auto;aspect-ratio:16/9;align-self:start}
+.library .episodeSize{width:100px;margin:0;accent-color:var(--lime)}
+.library .episodeRow .episodeArt{display:none}
+.library .episodeGrid{grid-template-columns:repeat(auto-fill,min(100%,var(--episode-width,220px)));gap:14px}
+.library .episodeGrid .episodeRow>a{display:grid;padding:0;border:0;gap:8px}
+.library .episodeGrid .episodeArt{display:grid;font-size:24px;color:var(--muted)}
+.library .episodeGrid .episodeRow>a :is(small,span){display:none}
+.library .episodeGrid .episodeRow>a>b{padding:0 3px 4px}
+@media(max-width:660px){.library .projectGrid:not(.listView) .projectTile:nth-child(odd) .tileMenu{left:0;right:auto}}

@@ -6,6 +6,7 @@ import {applyTracking,cameraRoll} from './camera-kits.js';
 import {buildSilhouette,silhouetteBounds} from './silhouettes.js';
 import {pickSceneTarget} from './framing-target.js';
 import {sceneBlocks} from './closeup-props.js';
+import {createCrowd} from './crowd.js';
 import {stageSection,stageActor} from './reaction.js';
 import {cameraEye,cameraProgress} from './camera-path.js';
 import * as T from 'three';
@@ -23,6 +24,24 @@ const materialCache=new Map(),geometryCache=new Map();
 function mat(color){if(!materialCache.has(color))materialCache.set(color,new T.MeshStandardMaterial({color,roughness:.84}));return materialCache.get(color);}
 function shape(key,create){if(!geometryCache.has(key))geometryCache.set(key,create());return geometryCache.get(key);}
 const sphere=shape('sphere',()=>new T.SphereGeometry(1,24,16)),cube=shape('cube',()=>new T.BoxGeometry(1,1,1)),rod=shape('rod',()=>new T.CylinderGeometry(1,1,1,14));
+function bowGeometry(){
+ const outline=new T.Shape();
+ outline.moveTo(-.46,-.5);outline.lineTo(.46,-.5);outline.lineTo(.5,.14);
+ outline.lineTo(.27,.42);outline.lineTo(0,.5);outline.lineTo(-.27,.42);outline.lineTo(-.5,.14);outline.closePath();
+ // 2D 轮廓先转到地面，再把挤出的高度移到原点两侧。
+ return new T.ExtrudeGeometry(outline,{depth:1,bevelEnabled:false}).translate(0,0,-.5).rotateX(Math.PI/2);
+}
+function whitebox(parent,item,color){
+ const dimensions=[item.w,item.h,item.d];
+ for(const part of item.whitebox){
+  const coords=part.center.map((value,i)=>value*dimensions[i]);
+  const size=part.size.map((value,i)=>value*dimensions[i]);
+  if(part.shape==='椭球')ball(parent,color,...coords,...size.map(v=>v/2));
+  else if(part.shape==='圆柱')mesh(parent,rod,color,...coords,size[0]/2,size[1],size[2]/2);
+  else if(part.shape==='船艏')mesh(parent,shape('whitebox-bow',bowGeometry),color,...coords,...size);
+  else box(parent,color,...coords,...size);
+ }
+}
 function mesh(parent,geom,col,x,y,z,sx,sy,sz){const n=new T.Mesh(geom,mat(col));n.position.set(x,y,z);n.scale.set(sx,sy,sz);n.castShadow=true;n.receiveShadow=true;parent.add(n);return n;}
 function ball(p,c,x,y,z,a,b=a,d=a){return mesh(p,sphere,c,x,y,z,a,b,d);}
 function box(p,c,x,y,z,a,b,d){return mesh(p,cube,c,x,y,z,a,b,d);}
@@ -166,7 +185,9 @@ function architecture(set,route){
    base.userData.fixture=item.id;base.userData.label=item.name;
    const w=item.w,h=item.h,d=item.d,c=/^#[a-f0-9]{6}$/i.test(item.color||'')?item.color:'#98a59d';
    const solid=group(base),broken=group(base);broken.visible=false;base.userData.parts={solid,broken};
-   if(isSignalFixture(item)){
+   if(item.whitebox?.length){
+     whitebox(solid,item,c);
+   }else if(isSignalFixture(item)){
     // 双面信号头从赛道两侧都可辨认。暗灯保留形状，亮灯独立于场景曝光。
     const wide=w>h*1.3,headW=wide?w:Math.min(w,h*.78),headH=wide?h:Math.min(h,Math.max(headW*1.6,h*.38));
     const bodyY=h-headH/2,r=Math.min(wide?headW*.20:headW*.35,wide?headH*.36:headH*.18);
@@ -382,12 +403,14 @@ export class Stage{
  prepare(p,shot){
   const base=p.sets.find(v=>v.id===shot.scene),blocks=sceneBlocks(base,shot);
   const set=shot.closeupProps?.length?{...base,blocks}:base;
-  const route=raceCourse(p,base);const signature=(route?.signature||'')+'|'+set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor])+'|'+set.kind+'|'+JSON.stringify(blocks)+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
+  const route=raceCourse(p,base);const signature=(route?.signature||'')+'|'+set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor,set.crowds])+'|'+set.kind+'|'+JSON.stringify(blocks)+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
   if(signature!==this.sceneSignature){
     this.world.background.set(set.sky||'#adb7ac');
     const ambient=this.world.getObjectByProperty('type','HemisphereLight'),sun=this.world.getObjectByProperty('type','DirectionalLight');
     ambient.color.set(set.sky?'#edf6ff':'#fff1da');ambient.groundColor.set(set.sky?'#778eaa':'#94969c');sun.color.set(set.sky?'#ffefdb':'#ffdfa5');this.world.fog.color.set(set.sky||'#b6bcae');this.world.fog.density=route?.002:set.sky?.015:set.road?.002:.026;this.sceneSignature=signature;const serial=++this.serial;if(this.set){disposeRaceCourse(this.set);this.world.remove(this.set);}
+    this.crowd?.mesh.dispose();
     this.set=architecture(set,route);this.world.add(this.set);
+    this.crowd=createCrowd(this.set,set.crowds);
     this.coast=set.coast?buildCoast(this.set,set.coast):null;
     if(this.coast){this.world.fog.density=.0048;this.cam.near=.06;}else this.cam.near=route?.08:.012;
     this.sceneReady=Promise.all([...(this.set.userData.texturesReady||[]),...(set.assets||[]).map(async asset=>{
@@ -412,6 +435,11 @@ export class Stage{
  }
  at(p,shot,t,render=true){
   this.prepare(p,shot);t=clamp(t,0,1);
+  if(this.crowd){
+   let first=shot.crowdStartFrame??0;
+   if(shot.crowdStartFrame==null)for(const earlier of p.shots){if(earlier.id===shot.id)break;first+=earlier.frames;}
+   this.crowd.update((first+t*(shot.frames-1))/24);
+  }
   const timeline={p,shot,t};
   if(shot.takeWindows)({p,shot,t}=stageSection(p,shot,t,'scene'));
   for(const fixture of this.set.children){
@@ -753,5 +781,5 @@ export class Stage{
   }
   return new Promise((ok,fail)=>surface.toBlob(b=>b?ok(b):fail(Error('画面读取失败')),'image/jpeg',.91));
  }
- dispose(){this.suspendPreview();disposeRaceCourse(this.set);this.orbit?.dispose();this.r.dispose();this.r.forceContextLoss();this.r.domElement.remove();}
+ dispose(){this.suspendPreview();disposeRaceCourse(this.set);this.crowd?.mesh.dispose();this.orbit?.dispose();this.r.dispose();this.r.forceContextLoss();this.r.domElement.remove();}
 }

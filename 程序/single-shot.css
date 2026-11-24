@@ -31,18 +31,6 @@
 .singleShot .singleWork{
  display:flex;align-items:flex-start;gap:14px;margin-top:17px;padding:7px 3px;
 }
-.singleShot .singleBot{
- flex:0 0 32px;position:relative;margin:8px 2px 0;width:32px;height:23px;
- border:2px solid currentColor;border-radius:7px;color:var(--lime);
- animation:singleBotNod 1.45s ease-in-out 3;
-}
-.singleShot .singleBot:before,.singleShot .singleBot:after{
- content:"";position:absolute;top:7px;width:4px;height:4px;border-radius:50%;background:currentColor;
-}
-.singleShot .singleBot:before{left:6px}
-.singleShot .singleBot:after{right:6px}
-.singleShot .singleBot i{position:absolute;left:13px;top:-8px;width:2px;height:6px;background:currentColor}
-.singleShot .singleBot i:before{content:"";position:absolute;top:-2px;left:-1px;width:4px;height:4px;border-radius:50%;background:currentColor}
 .singleShot .singleMeter{min-width:0;flex:1}
 .singleShot .singleMeterTitle{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 .singleShot .singleMeterTitle strong{font-weight:550;overflow-wrap:anywhere}
@@ -51,8 +39,6 @@
 .singleShot .singleDetail,.singleShot .singleWait{margin:7px 0 0}
 .singleShot .singleError{margin:12px 3px;color:var(--warning);font-size:13px;overflow-wrap:anywhere}
 .singleShot :is(button,textarea):focus-visible{outline:2px solid var(--lime);outline-offset:2px}
-@keyframes singleBotNod{0%,100%{transform:translateY(0) rotate(0)}45%{transform:translateY(-2px) rotate(-5deg)}}
-@media(prefers-reduced-motion:reduce){.singleShot .singleBot{animation:none}}
 @media(max-width:480px){
  .singleShot{margin-top:25px}
  .singleShot .singleComposer{padding:10px}

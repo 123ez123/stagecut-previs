@@ -88,15 +88,18 @@ export function runMeter(root){
 }
 
 // 网络断开后保持原调用栈和任务号，恢复的是同一次轮询。按钮只唤醒下一次查询。
-export async function pollTask(get,job,label,meter,base={}){
+export async function pollTask(get,job,label,meter,base={},signal){
  let failures=0,seq;
  meter.startJob();meter.update(label,base,true);
  for(;;){
+  signal?.throwIfAborted();
   let state;
   try{
-   state=await get('task/'+encodeURIComponent(job)+(seq==null?'':'?since='+encodeURIComponent(seq)),undefined,AbortSignal.timeout(8000));
+   const timeout=AbortSignal.timeout(8000);
+   state=await get('task/'+encodeURIComponent(job)+(seq==null?'':'?since='+encodeURIComponent(seq)),undefined,signal?AbortSignal.any([timeout,signal]):timeout);
    if(!state||!['working','saving','done','error'].includes(state.state))throw Error('无法识别工作台回执');
   }catch{
+   signal?.throwIfAborted();
    failures++;
    await new Promise(resolve=>{
     const timer=setTimeout(resolve,Math.min(10000,failures*1000));
@@ -104,6 +107,7 @@ export async function pollTask(get,job,label,meter,base={}){
    });
    continue;
   }
+  signal?.throwIfAborted();
   failures=0;meter.signal(state.startedAt);
   if(state.timing)meter.timing?.(state.timing);
   if(state.state==='error'){

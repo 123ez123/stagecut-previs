@@ -15,6 +15,17 @@ def sheet_schema(obj,seq,enum,S,N):
     return obj(dict(cards=seq(obj(dict(beat=N,alsoCovers=seq(N),framing=enum(FRAMES),
         view=enum(['眼睛所见','依附人物','客观交代']),owner=S,seconds=N,previs=plan_schema(obj,seq,enum,S,N),**{k:S for k in NOTES})))))
 
+def normalize_motion_names(plan,cast):
+    if not plan:return
+    cast=set(cast)
+    for motion in plan.get('motions',[]):
+        name=motion['object']
+        if name in cast:continue
+        # 「载有备用电池的摆渡车」可指向目录里精确同名的「备用电池摆渡车」。
+        # 只展开这种明确的描述形式，保留同类车辆、未知物件和静态布景各自的名称。
+        candidate=re.sub(r'^(?:载有|装有|装着|载着)(.+?)的(?=\S)',r'\1',name.strip(),count=1)
+        if candidate in cast:motion['object']=candidate
+
 def check_cards(cards,beats,script,cast,ids,quota=None,*,settings="",require_plan=False):
     if not cards or quota and len(cards)!=quota:raise ValueError(f'导演单镜数不符，目标 {quota or "至少一镜"}')
     covered=set();previous=0
@@ -27,7 +38,9 @@ def check_cards(cards,beats,script,cast,ids,quota=None,*,settings="",require_pla
         if any(not isinstance(c.get(k),str) or not c[k].strip() for k in NOTES+('owner',)):raise ValueError('导演镜头卡缺少观看目的、信息差、站位、接点或方案取舍')
         c['source']=resolve_source(c['source'],script,f'导演卡 {c.get("id",len(covered))}')
         if not isfinite(c['seconds']) or not .25<=c['seconds']<=120:raise ValueError('镜长超出范围')
-        if require_plan or 'previs' in c:validate_plan(c.get('previs'),c['seconds'],script,settings)
+        if require_plan or 'previs' in c:
+            validate_plan(c.get('previs'),c['seconds'],script,settings)
+            normalize_motion_names(c['previs'],cast)
         if c['framing'] not in FRAMES or c['view'] not in ['眼睛所见','依附人物','客观交代']:raise ValueError('无效构图或观察视角')
         if (c['view']=='眼睛所见')!=(c['framing']=='POV'):raise ValueError('角色眼位和 POV 构图须一致')
         if c['view']=='眼睛所见' and c['owner'] not in cast:raise ValueError('眼位须属于已定义的角色')
@@ -52,6 +65,7 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_
         if group_event:group_event(**milestone,completedCards=len(cards))
         brief=dict(beats={n:outline['beats'][n-1] for n in subset},cast=cast,previous=cards[-2:],settings=settings)
         prompt=METHOD+DIRECTION+'\n现在只做第一阶段导演拆镜。给以下节拍逐镜写导演卡。每张只用一条连续原文 source；purpose 写此镜观看目的，knowledge 写角色和观众的信息差，blocking 写站位与视线，entry 写入镜动作，cut 写看得见的切点，carry 写接往下一镜的状态，alternative 写备选及放弃原因（普通镜可写沿用的理由）。purpose 是导演的观看意图，不是新的剧情证据。可写“把注意力转向手表”，但原文只写看表时不能写成“确认了末班时间”；人物转向窗外不等于看见有人进站。任何解释如不能落实到可见原句，写“推测：”并留在导演判断，不写进原文、入镜动作或交接。framing 是构图类型；只有实际从人物眼睛看才选 POV。秒数参考台词或动作。每镜一个主 beat，alsoCovers 填其余覆盖序号。'
+        prompt+=' 运动表的 object 如果属于 cast，照抄目录中的名字以便拍摄和测速。'
         if any(word in script for word in ('追车','赛车','发车格','车队追','车辆追逐')):
             prompt+='对竞速段，先选观众此刻追哪辆车。切入车手主观前交代前车在画框哪边、两车距离怎样变；切出用同一个轮、标线或路桩接动作。给高速镜写出镜长内的米数、近处静止参照从何处掠过。允许整段做一个有充分变化的长镜；没有新动作、对白或信息的等候与滑行要给出保留理由。'
         if count:prompt+=f'本组共 {count} 镜。'

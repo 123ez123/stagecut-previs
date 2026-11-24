@@ -158,12 +158,14 @@ export function createPartialStage({api,projectId,episodeId,context,onScript,onR
    if(watch&&job&&state==='working'){
     const meta=await api('task/'+encodeURIComponent(job)+'?since=0',undefined,AbortSignal.timeout(8000));
     if(!stay(key))return;
+    if(job===context().savedJob){reset();display(false);return;}
     if(meta.state==='done'){if(!onComplete(job))wait(key);return;}
     const evidence=meta.progress||{},update=[meta.state,evidence.completed,evidence.phase,evidence.unit].join('|');
     if(update===progressKey){wait(key);return;}progressKey=update;
    }
    const reply=await api('rehearsal-preview',{project:projectId,episode:episodeId},AbortSignal.timeout(20000));
    if(!stay(key))return;
+   if(reply.job&&reply.job===context().savedJob){reset();display(false);return;}
    if(reply.state==='done'&&reply.job){if(!onComplete(reply.job))wait(key);return;}
    apply(reply);if(state==='working')wait(key);
   }catch(e){
@@ -178,6 +180,7 @@ export function createPartialStage({api,projectId,episodeId,context,onScript,onR
   if(!enable){display(false);return;}
   const ctx=context(),identity=ctx.identity;
   if(disposition!==identity){reset();preferred=false;disposition=identity;}
+  if(job&&job===ctx.savedJob){reset();preferred=false;}
   if(focusPreview)preferred=true;
   display(!!job&&(!editable()||preferred));
   if(!job&&!preview){

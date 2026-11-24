@@ -1,5 +1,8 @@
 import {isSignalTransfer} from './signal-transfer.js';
 import {closeupPresets,sceneBlocks} from './closeup-props.js';
+import {validWhitebox} from './whitebox.js';
+import {validCrowds} from './crowd.js';
+import {groundOverlaps} from './ground-overlap.js';
 import {detailFixture,fixtureReading,inspectHandProp} from './framing-target.js';
 import {defaultRampPercent} from './camera-path.js';
 import {reverseTravel,axisIntent} from './cut_axis.js';
@@ -29,6 +32,7 @@ export function inspect(p,stage){
  let previousSamples=[];
  for(let i=0;i<p.shots.length;i++){
    const s=p.shots[i],prev=p.shots[i-1],fixture=detailFixture(p,s),handDetail=inspectHandProp(s,p);let off=0,propEdge=0,propHidden=0,fixtureMiss=0,occlusion=0,positions=[];const required=new Map();
+   for(const warning of groundOverlaps(p,s))add(s,warning,'地面重叠');
    const last=s.frames-1,quarterFrames=new Set([0,.25,.5,.75,1].map(q=>Math.round(q*last))),samples=[];
    for(const f of continuityFrames(s,p.fps)){
      stage.at(p,s,f/Math.max(1,last),false);
@@ -76,17 +80,24 @@ export function validate(p){
  for(const r of p.roles)if(r.profile!==undefined&&!Object.hasOwn(catalog.profiles,r.profile))fail('未知的角色物理类型');
  for(const set of p.sets)for(const a of set.assets||[])if(!['image','glb'].includes(a.type)||typeof a.data!=='string'||!a.data.startsWith('data:')||![a.x,a.y,a.z,a.yaw,a.scale].every(number))fail('场景资产');
  const positive=v=>number(v)&&v>0;
+ const customBlock=b=>b.kind==='自定义白模'&&validWhitebox({name:b.name,size:[b.w,b.h,b.d],parts:b.whitebox});
  for(const r of p.roles)for(const k of ['walkMps','runMps','floatMps','accel','widthScale','depthScale'])if(r[k]!==undefined&&!positive(r[k]))fail('全局尺寸或速度');
  for(const item of p.propSizes||[])if(typeof item.id!=='string'||!positive(item.scale))fail('道具尺寸');
  for(const set of p.sets){
+   if(set.crowds!==undefined&&!validCrowds(set.crowds))fail('场景人群');
    for(const scale of Object.values(set.pieceScales||{}))if(!positive(scale))fail('场景块尺寸');
    for(const b of set.blocks||[])if(![b.x,b.y,b.z,b.yaw].every(number)||![b.w,b.h,b.d,b.scale].every(positive))fail('自建遮挡物');
+   for(const b of set.blocks||[])if((b.kind==='自定义白模'||b.whitebox!==undefined)&&!customBlock(b))fail('自定义白模');
  }
+ if(p.whiteboxPresets!==undefined&&(!Array.isArray(p.whiteboxPresets)||p.whiteboxPresets.length>30||p.whiteboxPresets.some(v=>!validWhitebox(v))))fail('白模预设');
  const ids=p.roles.map(r=>r.id),sets=p.sets.map(s=>s.id),vec=v=>Array.isArray(v)&&v.length===3&&v.every(number);
  for(const s of p.shots){
   if(!sets.includes(s.scene)||!Number.isInteger(s.frames)||s.frames<1||s.frames>14400||!Array.isArray(s.actions)||!s.actions.some(a=>a.actor===s.focus))fail('镜号 '+s.id);
+  if(s.crowdStartFrame!==undefined&&(!Number.isSafeInteger(s.crowdStartFrame)||s.crowdStartFrame<0))fail('人群起始帧 '+s.id);
   if(s.closeupProps!==undefined){
-   if(!Array.isArray(s.closeupProps)||s.closeupProps.some(b=>!b||typeof b.id!=='string'||!b.id||typeof b.name!=='string'||!Object.hasOwn(closeupPresets,b.kind)||
+   if(!Array.isArray(s.closeupProps)||s.closeupProps.some(b=>!b||typeof b.id!=='string'||!b.id||typeof b.name!=='string'||
+    !(Object.hasOwn(closeupPresets,b.kind)||Object.hasOwn(catalog.fixtures,b.kind)||customBlock(b))||
+    (b.whitebox!==undefined&&!customBlock(b))||
     ![b.x,b.y,b.z,b.yaw].every(number)||![b.w,b.h,b.d,b.scale].every(positive)))fail('本镜局部道具 '+s.id);
    const blocks=sceneBlocks(p.sets.find(v=>v.id===s.scene),s);
    if(new Set(blocks.map(b=>b.id)).size!==blocks.length)fail('本镜道具编号重复 '+s.id);

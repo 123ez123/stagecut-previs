@@ -127,3 +127,5 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
 .deliveryChecklist li button{grid-column:2;grid-row:1/3;min-height:36px}
 .deliveryChecklist .checkState-ok{color:var(--lime)}
 .deliveryChecklist .checkState-blocked{color:var(--warning)}
+.scriptComposeOnly :is(.scriptWorkflow,.teamReadiness,#directorSheetPane,#scriptNext,#split){display:none!important}
+.scriptComposeOnly .scriptgrid{grid-template-columns:minmax(0,720px);justify-content:center}

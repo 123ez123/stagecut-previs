@@ -129,14 +129,17 @@ async function startBrowser(executable, profileName='browser') {
   },label);
   async function click(selector){
     const literal=JSON.stringify(selector);
-    await until('!!document.querySelector('+literal+')','查找 '+selector);
-    const center=await evaluate(`(async()=>{const e=document.querySelector(${literal});e.scrollIntoView({block:'nearest',inline:'nearest'});
+    await until('!!document.querySelector('+literal+')?.getClientRects().length','查找可见控件 '+selector);
+    const center=await waitFor(()=>evaluate(`(async()=>{
+      document.querySelector(${literal})?.scrollIntoView({block:'nearest',inline:'nearest'});
       await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      // 时间线尺寸更新可能重建镜头卡。只点击当前已绘制且可命中的节点。
+      const e=document.querySelector(${literal});
+      if(!e)return null;
       const b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
       const hit=document.elementFromPoint(x,y);
-      if(!b.width||!b.height||!e.contains(hit))throw Error('控件被遮住：'+${literal}+
-        '，点击位置 '+Math.round(x)+','+Math.round(y)+'，实际命中 '+(hit?.closest('[id]')?.id||hit?.tagName||'窗口外'));
-      return {x,y};})()`);
+      return b.width&&b.height&&e.contains(hit)?{x,y}:null;
+    })()`),'控件可点击 '+selector);
     for(const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
       await send('Input.dispatchMouseEvent',{type,buttons,button:'left',clickCount:1,...center});
   }
@@ -158,6 +161,10 @@ async function run(){
   const origin=await startService();
   if(process.argv.includes('--single-shot-flow'))
     return require('./single_shot_browser_flow.cjs')({origin,program,browser:await startBrowser(executable),errors});
+  if(process.argv.includes('--scene-props-flow'))
+    return require('./scene_props_browser_flow.cjs')({origin,browser:await startBrowser(executable),errors});
+  if(process.argv.includes('--workbench-round'))
+    return require('./workbench_round_browser.cjs')({origin,browser:await startBrowser(executable),errors});
   const noWebGL=process.argv.includes('--no-webgl-flow');
   if(noWebGL||process.argv.includes('--internal-team-flow'))
     return require('./internal_team_browser_flow.cjs')({origin,browser:await startBrowser(executable),errors,noWebGL});
@@ -357,7 +364,7 @@ async function run(){
   await click('#loopShot');await click('#play');
   await until("Number(document.querySelector('#seek').value)>35 && document.querySelector('#soundMeter').style.getPropertyValue('--level')!=='0%'",'收起对白轨后仍播放声音');
   await until("Number(document.querySelector('#seek').value)<20 && stagecut.current===0",'选中镜头回到片头循环');
-  await click('#next');
+  await click('#rail .clip[data-i="1"]');
   await until("stagecut.current===1 && Number(document.querySelector('#seek').value)>60 && document.querySelector('#play').textContent==='Ⅱ'",'播放中换镜继续循环');
   await click('#loopShot');
   await until("stagecut.current>1",'关闭循环后继续顺序播放');
@@ -395,11 +402,13 @@ async function run(){
 
   await click('[data-tab="set"]');
   const fixture="stagecut.project.sets[0].blocks.at(-1)";
-  for(const kind of ['树','灌木','车','楼体']){
-    await click('#addBlock');
-    await evaluate(`document.querySelector('#blockType').value=${JSON.stringify(kind)}`);
+  await evaluate("(()=>{const scope=document.querySelector('#blockScope');scope.value='scene';scope.dispatchEvent(new Event('change'))})()");
+  for(const kind of ['椅子','墙','树','楼体']){
+    await evaluate(`(()=>{const type=document.querySelector('#blockType');type.value=${JSON.stringify(kind)};type.dispatchEvent(new Event('change'))})()`);
     await click('#placeBlock');assert.equal(await evaluate(fixture+'.kind'),kind);
   }
+  const placed=await evaluate("stagecut.project.sets[0].blocks.slice(-4).map(b=>[b.kind,b.x,b.z])");
+  assert.equal(new Set(placed.map(([,x,z])=>x+'|'+z)).size,placed.length);
   const originalX=await evaluate(fixture+'.x');
   await adjustSlider('block-xRange','ArrowRight');
   const movedX=await evaluate(fixture+'.x');
@@ -428,23 +437,36 @@ async function run(){
   console.log('通过：倾斜滑条只修改选中的关键帧，布景预设、滑条、数字输入、俯视选中和撤销均可用。');
 
   const sceneBlocksBefore=await evaluate('stagecut.project.sets[0].blocks');
-  await click('#addBlock');
   await evaluate("(()=>{const type=document.querySelector('#blockType');type.value='手和前臂';type.dispatchEvent(new Event('change'));})()");
-  assert.equal(await evaluate("document.querySelector('#placeBlock').textContent"),'添加到本镜');
+  assert.equal(await evaluate("document.querySelector('#placeBlock').textContent"),'确定添加');
+  assert.equal(await evaluate("document.querySelector('#blockScope').value"),'shot');
   await click('#placeBlock');
   const prop=await evaluate('stagecut.project.shots[0].closeupProps[0]');
   assert.equal(prop.kind,'手和前臂');
   assert.deepEqual(await evaluate('stagecut.project.sets[0].blocks'),sceneBlocksBefore);
   assert.equal(await evaluate("document.querySelector('#blockChoice').selectedOptions[0].textContent"),prop.name+' · 本镜');
-  await click('#next');
+  await click('#rail .clip[data-i="1"]');
   assert(await evaluate(`![...document.querySelector('#blockChoice').options].some(option=>option.value===${JSON.stringify(prop.id)})`));
-  await click('#previous');await click('#frameCloseup');
+  await click('#previous');
+  await evaluate(`(()=>{const target=document.querySelector('#blockChoice');target.value=${JSON.stringify(prop.id)};target.dispatchEvent(new Event('change'));})()`);
+  await click('#frameCloseup');
   const framed=await evaluate('stagecut.project.shots[0]');
   assert.equal(framed.fixtureFocus,prop.id);assert.deepEqual(framed.cameras[0],framed.cameras[1]);
   await click('#undo');await click('#undo');
   assert.deepEqual(await evaluate('stagecut.project.sets[0].blocks'),sceneBlocksBefore);
   assert.equal(await evaluate('stagecut.project.shots[0].closeupProps'),undefined);
   console.log('通过：手和前臂只出现在选中镜头，特写机位与撤销可用，同场布景未改变。');
+
+  await evaluate("(()=>{const scope=document.querySelector('#blockScope');scope.value='shot';scope.dispatchEvent(new Event('change'));const type=document.querySelector('#blockType');type.value='builtin:小型飞机';type.dispatchEvent(new Event('change'))})()");
+  await click('#placeBlock');
+  const aircraft=await evaluate('stagecut.project.shots[0].closeupProps[0]');
+  assert.equal(aircraft.kind,'自定义白模');assert.equal(aircraft.w,10.9);assert(aircraft.whitebox.length>=3);
+  await click('#saveWhitebox');
+  await until("Array.from(document.querySelector('#blockType').options).some(option=>option.value==='preset:0')");
+  await click('#locateBlock');assert.equal(await evaluate("document.querySelector('#mapCanvas').hidden"),false);
+  await click('#mapToggle');await click('#undo');await click('#undo');
+  assert.equal(await evaluate('stagecut.project.shots[0].closeupProps'),undefined);
+  console.log('通过：原位添加飞机白模、保存为自定义预设、俯视定位和撤销。');
 
   // 在两种排镜视图间往返，验证播放帧、真实插入位置、音轨显隐共用同一份状态。
   const original=await evaluate('stagecut.project.shots.map(s=>s.id)');

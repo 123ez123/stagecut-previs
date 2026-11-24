@@ -1,6 +1,7 @@
 import sheet from './single-shot.css';
 import {setProgress,taskDuration} from './task-progress.js';
 import {handleFlowShortcut} from './script-workflow.js';
+import {workRobotMarkup} from './work-robot.js';
 
 const guidance='描述场景、人物和动作，比如：操场边三个人等接力棒，镜头从跑道缓缓推近…';
 const voiceErrors={
@@ -31,7 +32,7 @@ export function createSingleShot({host,generate,onReady}){
    </div>
   </form>
   <section class="singleWork" aria-label="单镜头搭建进度" hidden>
-   <span class="singleBot" aria-hidden="true"><i></i></span>
+   ${workRobotMarkup()}
    <div class="singleMeter">
     <div class="singleMeterTitle"><strong id="singleStatus" role="status"></strong><span id="singlePercent" aria-hidden="true"></span></div>
     <progress aria-labelledby="singleStatus"></progress>
@@ -45,10 +46,11 @@ export function createSingleShot({host,generate,onReady}){
  const form=find('form'),brief=find('textarea'),mic=find('#singleMic'),start=find('#singleStart');
  const micNote=find('.singleMicNote'),work=find('.singleWork'),errorBox=find('.singleError');
  const phase=find('#singleStatus'),percent=find('#singlePercent'),progress=find('progress'),detail=find('.singleDetail'),wait=find('.singleWait');
+ const robot=find('.workRobot');
  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
  const voiceAvailable=Boolean(Recognition&&window.isSecureContext);
  const unavailable=window.isSecureContext?'当前浏览器未提供语音输入，可直接打字。':'语音输入需在本机或 HTTPS 页面使用，可直接打字。';
- let recognition=null,pending=false,version=0,disposed=false,generated=null,timer;
+ let recognition=null,pending=false,version=0,disposed=false,generated=null,timer,controller,began;
  brief.placeholder=guidance;
 
  function controls(){
@@ -62,21 +64,24 @@ export function createSingleShot({host,generate,onReady}){
   errorBox.textContent=text;errorBox.hidden=!text;
  }
  function report(update={}){
-  const {text,completed,total,unit,detail:note}=update;
+  const {text,completed,total,unit,detail:note,startedAt}=update;
+  if(Number.isFinite(startedAt))began=Math.min(began,startedAt*1000);
   if(text&&text!==phase.textContent)phase.textContent=text;
   const count=setProgress(progress,completed,total,unit);
   percent.textContent=count?Math.floor(completed/total*100)+'%':'';
   detail.textContent=note||'';detail.hidden=!note;
  }
- async function submit(){
+ async function submit(resuming=false){
   if(disposed||pending||recognition)return;
   const text=brief.value.trim();
   if(!text){brief.setCustomValidity('请先描述想拍的镜头。');brief.reportValidity();brief.focus();return;}
   const thisRun=++version;pending=true;
   controls();message('');micNote.textContent='';work.hidden=false;
   const alreadyGenerated=generated?.text===text;
-  report({text:alreadyGenerated?'正在打开编辑器…':'正在提交镜头需求…'});
-  const began=Date.now();
+  robot.dataset.working=String(!alreadyGenerated);
+  controller=new AbortController();
+  began=Date.now();
+  report({text:alreadyGenerated?'正在打开编辑器…':resuming?'正在查看原任务…':'正在提交镜头需求…'});
   wait.hidden=true;
   timer=setInterval(()=>{
    const seconds=(Date.now()-began)/1000;
@@ -87,9 +92,14 @@ export function createSingleShot({host,generate,onReady}){
    if(!alreadyGenerated){
     const project=await generate(text,update=>{
      if(thisRun===version&&pending)report(update);
-    });
+    },{resuming,signal:controller.signal});
     if(thisRun!==version)return;
     generated={text,project};
+   }
+   if(!alreadyGenerated&&(resuming||document.hidden||document.querySelector('#aiSettingsDialog[open]'))){
+    report({text:'搭建完成，可以打开结果',completed:5,total:5,unit:'步'});
+    start.textContent='打开结果';
+    return;
    }
    report({text:'搭建完成，正在打开编辑器…',completed:1,total:1});
    await onReady(generated.project);
@@ -100,10 +110,10 @@ export function createSingleShot({host,generate,onReady}){
    if(thisRun!==version)return;
    const reason=err?.message||String(err||'请稍后重试。');
    message((generated?.text===text?'打开镜头失败。':'搭建失败。')+reason);
-   start.textContent=generated?.text===text?'重新打开':'重试';
+   start.textContent=generated?.text===text?'重新打开':err?.canRetrySave?'重试保存':'重试';
   }finally{
    if(thisRun===version){
-    clearInterval(timer);pending=false;work.hidden=true;controls();
+    clearInterval(timer);pending=false;work.hidden=!generated;robot.dataset.working='false';controls();
     if(!voiceAvailable)micNote.textContent=unavailable;
     if(!errorBox.hidden)start.focus({preventScroll:true});
    }
@@ -150,17 +160,24 @@ export function createSingleShot({host,generate,onReady}){
   }catch{stopListening();message('麦克风启动失败，请检查浏览器权限或直接输入需求。');}
  }
  form.onsubmit=event=>{event.preventDefault();void submit();};
- brief.oninput=()=>{brief.setCustomValidity('');message('');start.textContent='开始';generated=null;};
+ brief.oninput=()=>{brief.setCustomValidity('');message('');start.textContent='开始';generated=null;work.hidden=true;};
  brief.onkeydown=event=>handleFlowShortcut(event,start);
  mic.onclick=dictate;
+ function suspend(){
+  ++version;controller?.abort();clearInterval(timer);pending=false;stopListening();robot.dataset.working='false';controls();
+ }
  function reset(){
-  ++version;clearInterval(timer);pending=false;generated=null;stopListening();brief.value='';brief.setCustomValidity('');
+  suspend();generated=null;brief.value='';brief.setCustomValidity('');
   start.textContent='开始';work.hidden=true;message('');controls();
   micNote.textContent=voiceAvailable?'':unavailable;
+ }
+ function resume(text){
+  reset();
+  if(text){brief.value=text;void submit(true);}
  }
  function dispose(){
   reset();disposed=true;root.remove();
  }
  reset();
- return {reset,dispose,stopListening};
+ return {reset,dispose,suspend,resume};
 }

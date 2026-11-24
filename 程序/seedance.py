@@ -30,7 +30,8 @@ def prompt(project,shot,observed,speeds):
             rows.append(f"跨剪点对白　{line['speaker']}，完整原句为“{line['text']}”。本镜只同步所附音频中实际出现的部分。")
         else:rows.append(f"{line.get('frame',0)/24:.2f} 秒　{line['speaker']}说“{line['text']}”。")
     for event in shot.get('events',[]):rows.append(f"{event['at']*shot['frames']/24:.2f} 秒　{event['kind']} · {event['target']}。")
-    for cue in shot.get('soundCues',[]):rows.append(f"参考声　{cue['at']*(shot['frames']-1)/24:.2f} 秒　{cue['kind']}。")
+    if project.get('audioMode')!='dialogue-only':
+        for cue in shot.get('soundCues',[]):rows.append(f"参考声　{cue['at']*(shot['frames']-1)/24:.2f} 秒　{cue['kind']}。")
     for part in shot.get('closeupProps',[]):
         rows.append(f"局部取景　{part['name']}仅在本镜作为白模位置和轮廓参考。")
     if shot.get('trackingId') in roles:rows.append('摄影机跟随　'+roles[shot['trackingId']]['name']+'。')

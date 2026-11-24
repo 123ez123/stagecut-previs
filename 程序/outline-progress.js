@@ -1,4 +1,5 @@
 import {setProgress,taskDuration as duration} from './task-progress.js';
+import {workRobotMarkup} from './work-robot.js';
 const steps=[['beats','剧情节拍'],['cards','逐镜导演卡'],['review','剪点复核'],['save','保存导演单']];
 
 function setText(element,text){if(element.textContent!==text)element.textContent=text;}
@@ -10,15 +11,20 @@ export async function outlineSignature(script,settings,rulesVersion){
 
 // 计时独立于轮询。模型沉默时只更新时间，绝不凭经过的秒数填写镜头数或推进阶段。
 export function outlineProgress(container,startedAt,framingNames={}){
- container.innerHTML='<div class="outlineProgress"><div class="outlineTop"><strong id="outlineStageText" data-field="text" role="status"></strong><button type="button" data-field="hide" aria-controls="outlineDetail" aria-expanded="true">收起详情</button></div><progress aria-labelledby="outlineStageText"></progress><ol aria-label="拆镜步骤">'+steps.map(([,label],i)=>'<li><span aria-hidden="true">'+(i+1)+'</span>'+label+'</li>').join('')+'</ol>'+
+ container.innerHTML='<div class="outlineProgress"><div class="outlineTop">'+workRobotMarkup()+'<strong id="outlineStageText" data-field="text" role="status"></strong><button type="button" data-field="hide" aria-controls="outlineDetail" aria-expanded="true">收起详情</button></div><progress aria-labelledby="outlineStageText"></progress><ol aria-label="拆镜步骤">'+steps.map(([,label],i)=>'<li><span aria-hidden="true">'+(i+1)+'</span>'+label+'</li>').join('')+'</ol>'+
  '<div id="outlineDetail"><div role="status" aria-live="polite" aria-atomic="true"><p data-field="detail"></p><p data-field="counts"></p></div>'+
  '<details class="outlineDraft" open hidden><summary>已生成草稿<span data-field="sample"></span></summary><ol data-field="draft"></ol></details>'+
  '<div class="outlineClock"><span data-field="age"></span><span data-field="since"></span></div><p data-field="contact"></p>'+
  '</div></div>';
  const el=Object.fromEntries(Array.from(container.querySelectorAll('[data-field]'),v=>[v.dataset.field,v]));
  const details=container.querySelector('#outlineDetail');
+ const robot=container.querySelector('.workRobot');
+ let stopped=false;
+ function animate(){robot.dataset.working=String(!stopped&&!details.hidden);}
+ animate();
  function expand(open){
   details.hidden=!open;el.hide.setAttribute('aria-expanded',String(open));el.hide.textContent=open?'收起详情':'展开详情';
+  animate();
  }
  el.hide.onclick=()=>expand(details.hidden);
  const markers=Array.from(container.querySelectorAll('ol[aria-label="拆镜步骤"] li'));
@@ -88,7 +94,7 @@ export function outlineProgress(container,startedAt,framingNames={}){
    const step=el.text.textContent;
    container.querySelector('progress').hidden=true;write('text',title);write('detail',step?'上次进展　'+step:'');
   },
-  stop(){clearInterval(timer);}};
+  stop(){stopped=true;animate();clearInterval(timer);}};
 }
 
 // 临时断线只重查同一个任务号；编辑者改用另一稿时终止本页轮询，后台仍可保留阶段记录。

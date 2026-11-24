@@ -5,7 +5,7 @@ import {sceneBlocks} from './closeup-props.js';
 export function floorplan(canvas,{get,commit,select}){
  const g=canvas.getContext('2d');let basis=null,drag=null,marks=[];
  function draw(){
-  const {project:p,shot:s,key,selected,selectedBlock}=get(),set=p.sets.find(v=>v.id===s.scene),edge=key?'end':'start',cam=s.cameras[key];
+  const {project:p,shot:s,key,selected,selectedBlock,mapFocus}=get(),set=p.sets.find(v=>v.id===s.scene),edge=key?'end':'start',cam=s.cameras[key];
   // 拖弯点时只预览临时偏移，松手一次写入历史，撤销能恢复整次拖动。
   let pathShot=s;
   if(drag?.hit.kind==='bend')pathShot={...s,cameraBend:drag.bend.map((v,i)=>v+(i===0?drag.dx:i===2?drag.dz:0))};
@@ -13,7 +13,10 @@ export function floorplan(canvas,{get,commit,select}){
   const boxes=sceneBlocks(set,s),points=[...s.actions.flatMap(a=>[a.start,a.end]),...boxes.map(v=>[v.x,v.z]),...route.map(pt=>[pt.x,pt.z])];
   const xx=points.map(v=>v[0]),zz=points.map(v=>v[1]);let xmin=Math.min(...xx),xmax=Math.max(...xx),zmin=Math.min(...zz),zmax=Math.max(...zz);
   const w=canvas.width,h=canvas.height;
-  const view=drag?.view||{x:(xmin+xmax)/2,z:(zmin+zmax)/2,scale:Math.min((w-140)/Math.max(5,xmax-xmin),(h-100)/Math.max(3,zmax-zmin))};
+  const focused=mapFocus?.scene===s.scene?mapFocus:null;
+  const view=drag?.view||(focused?
+   {x:focused.x,z:focused.z,scale:Math.min((w-140)/Math.max(5,focused.w+2),(h-100)/Math.max(3,focused.d+2))}:
+   {x:(xmin+xmax)/2,z:(zmin+zmax)/2,scale:Math.min((w-140)/Math.max(5,xmax-xmin),(h-100)/Math.max(3,zmax-zmin))});
   basis=view;const xy=(x,z)=>[w/2+(x-view.x)*view.scale,h/2+(z-view.z)*view.scale];marks=[];
   g.fillStyle='#182633';g.fillRect(0,0,w,h);g.strokeStyle='#304150';g.lineWidth=1;
   let spacing=view.scale;while(spacing<25)spacing*=5;

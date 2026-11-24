@@ -109,6 +109,28 @@ class LocalProjectStore:
                                     version=0, rulesVersion=1, episodes=[], trash=False))
         key = d['project']
         m = self.meta(key)
+        if op == 'saveWhitebox':
+            from whitebox_assets import valid_template
+            if m['trash']:
+                raise ValueError('请先恢复项目。')
+            template = valid_template(d.get('template'))
+            presets = list(m.get('whiteboxPresets', []))
+            if template in presets:
+                return {'presets': presets}
+            if len(presets) >= 30:
+                raise ValueError('此项目已保存 30 个白模预设。')
+            names = {item['name'] for item in presets}
+            base = template['name']
+            suffix = 2
+            while template['name'] in names:
+                tail = ' · ' + str(suffix)
+                template['name'] = base[:60-len(tail)] + tail
+                suffix += 1
+            presets.append(template)
+            m['whiteboxPresets'] = presets
+            # 独立读取最新项目资料后附加，不改变作品修订号，也不影响正在编辑的项目设定。
+            write(self.path(key)/'项目设定.json', m)
+            return {'presets': presets}
         if op in ('read','save'):
             path = self.episode(key, d['episode'])
             current = read(path)
@@ -119,8 +141,11 @@ class LocalProjectStore:
             data = validate(d['data'])
             if m.get('singleShot') and len(data['shots']) != 1:
                 raise ValueError('单镜头作品只允许一镜')
-            if not m['cover'] and d.get('cover'):
-                m['cover']=cover_image(d['cover'])
+            episode=next(e for e in m['episodes'] if e['id']==d['episode'])
+            if d.get('cover') and (not m['cover'] or not episode.get('cover')):
+                image=cover_image(d['cover'])
+                if not m['cover']:m['cover']=image
+                if not episode.get('cover'):episode['cover']=image
             write(path, dict(revision=current['revision']+1, data=data))
             # 分集有自己的 revision。保存播放位置不使别的窗口正在编辑的项目设定或封面失效。
             m['updated']=time.time()
@@ -145,10 +170,10 @@ class LocalProjectStore:
             eid = uid()
             episode_name = label(d['name'])
             data = validate(d['data']) if d.get('data') else None
-            if not m['cover'] and d.get('cover'):
-                m['cover']=cover_image(d['cover'])
+            image=cover_image(d['cover']) if d.get('cover') else ''
+            if not m['cover'] and image:m['cover']=image
             write(self.path(key)/(eid+'.json'), dict(revision=0, data=data))
-            m['episodes'].append(dict(id=eid, name=episode_name))
+            m['episodes'].append(dict(id=eid, name=episode_name, **({'cover':image} if image else {})))
         elif op in ('renameEpisode','copyEpisode','trashEpisode'):
             episode=next((e for e in m['episodes'] if e['id']==d.get('episode')),None)
             if not episode or m['trash']: raise ValueError('分集不存在或项目已移入回收站')
@@ -166,7 +191,7 @@ class LocalProjectStore:
                 else:
                     eid=uid()
                     write(self.path(key)/(eid+'.json'),dict(data=value['data'],revision=0))
-                    m['episodes'].append(dict(id=eid,name=title))
+                    m['episodes'].append(dict(id=eid,name=title,**({'cover':episode['cover']} if episode.get('cover') else {})))
         elif op == 'rules':
             for field in ('world','roles','style'):
                 m[field] = str(d.get(field,'')).strip()

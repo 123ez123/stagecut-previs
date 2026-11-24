@@ -11,9 +11,11 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import ai_connection as ai
 import planner
+import runway_connection as runway
 
 
 @contextmanager
@@ -120,6 +122,69 @@ class AIConnectionTests(unittest.TestCase):
             ai.save(dict(provider='compatible',baseUrl='http://localhost:18888/v1',model='local'))
             self.assertEqual(ai.active()['provider'],'codex')
         self.assertEqual(ai.active()['provider'],'compatible')
+
+    def test_named_connections_activate_only_after_a_matching_json_reply(self):
+        with patch.object(ai,'chat',return_value='{"status":"ok"}') as chat:
+            deep=planner.test_connection({'provider':'deepseek','apiKey':'deepseek-only','activate':True})
+            self.assertEqual(deep['settings']['provider'],'deepseek')
+            self.assertEqual(chat.call_args.args[0]['baseUrl'],'https://api.deepseek.com')
+            self.assertTrue(deep['settings']['profiles']['deepseek']['verified'])
+            self.assertNotIn('deepseek-only',json.dumps(deep))
+            before=ai.settings_path().read_bytes()
+            with self.assertRaises(ValueError):
+                planner.test_connection({'provider':'deepseek','baseUrl':'https://else.example/v1','activate':True})
+            self.assertEqual(chat.call_count,1)
+            with ai.session(), patch.object(ai,'chat',side_effect=TimeoutError):
+                with self.assertRaises(RuntimeError):
+                    planner.test_connection({'provider':'kimi','apiKey':'kimi-mainland','activate':True})
+                self.assertEqual(ai.settings_path().read_bytes(),before)
+                self.assertEqual(ai.active()['provider'],'deepseek')
+            with ai.session():
+                kimi=planner.test_connection({'provider':'kimi','apiKey':'kimi-mainland','activate':True})
+                self.assertEqual(chat.call_args.args[0]['baseUrl'],'https://api.moonshot.cn/v1')
+                self.assertEqual(ai.active()['provider'],'deepseek')
+                self.assertNotIn('kimi-mainland',json.dumps(kimi))
+            self.assertEqual(ai.active()['provider'],'kimi')
+            with self.assertRaises(ValueError):
+                planner.test_connection({'provider':'kimi-global','activate':True})
+            self.assertEqual(ai.read()['provider'],'kimi')
+            deep=planner.test_connection({'provider':'deepseek','activate':True})
+            self.assertEqual(chat.call_args.args[0]['apiKey'],'deepseek-only')
+            self.assertTrue(deep['settings']['profiles']['kimi']['hasKey'])
+
+    def test_legacy_compatible_profile_survives_named_connection(self):
+        ai.settings_path().write_text(json.dumps({'provider':'codex','baseUrl':'https://example.org/v1',
+                                                  'model':'legacy','apiKey':self.dummy}))
+        with patch.object(ai,'chat',return_value='{"status":"ok"}'):
+            planner.test_connection({'provider':'kimi-global','apiKey':'international-only','activate':True})
+        ai.save({'provider':'codex'})
+        legacy=ai.draft({'provider':'compatible'})
+        self.assertEqual((legacy['baseUrl'],legacy['model'],legacy['apiKey']),
+                         ('https://example.org/v1','legacy',self.dummy))
+        self.assertTrue(ai.public(ai.read())['profiles']['kimi-global']['hasKey'])
+
+    def test_runway_checks_only_official_organization_endpoint(self):
+        self.assertFalse(runway.status()['hasKey'])
+        with patch.object(runway,'build_opener') as build:
+            connection=build.return_value
+            stream=connection.open.return_value.__enter__.return_value
+            stream.read.return_value=b'{"tier":{"models":{}},"creditBalance":0}'
+            self.assertTrue(runway.connect({'apiKey':self.dummy})['hasKey'])
+            request=connection.open.call_args.args[0]
+            self.assertEqual(request.get_method(),'GET')
+            self.assertEqual(request.full_url,'https://api.dev.runwayml.com/v1/organization')
+            self.assertIsNone(request.data)
+            self.assertEqual(request.get_header('Authorization'),'Bearer '+self.dummy)
+            self.assertEqual(request.get_header('X-runway-version'),'2024-11-06')
+            self.assertNotIn(self.dummy,json.dumps(runway.status()))
+            self.assertEqual(runway._path().stat().st_mode & 0o777,0o600)
+            saved=runway._path().read_bytes()
+            connection.open.side_effect=HTTPError(request.full_url,401,'refresh me',{},None)
+            with self.assertRaisesRegex(RuntimeError,'401') as error:
+                runway.connect({'apiKey':'another-dummy'})
+            self.assertNotIn('another-dummy',str(error.exception))
+            self.assertEqual(runway._path().read_bytes(),saved)
+            self.assertEqual(ai.read()['provider'],'codex')
 
 
 if __name__=='__main__':

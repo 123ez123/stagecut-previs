@@ -65,7 +65,7 @@ class SingleShotTest(unittest.TestCase):
                 self.assertEqual(blank.exception.code,400)
                 self.assertFalse(chat.called)
                 info = request('/api/info')
-                self.assertEqual(info['singleShot'],1)
+                self.assertEqual(info['singleShot'],2)
                 job = request('/api/single-shot',{'brief':BRIEF})
                 self.assertTrue(connected.wait(3))
                 route = '/api/task/'+job['job']
@@ -85,6 +85,7 @@ class SingleShotTest(unittest.TestCase):
                 self.assertEqual(done['progress']['percent'],100)
                 p = done['value']
                 self.assertEqual(server.valid(p),p)
+                self.assertEqual(p['audioMode'],'dialogue-only')
                 self.assertEqual(len(p['shots']),1)
                 self.assertEqual([a['name'] for a in p['roles']],list('甲乙丙'))
                 s = p['shots'][0]
@@ -174,6 +175,64 @@ class SingleShotTest(unittest.TestCase):
         self.assertIn('连接断开',result['message'])
         self.assertNotIn('value',result)
         self.assertEqual(model.call_count,1)
+
+    def test_durable_job_saves_without_polling_and_deduplicates_request(self):
+        key='c'*32
+        started,release=threading.Event(),threading.Event()
+        fake={'format':'stagecut/1','fps':24,'title':'独立单镜','roles':[{'id':'r1'}],
+              'sets':[{'id':'set1'}],'shots':[{'id':'S1','frames':24}]}
+        def model():
+            started.set()
+            self.assertTrue(release.wait(3))
+            return fake
+        with tempfile.TemporaryDirectory() as data:
+            projects=server.LocalProjectStore(Path(data)/'项目库')
+            ledger=server.SingleShotJobs(Path(data)/'.单镜任务',projects)
+            with patch.object(server,'single_shots',ledger):
+                signature=ledger.fingerprint(BRIEF)
+                try:
+                    first=server.task(model,single_request=key,single_fingerprint=signature)
+                    self.assertTrue(started.wait(3))
+                    self.assertEqual(server.task(model,single_request=key,single_fingerprint=signature),first)
+                    with self.assertRaises(server.Conflict):
+                        server.task(model,single_request=key,single_fingerprint=ledger.fingerprint('另一份需求'))
+                    release.set()
+                    deadline=time.monotonic()+4
+                    while time.monotonic()<deadline and ledger.fetch(key)['state']!='done':
+                        time.sleep(.01)
+                    # 任务自己保存作品。最后才读取原任务号，模拟用户重新打开单镜头页。
+                    self.assertEqual(len(projects.listing()),1)
+                    with server.lock:
+                        server.tasks.pop(key,None)
+                        result=server.public_task(server.load_task(key))
+                    self.assertEqual(result['state'],'done')
+                    self.assertEqual(result['value']['project'],key)
+                    self.assertEqual(projects.act(dict(op='read',**result['value']),server.valid)['data'],fake)
+                finally:
+                    release.set()
+                    with server.lock:server.tasks.pop(key,None)
+
+    def test_compiled_project_can_recover_from_service_restart_while_saving(self):
+        key='d'*32
+        fake={'format':'stagecut/1','fps':24,'title':'待保存单镜','roles':[{'id':'r1'}],
+              'sets':[{'id':'set1'}],'shots':[{'id':'S1','frames':24}]}
+        with tempfile.TemporaryDirectory() as data:
+            projects=server.LocalProjectStore(Path(data)/'项目库')
+            ledger=server.SingleShotJobs(Path(data)/'.单镜任务',projects)
+            record=dict(state='saving',startedAt=2,value=fake,single=ledger.fingerprint(BRIEF))
+            ledger.remember(key,record)
+            try:
+                with patch.object(server,'single_shots',ledger),patch('planner.ai.chat') as model:
+                    with patch.object(server.outline_store,'pending',return_value=()):
+                        server.recover_durable_tasks()
+                    with server.lock:
+                        result=server.public_task(server.load_task(key))
+                    self.assertFalse(model.called)
+                self.assertEqual(result['state'],'done')
+                self.assertEqual(len(projects.listing()),1)
+                self.assertEqual(ledger.fetch(key)['value'],result['value'])
+            finally:
+                with server.lock:server.tasks.pop(key,None)
 
 
 if __name__=='__main__':

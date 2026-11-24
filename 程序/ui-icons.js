@@ -2,13 +2,19 @@
 const paths={
  libraryBack:'M10 5 3 12l7 7 M4 12h16',
  dupClip:'M8 8h12v12H8z M4 15V4h11', dropClip:'M4 7h16 M9 7V4h6v3 M7 7l1 13h8l1-13 M10 10v7 M14 10v7',
- leftClip:'M19 12H5 M10 6l-6 6 6 6',rightClip:'M5 12h14 M14 6l6 6-6 6'
+ leftClip:'M19 12H5 M10 6l-6 6 6 6',rightClip:'M5 12h14 M14 6l6 6-6 6',
+ loopShot:'M18 3l4 4-4 4 M22 7H7a4 4 0 0 0-4 4 M6 21l-4-4 4-4 M2 17h15a4 4 0 0 0 4-4',
+ previous:'M5 5v14 M19 5l-10 7 10 7z',next:'M19 5v14 M5 5l10 7-10 7z',
+ speakerOn:'M3 9h4l5-4v14l-5-4H3z M16 8a5 5 0 0 1 0 8 M19 5a9 9 0 0 1 0 14',
+ speakerOff:'M3 9h4l5-4v14l-5-4H3z M16 9l6 6 M22 9l-6 6',
+ expandPreview:'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5',
+ shrinkPreview:'M3 8h5V3 M21 8h-5V3 M3 16h5v5 M21 16h-5v5'
 };
 export function icon(key){
  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[key]+'"/></svg>';
 }
 export function setIcons(){
- for(const b of document.querySelectorAll('#dupClip,#dropClip,#leftClip,#rightClip,#libraryBack')){
+ for(const b of document.querySelectorAll('#dupClip,#dropClip,#leftClip,#rightClip,#libraryBack,#loopShot,#previous,#next,#expandPreview')){
   const name=b.getAttribute('aria-label')||b.title||b.textContent;
   b.title=name;b.setAttribute('aria-label',name);b.innerHTML=icon(b.id);
  }

@@ -115,6 +115,7 @@ def _compile(raw, brief):
     scale = {'特写':'特写','远景':'远景','细节':'特写'}.get(raw['lens'],raw['scale'])
     spec = dict(raw, source=brief, focus=focus, actions=actions, lens=lens, scale=scale)
     project = compile_plan(dict(title=raw['title'], roles=roles, shots=[spec]), brief)
+    project['audioMode'] = 'dialogue-only'
     shot = project['shots'][0]
     used_colors = set()
     for index, (role, actor) in enumerate(zip(project['roles'], actors)):

@@ -20,6 +20,21 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler, HTTPSHand
 
 _LOCK = threading.RLock()
 _SESSION = ContextVar('stagecut_ai_session', default=None)
+DIRECTOR_PRESETS = {
+    'deepseek': {
+        'baseUrl':'https://api.deepseek.com', 'model':'deepseek-flash',
+        'keys':'https://platform.deepseek.com/api_keys', 'docs':'https://api-docs.deepseek.com/',
+    },
+    'kimi': {
+        'baseUrl':'https://api.moonshot.cn/v1', 'model':'kimi-k3.1-pro',
+        'keys':'https://platform.kimi.com/console/api-keys', 'docs':'https://platform.kimi.com/docs/overview',
+    },
+    'kimi-global': {
+        'baseUrl':'https://api.moonshot.ai/v1', 'model':'kimi-k3.1-pro',
+        'keys':'https://platform.kimi.ai/console/api-keys', 'docs':'https://platform.kimi.ai/docs/get-your-api-key',
+    },
+}
+API_PROVIDERS = ('compatible', *DIRECTOR_PRESETS)
 
 
 def settings_path():
@@ -31,17 +46,45 @@ def cli_path():
     return next((str(p) for p in paths if p and Path(p).is_file() and os.access(p, os.X_OK)), None)
 
 
-def read():
+def _read_settings():
     path = settings_path()
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
-        if not isinstance(data, dict) or data.get('provider') not in ('codex', 'compatible'):
+        if not isinstance(data,dict) or data.get('provider') not in ('codex', *API_PROVIDERS):
             raise ValueError()
-        return data
+        if 'profiles' not in data:
+            # 旧版即使选中 Codex，也会把自定义 API 的设置留在最外层。
+            legacy = {k:data.get(k,'') for k in ('baseUrl','model','apiKey')}
+            return {'provider':data['provider'],'profiles':{'compatible':legacy}}
+        profiles = data['profiles']
+        if not isinstance(profiles,dict):
+            raise ValueError()
+        for provider,config in profiles.items():
+            if provider not in API_PROVIDERS or not isinstance(config,dict):
+                raise ValueError()
+            if any(not isinstance(config.get(k),str) for k in ('baseUrl','model','apiKey')):
+                raise ValueError()
+            if provider in DIRECTOR_PRESETS and config['baseUrl'] != DIRECTOR_PRESETS[provider]['baseUrl']:
+                raise ValueError()
+        return {'provider':data['provider'],'profiles':profiles}
     except FileNotFoundError:
-        return {'provider':'codex', 'baseUrl':'', 'model':'', 'apiKey':''}
+        return {'provider':'codex','profiles':{}}
     except (OSError, ValueError):
         raise ValueError('无法读取本机 AI 连接配置，请检查设置文件。') from None
+
+
+def _profile(state,provider):
+    preset = DIRECTOR_PRESETS.get(provider,{})
+    config = {'baseUrl':preset.get('baseUrl',''),'model':preset.get('model',''),'apiKey':'','verified':False}
+    config.update(state['profiles'].get(provider,{}))
+    return config
+
+
+def read():
+    state = _read_settings()
+    provider = state['provider']
+    selected = 'compatible' if provider == 'codex' else provider
+    return {'provider':provider,**_profile(state,selected),'profiles':state['profiles']}
 
 
 def active():
@@ -59,8 +102,12 @@ def session():
 
 
 def public(data):
-    return {k:data[k] for k in ('provider','baseUrl','model')} | {
-        'hasKey':bool(data.get('apiKey')), 'codexAvailable':bool(cli_path())}
+    def view(config):
+        return {k:config[k] for k in ('baseUrl','model')} | {
+            'hasKey':bool(config.get('apiKey')),'verified':bool(config.get('verified'))}
+    return {'provider':data['provider'],**view(data),'codexAvailable':bool(cli_path()),
+            'presets':DIRECTOR_PRESETS,
+            'profiles':{name:view(_profile(data,name)) for name in API_PROVIDERS}}
 
 
 def is_local(host):
@@ -89,48 +136,90 @@ def address(raw):
     return parts.geturl().removesuffix('/chat/completions').rstrip('/')
 
 
-def draft(changes, *, saving=False):
-    old = read()
-    data = dict(old)
-    provider = changes.get('provider',old['provider'])
-    if provider not in ('codex','compatible'):
+def api_key(value):
+    if not isinstance(value,str) or len(value)>8192 or not all(33<=ord(c)<=126 for c in value.strip()):
+        raise ValueError('API Key 格式无效，请重新粘贴。')
+    return value.strip()
+
+
+def _draft(changes,state,*,saving=False):
+    provider = changes.get('provider',state['provider'])
+    if provider not in ('codex',*API_PROVIDERS):
         raise ValueError('请选择本地 Codex 或兼容 API。')
-    data['provider'] = provider
-    if changes.get('clearKey'):
-        data['apiKey'] = ''
-    if provider == 'codex':
-        return data
+    selected = 'compatible' if provider == 'codex' else provider
+    old = _profile(state,selected)
+    if provider=='codex':
+        return {'provider':provider,**old}
     base = address(changes.get('baseUrl',old['baseUrl']))
+    if provider in DIRECTOR_PRESETS and base!=DIRECTOR_PRESETS[provider]['baseUrl']:
+        raise ValueError('请选用该平台的官方地址。自定义地址请用「其他兼容 API」。')
     model = changes.get('model',old['model'])
     if not isinstance(model,str) or not model.strip() or len(model)>300 or any(ord(c)<32 for c in model):
         raise ValueError('请输入供应商提供的模型 ID。')
-    key = changes.get('apiKey','')
-    if not isinstance(key,str) or len(key)>8192 or (key.strip() and not all(33<=ord(c)<=126 for c in key.strip())):
-        raise ValueError('API Key 格式无效，请重新粘贴。')
-    # 更换服务器或代理路径时，绝不把原平台保存的密钥转发给新地址。
-    saved = data.get('apiKey','') if base == old['baseUrl'] else ''
-    data.update(baseUrl=base, model=model.strip(), apiKey=key.strip() or saved)
-    if not data['apiKey'] and not is_local(urlsplit(base).hostname) and not (saving and changes.get('clearKey')):
+    key = api_key(changes.get('apiKey',''))
+    # 只有同一厂商、同一地址可以沿用已保存的密钥。
+    saved = old['apiKey'] if base==old['baseUrl'] and not changes.get('clearKey') else ''
+    key = key or saved
+    if not key and not is_local(urlsplit(base).hostname) and not (saving and changes.get('clearKey')):
         raise ValueError('请填写这个 API 地址自己的密钥。')
-    return data
+    verified = bool(old.get('verified')) and (base,model.strip(),key)==(old['baseUrl'],old['model'],old['apiKey'])
+    return {'provider':provider,'baseUrl':base,'model':model.strip(),'apiKey':key,'verified':verified}
+
+
+def draft(changes, *, saving=False):
+    return _draft(changes,_read_settings(),saving=saving)
+
+
+def write_private_settings(path,data):
+    path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    # 临时文件一开始就只有本人可读写。同步后原子替换，避免留下半份配置。
+    fd,tmp = tempfile.mkstemp(prefix='.ai-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8') as file:
+            json.dump(data,file,ensure_ascii=False)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp,path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def save(changes):
     with _LOCK:
-        data = draft(changes,saving=True)
-        path = settings_path()
-        path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-        # mkstemp 从创建起权限就是 0600；写完原子替换，避免崩溃留下半份密钥文件。
-        fd,tmp = tempfile.mkstemp(prefix='.ai-',dir=path.parent)
-        try:
-            with os.fdopen(fd,'w',encoding='utf-8') as file:
-                json.dump(data,file,ensure_ascii=False)
-                file.flush()
-                os.fsync(file.fileno())
-            os.replace(tmp,path)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
-        return public(data)
+        state = _read_settings()
+        provider = changes.get('provider',state['provider'])
+        if provider in DIRECTOR_PRESETS:
+            if not changes.get('clearKey'):
+                raise ValueError('先点击「测试并连接」，通过后会自动启用。')
+            state['profiles'][provider] = {**_profile(state,provider),'apiKey':'','verified':False}
+            if state['provider']==provider:
+                state['provider']='codex'
+        else:
+            config = _draft(changes,state,saving=True)
+            state['provider'] = config.pop('provider')
+            if provider=='compatible' or changes.get('clearKey'):
+                if provider=='codex':
+                    config.update(apiKey='',verified=False)
+                state['profiles']['compatible'] = config
+        write_private_settings(settings_path(),state)
+        return public(read())
+
+
+def connect(changes,verify):
+    # 验证不持有配置锁。完成时核对原设置，并保存实际通过验证的连接。
+    before = _read_settings()
+    config = _draft(changes,before)
+    verify(config)
+    with _LOCK:
+        state = _read_settings()
+        if state!=before:
+            raise ValueError('连接设置已在另一窗口修改，请重新读取后再连接。')
+        provider = config['provider']
+        state['provider'] = provider
+        if provider!='codex':
+            state['profiles'][provider] = {k:config[k] for k in ('baseUrl','model','apiKey')} | {'verified':True}
+        write_private_settings(settings_path(),state)
+        return public(read())
 
 
 class NoRedirect(HTTPRedirectHandler):

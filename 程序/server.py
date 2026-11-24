@@ -3,6 +3,9 @@ from project_store import LocalProjectStore, Conflict
 from outline_store import OutlineStore
 from rehearsal_store import RehearsalStore
 from rehearsal_timing import RehearsalTiming
+from operation_log import OperationLog
+from work_items import WorkItems
+from export_worker import ExportWorkers, browser_path
 from voicefiles import append_tracks
 """只监听本机的工作台服务：持久化工程、调度拆镜任务、逐帧编码和 XML 交接。"""
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
@@ -14,22 +17,37 @@ import xml.etree.ElementTree as ET
 from seedance import package as seedance_package
 from render_cache import render_keys,remember,STYLE
 from single_shot import read_brief,build_single_shot
+from whitebox_assets import brief_text,generate_whitebox,valid_template
+from single_shot_jobs import SingleShotJobs
 from qwen_local_voice import local_available as qwen_available
 from voices import voice_shot,audio_tracks
 import minimax_voice as mm
 import ai_connection as ai
+import runway_connection
 from planner import split_ai,manual,revise_one,visual_review,global_rule,reframe,test_connection
 ROOT=Path(__file__).resolve().parent; HOME=Path(os.environ.get('STAGECUT_DATA_DIR',ROOT.parent));HOME.mkdir(exist_ok=True,parents=True); OUT=Path(os.environ.get('STAGECUT_OUTPUT_DIR',HOME/'交付')).resolve(); SAVE=HOME/'工程'; OUT.mkdir(exist_ok=True);SAVE.mkdir(exist_ok=True)
 PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); tasks={}; renders={};lock=threading.RLock()
 # 每次核验规则或渲染方式变化，旧的通过记录都须重算。
 import hashlib
 REVIEW_BUILD=hashlib.sha256(STYLE.encode()+b''.join((ROOT/name).read_bytes() for name in
-    ('qa.js','shot-continuity.js','production-review.js','motion-representation.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
+    ('qa.js','ground-overlap.js','shot-continuity.js','production-review.js','motion-representation.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
 store=LocalProjectStore(SAVE/'项目库')
 outline_store=OutlineStore(SAVE/'.拆镜任务',store)
 rehearsals=RehearsalStore(SAVE/'.排演任务',store)
+single_shots=SingleShotJobs(SAVE/'.单镜任务',store)
+operations=OperationLog(SAVE/'.运行日志.json')
+work_items=WorkItems(SAVE/'.作品任务',store)
+export_workers=ExportWorkers()
+LIBRARY_OPERATIONS={'create':'新建项目','createSingle':'保存单镜头工程','episode':'新建作品','saveWhitebox':'保存项目白模',
+                    'rename':'重命名项目','renameEpisode':'重命名作品','duplicate':'复制项目',
+                    'copyEpisode':'复制作品','trash':'更改项目回收状态','trashEpisode':'更改作品回收状态',
+                    'rules':'保存项目设定'}
 def safe(name):return re.sub(r'[^\w\u4e00-\u9fff.-]+','-',name).strip('.-')[:55] or '工程'
 def unique():return uuid.uuid4().hex[:12]
+def export_preview(path):
+    name=Path(path).name
+    signature=hmac.digest(TOKEN.encode(),name.encode(),'sha256').hex()
+    return '/movie/'+signature+'/'+quote(name,safe='')
 def valid(p):
     if p.get('rehearsePreviewOnly'):raise ValueError('已通过镜头是只读预览，请返回正式工程编辑或导出。')
     if p.get('format')!='stagecut/1' or p.get('fps')!=24 or not p.get('roles') or not p.get('sets') or not p.get('shots'):raise ValueError('工程缺少有效角色、场景或镜头')
@@ -37,6 +55,14 @@ def valid(p):
     if len(keys)!=len(set(keys)):raise ValueError('镜号重复')
     for s in p['shots']:
         if type(s.get('frames'))!=int or not 1<=s['frames']<=14400:raise ValueError('单镜时长超出有效范围')
+    for block in [b for s in p['sets'] for b in s.get('blocks', [])]+[b for s in p['shots'] for b in s.get('closeupProps', [])]:
+        if block.get('kind')=='自定义白模' or 'whitebox' in block:
+            if block.get('kind')!='自定义白模':raise ValueError('白模类型无效')
+            valid_template({'name':block.get('name'),'size':[block.get(k) for k in ('w','h','d')],'parts':block.get('whitebox')})
+    if 'whiteboxPresets' in p:
+        templates=p['whiteboxPresets']
+        if not isinstance(templates,list) or len(templates)>30:raise ValueError('白模预设最多允许 30 个')
+        for preset in templates:valid_template(preset)
     return p
 def atomic(path,data):
     tmp=path.with_suffix('.'+unique()+'.tmp');tmp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf8');os.replace(tmp,path)
@@ -53,6 +79,24 @@ def outline_key(request):
 def load_task(key):
     record=tasks.get(key)
     if record is not None:return record
+    record=work_items.fetch(key)
+    if record is not None:
+        if record['state']=='working':
+            record.update(state='error',message='工作台服务曾重启，本次任务中断，请重新发起。')
+            work_items.remember(key,record)
+        tasks[key]=record
+        return record
+    record=single_shots.fetch(key)
+    if record is not None:
+        if record['state']=='working':
+            record.update(state='error',reason='interrupted',
+                          message='后台已重启，本次单镜生成中断。请重新生成。')
+            single_shots.remember(key,record)
+        elif record['state']=='saving':
+            try:single_shots.finish(key,record,valid)
+            except OSError:single_shots.save_failed(record)
+        tasks[key]=record
+        return record
     record=outline_store.fetch(key)
     if record is None:
         record=rehearsals.fetch(key)
@@ -80,13 +124,15 @@ def public_task(record,since=None,clock=None):
     if progress and record['state']=='working' and since==str(progress['seq']):
         response={'state':'working','startedAt':record['startedAt'],'unchanged':True}
     else:
-        response={k:v for k,v in record.items() if k not in ('source','assets','rehearsal')}
+        response={k:v for k,v in record.items() if k not in ('source','assets','rehearsal','single','workItem')
+                  and not ('single' in record and record['state']!='done' and k=='value')}
     if record['state']=='error' and progress:
         response['progress']={**progress,'state':'error','detail':record.get('message','任务未完成。')}
     if clock and (timing:=clock.snapshot()):response['timing']=timing
     return response
 
-def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,rehearsal=None,measure_rehearsal=False):
+def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,rehearsal=None,measure_rehearsal=False,operation=None,
+         single_request=None,single_fingerprint=None,work_item=None,job_key=None):
     with lock:
         if rehearsal:
             current=rehearsals.current(rehearsal['project'],rehearsal['episode'],load_task)
@@ -96,7 +142,10 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,re
         previous=load_task(old_key)
         if outline and previous.get('state')=='working' and previous['assets']==assets:
             return {'job':old_key,'startedAt':previous['startedAt']}
-        key=unique()
+        key=single_request or job_key or unique()
+        if single_request and (previous:=load_task(key)):
+            single_shots.match(previous,single_fingerprint)
+            return {'job':key,'startedAt':previous['startedAt']}
         started=time.time()
         record=dict(state='working',startedAt=started)
         if outline:
@@ -108,9 +157,16 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,re
         if rehearsal:
             record['rehearsal']=rehearsal
             rehearsals.register(key,record)
+        if work_item:
+            record['workItem']=work_item
+            work_items.remember(key,record)
+        if single_request:
+            record['single']=single_fingerprint
+            single_shots.remember(key,record)
         tasks[key]=record
         clock=RehearsalTiming() if measure_rehearsal else None
         if clock:rehearsal_clocks[key]=clock
+    operations.record(operation,'started')
     def finish_clock(record):
         if clock:
             clock.switch(None)
@@ -133,6 +189,8 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,re
                     record['message']=message
                 if source:outline_store.remember(key,record)
                 if rehearsal:rehearsals.remember(key,record)
+                if work_item:work_items.remember(key,record)
+                if single_request:single_shots.remember(key,record)
         try:
             if model_job:
                 with ai.session():
@@ -148,23 +206,41 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,re
                     record.update(state='saving',value=value)
                     outline_store.remember(key,record)
                     outline_store.finish(key,record)
+                elif single_request:
+                    record.update(state='saving',value=value)
+                    update(dict(phase='save',text='正在保存可编辑单镜…',detail='写入项目库',
+                                completed=4,total=5,unit='步'))
+                    single_shots.finish(key,record,valid)
                 else:
                     record.update(state='done',value=value)
                     if rehearsal:rehearsals.remember(key,record)
+                    if work_item:work_items.remember(key,record)
+            operations.record(operation,'succeeded' if record['state']=='done' else 'failed',
+                              None if record['state']=='done' else ValueError())
         except Exception as e:
             with lock:
                 record=tasks[key]
                 finish_clock(record)
-                if source and 'value' in record and isinstance(e,OSError):
+                if single_request and 'value' in record and isinstance(e,OSError):
+                    single_shots.save_failed(record)
+                elif source and 'value' in record and isinstance(e,OSError):
                     record.update(state='error',reason='save_failed',canRetrySave=True,
                                   message='导演单已生成，拆镜记录写盘失败。请检查磁盘后重试保存。')
                 else:record.update(state='error',message=str(e))
+                if work_item:
+                    try:work_items.remember(key,record)
+                    except OSError:record['message']+=' 当前任务也无法写入磁盘。'
                 if rehearsal:
                     try:rehearsals.remember(key,record)
                     except OSError:record['message']+=' 当前排演记录无法写入磁盘。'
                 if source:
                     try:outline_store.remember(key,record)
                     except OSError:record['message']+=' 当前任务记录也无法写入磁盘。'
+                if single_request:
+                    try:single_shots.remember(key,record)
+                    except OSError:record['message']+=' 当前任务记录也无法写入磁盘。'
+            cancelled=operation=='后台导出' and isinstance(e,InterruptedError)
+            operations.record(operation,'cancelled' if cancelled else 'failed',None if cancelled else e)
     threading.Thread(target=work,daemon=True).start()
     return {'job':key,'startedAt':started}
 
@@ -309,9 +385,21 @@ class Render:
             (self.temp/'时间线.xml').write_bytes(xml);atomic(self.temp/'可编辑工程.json',self.p);self.temp.rename(self.final)
             return {'path':str(self.final),'xml':str(self.final/'时间线.xml')}
     def cancel(self):
+        process=self.process
+        if process and process.poll() is None:
+            # 编码器可能正阻塞在持锁的管道写入。先终止子进程，再等写入线程退出。
+            try:process.kill()
+            except ProcessLookupError:pass
         with self.lock:
             if self.process:self.process.kill();self.process.communicate();self.process=None
             shutil.rmtree(self.temp,ignore_errors=True)
+
+def clean_worker_render(key, cancelled):
+    render=renders.pop(key,None)
+    if render:
+        render.cancel()
+        operations.record('导出预演','cancelled' if cancelled else 'failed',
+                          None if cancelled else RuntimeError())
 DRAFTS={'draft':'自动恢复','demo-draft':'白模示例自动恢复','director-draft':'导演版自动恢复','chase-draft':'追逐版自动恢复','sprint-draft':'冲刺版自动恢复'}
 def draft_file(route,copy):
     suffix='-并行副本-'+copy if copy and re.fullmatch('[a-f0-9]{12}',copy) else ''
@@ -387,20 +475,23 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/ai-settings':
             try:return self.reply(ai.public(ai.read()))
             except ValueError as error:return self.reply({'error':str(error)},code=400)
+        if path=='/api/runway-settings':
+            try:return self.reply(runway_connection.status())
+            except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/api/library':
             with lock:return self.reply({'projects':store.listing(),'legacy':[p.name for p in SAVE.glob('*.json') if '自动恢复' in p.name]})
         if path=='/api/mm-info':
             try:return self.reply(mm.public_settings())
             except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':3,'rehearsalPreview':1,'singleShot':1})
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':3,'rehearsalPreview':1,'singleShot':2})
         if path.startswith('/api/task/'):
             since=parse_qs(urlparse(self.path).query).get('since',[None])[0]
             try:
                 key=path.rsplit('/',1)[-1]
                 with lock:state=public_task(load_task(key),since,rehearsal_clocks.get(key))
                 return self.reply(state)
-            except (ValueError,OSError):return self.reply({'error':'读取拆镜记录失败，请检查工程磁盘后重连。'},code=503)
+            except (ValueError,OSError):return self.reply({'error':'读取任务记录失败，请检查工程磁盘后重连。'},code=503)
         if path.removeprefix('/api/') in DRAFTS and path.startswith('/api/'):
             f=draft_file(path.split('/')[-1],self.headers.get('X-Draft-Copy',''))
             with lock:return self.reply(f.read_bytes() if f.exists() else None,headers={'X-Draft-Revision':revision(f)})
@@ -411,6 +502,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({'error':'未找到'},code=404)
     def do_POST(self):
         if not self.local() or self.headers.get('X-Studio-Token')!=TOKEN:return self.reply({'error':'无效本机请求'},code=403)
+        request_operation=None
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<=size<=180*1024*1024:raise ValueError('单次请求超过 180 MB')
@@ -426,16 +518,60 @@ class Handler(BaseHTTPRequestHandler):
             if path[2]=='frames':
                 r=renders[path[3]];return self.reply(r.add(int(path[4]),int(path[5]),raw))
             d=json.loads(raw or b'{}');action=path[2]
-            if action=='ai-settings':return self.reply(ai.save(d))
-            if action=='ai-test':return self.reply(test_connection(d))
+            if action=='operation-log':return self.reply({'entries':operations.recent()})
+            if action=='export-job':
+                browser=browser_path()
+                if not browser:return self.reply({'inline':True})
+                request_operation='后台导出'
+                preflight_inputs(valid(d['project']))
+                key=unique()
+                owner=work_items.owner(d.get('workOrigin'),'export-job')
+                export_workers.register(key,{k:d[k] for k in ('project','audioProject','audioIndex','warnings') if k in d})
+                result=task(lambda update:export_workers.run(key,self.server.server_port,browser,update,clean_worker_render),
+                            report=True,work_item=owner,job_key=key,operation=request_operation)
+                return self.reply(result)
+            if action in ('export-worker-read','export-worker-progress','export-worker-finish','export-worker-cancel'):
+                result=export_workers.message(d['job'], action.split('-')[-1],d)
+                return self.reply(result)
+            if action=='work-items':
+                with lock:items=work_items.current(d['project'],d['episode'],load_task)
+                return self.reply({'items':items})
+            if action in ('work-item-result','work-item-consume'):
+                with lock:
+                    record=work_items.access(d['job'],d['project'],d['episode'],load_task)
+                    if action=='work-item-consume':
+                        if record['state']!='done':raise Conflict('任务还没有完成。')
+                        work_items.consume(d['job'],record)
+                        tasks.pop(d['job'],None)
+                        return self.reply({'ok':True})
+                    result=public_task(record)
+                    if record['workItem']['kind']=='export-job' and result['state']=='done':
+                        value=result['value']
+                        result['value']={**value,'preview':export_preview(value['path'])}
+                    return self.reply({'owner':record['workItem'],**result})
+            if action=='ai-settings':
+                with operations.track('保存 AI 设置'):result=ai.save(d)
+                return self.reply(result)
+            if action=='ai-test':
+                with operations.track('测试 AI 连接'):result=test_connection(d)
+                return self.reply(result)
+            if action=='runway-settings':
+                if d.get('clearKey') is True:
+                    with operations.track('移除 Runway API Key'):result=runway_connection.forget()
+                else:
+                    with operations.track('测试 Runway 连接'):result=runway_connection.connect(d)
+                return self.reply(result)
             if action=='library':
                 with lock:
                     if d.get('op')=='legacy':
                         name=d.get('name','')
                         if name not in [p.name for p in SAVE.glob('*.json') if '自动恢复' in p.name]:raise ValueError('旧版工程不存在')
                         return self.reply(valid(json.loads((SAVE/name).read_text())))
-                    if d['op']=='save':return self.reply(outline_store.save_episode(d,valid))
-                    return self.reply(store.act(d,valid))
+                    if d['op']=='save':
+                        request_operation='自动保存作品'
+                        return self.reply(outline_store.save_episode(d,valid))
+                    with operations.track(LIBRARY_OPERATIONS.get(d.get('op'))):result=store.act(d,valid)
+                    return self.reply(result)
             if action in DRAFTS:
                 copy=self.headers.get('X-Draft-Copy','');requested=self.headers.get('X-Draft-Revision')
                 with lock:
@@ -470,10 +606,33 @@ class Handler(BaseHTTPRequestHandler):
                         outline_store.finish(key,record)
                     result=public_task(record)
             elif action=='single-shot':
+                request_operation='生成单镜头'
                 brief=read_brief(d.get('brief'))
-                result=task(lambda update:valid(build_single_shot(brief,update)),report=True,model_job=True)
+                request=single_shots.request_id(d['request']) if 'request' in d else None
+                def build(update):
+                    def progress(message):
+                        update({**message,'total':5,'percent':message['completed']*20} if request else message)
+                    return valid(build_single_shot(brief,progress))
+                result=task(build,report=True,model_job=True,operation=request_operation,
+                            single_request=request,single_fingerprint=single_shots.fingerprint(brief) if request else None)
+            elif action=='single-shot-retry-save':
+                request_operation='保存单镜头工程'
+                with lock:
+                    key=single_shots.request_id(d.get('job'));record=load_task(key)
+                    if 'single' not in record or record['state']!='done' and not record.get('canRetrySave'):
+                        raise ValueError('这次没有等待保存的镜头。')
+                    if record.get('canRetrySave'):
+                        single_shots.finish(key,record,valid)
+                        operations.record(request_operation,'succeeded')
+                    result=public_task(record)
+            elif action=='custom-whitebox':
+                request_operation='生成自定义白模'
+                brief=brief_text(d.get('brief'))
+                result=task(lambda update:generate_whitebox(brief,update),report=True,model_job=True,
+                            operation=request_operation,work_item=work_items.owner(d.get('workOrigin'),action))
             elif action=='empty-episode':result=manual('待排镜','')
             elif action in ('outline','outline-current','split'):
+                request_operation={'outline':'导演拆镜','split':'逐行建镜' if d.get('manual') else '导演排演'}.get(action)
                 if d.get('project'):
                     with lock:d['settings']=store.director_settings(d['project'],d.get('rulesVersion'),d.get('localSettings',''))
                 if not d.get('script','').strip():raise ValueError('请输入剧本')
@@ -495,8 +654,9 @@ class Handler(BaseHTTPRequestHandler):
                     source=outline_store.context(scope,d) if scope else None
                     rehearsal=rehearsals.source(d) if action=='split' and d.get('episode') and not d.get('manual') else None
                     result=task(make,report=True,model_job=not d.get('manual'),outline=scope,assets=assets,source=source,rehearsal=rehearsal,
-                                measure_rehearsal=action=='split' and not d.get('manual'))
-            elif action=='revise':result=task(lambda update:revise_request(d,update),report=True,model_job=True)
+                                measure_rehearsal=action=='split' and not d.get('manual'),operation=request_operation)
+            elif action=='revise':result=task(lambda update:revise_request(d,update),report=True,model_job=True,operation='返修镜头',
+                                            work_item=work_items.owner(d.get('workOrigin'),'revise'))
             elif action=='mm-cast':
                 speaker=str(d.get('speaker','')).strip()
                 if not speaker:raise ValueError('请填写角色名。')
@@ -505,28 +665,48 @@ class Handler(BaseHTTPRequestHandler):
                     update(dict(phase='cast',state='working',text=text,detail='读取角色年龄与声线设定'))
                     return mm.casting(str(d.get('title',''))[:160],speaker[:80],str(d.get('note',''))[:500],str(d.get('script',''))[:10000],
                                       activity=lambda event:update(dict(phase='cast',text=text,**event)))
-                result=task(cast,report=True,model_job=True)
+                result=task(cast,report=True,model_job=True,operation='选择配音声线')
             elif action=='mm-settings':result=mm.save_settings(d)
             elif action=='mm-voice':
-                result=mm.synth(d,tool('ffmpeg'))
-            elif action=='voice':result=task(lambda update:voice_request(d,update),report=True)
-            elif action=='visual':result=task(lambda update:visual_review(d['packets'],update),report=True,model_job=True)
-            elif action=='global':result=task(lambda update:global_rule(d['project'],d['role'],d['rule'],update),report=True,model_job=True)
+                with operations.track('合成 MiniMax 配音'):result=mm.synth(d,tool('ffmpeg'))
+            elif action=='voice':result=task(lambda update:voice_request(d,update),report=True,operation='生成参考对白',
+                                           work_item=work_items.owner(d.get('workOrigin'),'voice'))
+            elif action=='voice-batch':
+                def voice_batch(update):
+                    reference_voices(d['shots'],d['roles'],{'title':d.get('title',''),'script':d.get('script','')},update)
+                    return d['shots']
+                result=task(voice_batch,report=True,operation='批量替换对白',work_item=work_items.owner(d.get('workOrigin'),'voice-batch'))
+            elif action=='visual':result=task(lambda update:visual_review(d['packets'],update),report=True,model_job=True,operation='AI 审片',
+                                            work_item=work_items.owner(d.get('workOrigin'),'visual'))
+            elif action=='global':result=task(lambda update:global_rule(d['project'],d['role'],d['rule'],update),report=True,model_job=True,operation='应用全片角色设定',
+                                            work_item=work_items.owner(d.get('workOrigin'),'global'))
             elif action=='reframe':result=reframe(d['shot'],d['roles'])
             elif action=='export-preflight':
                 result=preflight_inputs(valid(d))
             elif action=='begin':
+                export_key=d.pop('exportWorkerID',None)
+                request_operation='导出预演'
+                operations.record(request_operation,'started')
                 preflight_inputs(valid(d)) # 在任何绘制或编码前提示缺少对白等可修正项目问题。
-                r=Render(d);renders[r.key]=r;result={'id':r.key,'cached':[f.is_file() for f in r.cache]}
+                r=Render(d);r.export_worker=export_key;renders[r.key]=r;result={'id':r.key,'cached':[f.is_file() for f in r.cache]}
+                if export_key:
+                    try:export_workers.attach(export_key,r.key)
+                    except KeyError:
+                        clean_worker_render(r.key,True)
+                        raise ValueError('后台导出已结束。')
             elif action=='reuse':result=renders[d['id']].reuse(d['index'])
             elif action=='finish':
                 r=renders[d['id']];result=r.finish(d.get('observations',{}),d.get('speeds',{}));renders.pop(r.key,None)
-                name=Path(result['path']).name
-                sig=hmac.digest(TOKEN.encode(),name.encode(),'sha256').hex()
-                result['preview']='/movie/'+sig+'/'+quote(name,safe='')
+                result['preview']=export_preview(result['path'])
+                if r.export_worker:
+                    result['workerCompleted']=export_workers.publish_export(r.export_worker,result,r.p)
+                operations.record('导出预演','succeeded')
             elif action=='abort':
                 r=renders.pop(d['id'],None)
-                if r:r.cancel()
+                if r:
+                    r.cancel()
+                    outcome='failed' if d.get('failed') is True else 'cancelled'
+                    operations.record('导出预演',outcome,RuntimeError() if outcome=='failed' else None)
                 result={'ok':True}
             elif action=='reveal':
                 target=Path(d['path']).resolve()
@@ -534,11 +714,15 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.Popen(['/usr/bin/open',str(target)]);result={'ok':True}
             else:raise ValueError('未知操作')
             self.reply(result)
-        except Conflict as e:self.reply({'error':str(e)},code=409)
-        except Exception as e:self.reply({'error':str(e)},code=400)
+        except Conflict as e:
+            operations.record(request_operation,'failed',e)
+            self.reply({'error':str(e)},code=409)
+        except Exception as e:
+            operations.record(request_operation,'failed',e)
+            self.reply({'error':str(e)},code=400)
 def recover_durable_tasks():
     # 只扫尚在处理的任务标记。即使没有用户打开作品，重启也会补写已经生成的最终结果。
-    for key in outline_store.pending():
+    for key in (*outline_store.pending(),*single_shots.saving_keys()):
         try:
             with lock:load_task(key)
         except (OSError,ValueError):
@@ -550,7 +734,9 @@ def cleanup():
     while True:
         time.sleep(60)
         for k,r in list(renders.items()):
-            if time.monotonic()-r.touch>1800 and not r.lock.locked():renders.pop(k,None);r.cancel()
+            if time.monotonic()-r.touch>1800 and not r.lock.locked():
+                renders.pop(k,None);r.cancel()
+                operations.record('导出预演','failed',TimeoutError())
 if __name__=='__main__':
     server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler);threading.Thread(target=cleanup,daemon=True).start()
     print(f'分镜预演工作台 http://127.0.0.1:{PORT}',flush=True);server.serve_forever()
