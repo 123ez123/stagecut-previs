@@ -165,7 +165,13 @@ export async function openLibrary(api,openSettings){
   const bar=element('div',undefined,'libBar');home.append(bar);
   const heading=element('h1',m?m.name:trash?'回收站':'项目库');heading.id='libraryHeading';heading.tabIndex=-1;
   home.dataset.view=m?'folder':trash?'trash':'projects';
-  if(m){bar.append(action('‹',()=>enter(null),'返回项目库'),heading,action('＋ 新建作品',()=>inputName('作品名称','',name=>mutate('episode',m,{name}))));
+  if(m){bar.append(action('‹',()=>enter(null),'返回项目库'),heading,action('＋ 新建作品',()=>inputName('作品名称','',async name=>{
+   // 不二次刷新列表：写入成功后的刷新失败不能被误认为“作品还没创建”。
+   const result=await api('library',{op:'episode',project:m.id,version:m.version,name});
+   const prior=new Set(m.episodes.map(e=>e.id)),episode=result.episodes.find(e=>!prior.has(e.id));
+   if(!episode){await refresh();report('作品已创建。请选择作品继续。');return;}
+   location.assign('/?'+new URLSearchParams({project:m.id,episode:episode.id,page:'script',fresh:'1'}));
+  })));
    const file=element('input');file.setAttribute('aria-label','导入作品工程');file.type='file';file.accept='.json';file.hidden=true;file.onchange=async()=>{try{await importData(m,JSON.parse(await file.files[0].text()));}catch(e){report(e);}};
    bar.append(action('导入工程',()=>file.click()),file);
    if(legacy.length)bar.append(action('旧版存档',()=>modal('导入旧版存档',box=>legacy.forEach(name=>box.append(action(name,async()=>{try{await importData(m,await api('library',{op:'legacy',name}));dlg.close();}catch(e){report(e);}}))))));

@@ -78,6 +78,8 @@ def public_task(record,since=None,clock=None):
         response={'state':'working','startedAt':record['startedAt'],'unchanged':True}
     else:
         response={k:v for k,v in record.items() if k not in ('source','assets','rehearsal')}
+    if record['state']=='error' and progress:
+        response['progress']={**progress,'state':'error','detail':record.get('message','任务未完成。')}
     if clock and (timing:=clock.snapshot()):response['timing']=timing
     return response
 
@@ -366,6 +368,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():return self.reply({'error':'local only'},code=403)
         path=urlparse(self.path).path
         if path.startswith('/movie/'):return self.play_export(path)
+        if path=='/api/work-readiness':
+            # Passive capability inventory only. Never run a model/voice endpoint here.
+            try:
+                cfg=ai.read()
+                model=('codex-available' if ai.cli_path() else 'unconfigured') if cfg['provider']=='codex' else ('compatible-configured' if cfg.get('baseUrl') and cfg.get('model') else 'unconfigured')
+            except ValueError:model='unavailable'
+            try:
+                local_voice=(sys.platform=='darwin' and Path('/usr/bin/say').is_file()) or bool(shutil.which('espeak-ng'))
+                voice='configured' if mm.public_settings()['configured'] else 'local-possible' if local_voice else 'unconfigured'
+            except ValueError:voice='unavailable'
+            return self.reply(dict(model=model,voice=voice,encoding=bool(shutil.which('ffmpeg') and shutil.which('ffprobe'))))
         if path=='/api/ai-settings':
             try:return self.reply(ai.public(ai.read()))
             except ValueError as error:return self.reply({'error':str(error)},code=400)

@@ -195,6 +195,21 @@ function edit(fn,{retime=true,visual=true}={}){
  redraw();
 }
 const editorPages=['script','stage','review'];
+let readinessRevision=0,openAISettings=null;
+async function refreshWorkReadiness(){
+ const current=++readinessRevision,button=$('refreshReadiness'),rows=$('readinessRows');
+ button.disabled=true;
+ const browser=stage.hasWebGL?'三维：浏览器已建立 WebGL；尚未验证导出。':'三维：此浏览器无 WebGL，可查看俯视摆位，不能导出画面。';
+ rows.textContent='正在读取本机配置。 '+browser;
+ try{
+  const caps=await api('work-readiness',undefined,AbortSignal.timeout(8000));
+  if(current!==readinessRevision)return;
+  const model=caps.model==='codex-available'?'AI：已找到本机 Codex，尚未验证实际模型回复。':caps.model==='compatible-configured'?'AI：已配置兼容接口，尚未验证实际模型回复。':caps.model==='unavailable'?'AI：无法读取连接配置，先检查设置。':'AI：没有可用的连接配置，先检查设置。';
+  const voice=caps.voice==='configured'?'对白：已配置 MiniMax，未试音。':caps.voice==='local-possible'?'对白：检测到可能可用的本机语音，尚未验证普通话。':caps.voice==='unconfigured'?'对白：未配置 MiniMax，当前未检测到可用本机语音。':'对白：无法读取配音配置，可先保留台词。';
+  rows.textContent=model+' '+browser+' '+voice+' '+(caps.encoding?'本机编码工具可用，未实际导出。':'本机编码工具不完整。');
+ }catch{if(current===readinessRevision)rows.textContent='暂时读不到本机配置，可刷新重查。 '+browser;}
+ finally{if(current===readinessRevision)button.disabled=false;}
+}
 function showPage(name,writeHistory=true){
  if(!editorPages.includes(name))return;
  if(name!=='stage'&&mode==='orbit')setMode('navigate');
@@ -367,8 +382,12 @@ function awaitingRehearsal(){
  return inEpisode&&!p.script?.trim()&&p.shots.length===1&&p.shots[0].name==='待排镜'&&p.shots[0].source==='待排镜';
 }
 function redraw(){
- const exportButton=$('export');
- exportButton.disabled=awaitingRehearsal()||!stage.hasWebGL;
+ const exportButton=$('export'),empty=awaitingRehearsal(),stagePage=$('stagePage');
+ $('emptyStage').hidden=!empty;
+ stagePage.querySelector('.workspace').hidden=empty;
+ stagePage.querySelector('.timeline').hidden=empty;
+ $('reviewExport').disabled=empty||!stage.hasWebGL;
+ exportButton.disabled=empty||!stage.hasWebGL;
  exportButton.title=!stage.hasWebGL?'浏览器不支持 WebGL，无法导出画面':exportButton.disabled?'排演出第一个镜头后即可导出':'导出当前预览及审片状态，正式签核请用审片并导出';
  idx=Math.min(idx,p.shots.length-1);frame=Math.max(0,Math.min(frame,shot().frames-1));$('title').textContent=p.title;$('meta').textContent=awaitingRehearsal()?'待排演':p.sets.length+' 场  /  '+p.shots.length+' 镜  /  24 fps';$('timelineInfo').textContent=p.shots.length+' 镜 · '+clock(sum());$('undo').disabled=!history.length;$('redo').disabled=!future.length;rail();inspector();draw();if(page==='script')breakdown();if(page==='review')review();}
 function currentPlan(){
@@ -1298,7 +1317,7 @@ async function runOutline(input,mode='watch'){
   if(controller.signal.aborted)return;
   const resume=record&&!e.alreadySaved&&(e.reconnect||received||e.canRetrySave||!record.job)&&sameOutline(input,inputForOutline());
   if(!resume)rememberOutline(null);
-  view.fail(e.alreadySaved?'导演单已保存，等待同步':e.canRetrySave?'导演单尚未保存':e.reconnect?'暂时无法获取进度':e.reason==='interrupted'?'拆镜已中断':'拆镜未完成');
+  view.fail(e.alreadySaved?'导演单已保存，等待同步':e.canRetrySave?'导演单尚未保存':e.reconnect?'暂时无法获取进度':e.reason==='interrupted'?'拆镜已中断':'拆镜未完成 · 不再等待');
   const box=document.createElement('div');box.id='outlineFailure';
   const note=document.createElement('p');note.setAttribute('role','alert');note.textContent=e.message;
   const retry=document.createElement('button');retry.id='retryOutline';
@@ -1307,7 +1326,10 @@ async function runOutline(input,mode='watch'){
    if(e.alreadySaved){download((p.title||'作品')+'-本页编辑.json',p);location.reload();}
    else runOutline(inputForOutline(),e.canRetrySave?'retry-save':'watch');
   };
-  box.append(note,retry);pane.append(box);status(e.message);
+  const draft=document.createElement('p');draft.textContent='当前页面的剧本未被这次失败覆盖。';
+ const settings=document.createElement('button');settings.type='button';settings.textContent='检查 AI 连接';settings.onclick=()=>openAISettings?.();
+ box.append(note,draft,retry);if(!e.alreadySaved&&!e.canRetrySave&&!e.reconnect)box.append(settings);
+ pane.append(box);status(e.message);
  }finally{
   view.stop();
   if(activeOutline===active){activeOutline=null;directorSheet();}
@@ -2004,7 +2026,8 @@ function wire(){
    if(e.taskState.timing)renderTaskTiming(host,e.taskState.timing);
    const retry=document.createElement('button');retry.type='button';retry.className='lime';
    retry.textContent='继续未完成的排演';retry.onclick=()=>{if(!persistent)closeDialog();split(false);};
-   host.append(retry);
+   const settings=document.createElement('button');settings.type='button';settings.textContent='检查 AI 连接';settings.onclick=()=>openAISettings?.();
+   host.append(retry,settings);
   },{background:persistent});
  }
  recoverRehearsal=async()=>{
@@ -2087,7 +2110,11 @@ async function boot(){
   });
   const requestedSettings=new URLSearchParams(location.search).get('settings')==='1';
   if(libraryHome){await openLibrary(api,openSettings);if(requestedSettings)openSettings();return;}
+  openAISettings=openSettings;
   $('projectMenu').before(settingsButton(openSettings));
+  $('checkModelSettings').onclick=openSettings;
+  $('refreshReadiness').onclick=()=>void refreshWorkReadiness();
+  $('emptyGoScript').onclick=()=>{showPage('script');$('scriptInput').focus();};
   stage=new Stage($('screen'),{allowGeometryOnly:true,onDemand:true});
   thumbStage=new Stage(document.createElement('div'),{offscreen:true,geometryOnly:!stage.hasWebGL});thumbStage.resize(224,126);
   $('webglNotice').hidden=stage.hasWebGL;
@@ -2146,11 +2173,16 @@ async function boot(){
    document.addEventListener('visibilitychange',()=>{if(document.hidden)remember();});
   }
   // 明确记录进入时的阶段，返回和刷新都定位原页，避免用户丢失上下文。
+  const firstLaunch=inEpisode&&!draft&&params.get('fresh')==='1';
+  if(params.has('fresh')){const link=new URL(location.href);link.searchParams.delete('fresh');window.history.replaceState(window.history.state,'',link);}
   const initialPage=inEpisode&&(!draft||(requested<0&&awaitingRehearsal()))?'script':'stage';
   const pageFromUrl=()=>{const value=new URLSearchParams(location.search).get('page');return editorPages.includes(value)?value:initialPage;};
   showPage(pageFromUrl(),false);
   window.addEventListener('popstate',()=>showPage(pageFromUrl(),false));
-  redraw();if(requested>=0){activeCard();revealClip();}$('saved').textContent=draft?'已恢复工程':'示例工程';status('本机工作台已就绪');
+  redraw();if(requested>=0){activeCard();revealClip();}
+  $('saved').textContent=draft?'已恢复工程':inEpisode?'新作品 · 待输入剧本':'示例工程';status('本机工作台已就绪');
+  if(firstLaunch&&page==='script'&&!requestedSettings)$('scriptInput').focus();
+  void refreshWorkReadiness();
   document.body.dataset.ready='true';if(requestedSettings)openSettings();else void recoverJobs();stage.ready.then(draw).catch(e=>status(e.message));
  }catch(e){status('启动失败：'+e.message);console.error(e);}
 }

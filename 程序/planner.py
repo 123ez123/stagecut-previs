@@ -85,17 +85,35 @@ def codex_activity(line):
         if match:return f'本机 Codex 正在重新连接（{match[1]}/{match[2]}）'
     return None
 
+def codex_failure_message(diagnostic=''):
+    # Expose only fixed user-facing categories, never raw CLI output or provider data.
+    if re.search(r'(?i)usage limit|quota exceeded|rate limit|too many requests|\b429\b',diagnostic):
+        return '本机 Codex 达到用量限制或请求过于频繁。本次已停止，可稍后重试。'
+    if re.search(r'(?i)not logged in|unauthenticated|unauthorized|invalid auth|\b401\b',diagnostic):
+        return '本机 Codex 鉴权失败。本次已停止，请检查工作台的 AI 连接。'
+    if re.search(r'(?i)failed to connect|connection refused|network is unreachable|could not resolve|dns error|error sending request',diagnostic):
+        return '本机 Codex 未能连接模型服务。本次已停止，请确认网络或切换已配置的连接。'
+    return '本机 Codex 未返回可用结果，本次已停止。请在设置中测试连接；当前无法确认失败原因。'
+
+
 def run_codex_progress(cmd,prompt,timeout,report):
     # 提示词可长于管道容量；先写临时输入，再独立读事件，避免读写互相阻塞。
-    with tempfile.TemporaryFile() as source:
+    with tempfile.TemporaryFile() as source,tempfile.TemporaryFile() as diagnostics:
         source.write(prompt.encode('utf-8'));source.seek(0)
         with subprocess.Popen([*cmd[:-1],'--json',cmd[-1]],stdin=source,stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL) as proc:
-            changes=Queue()
+                              stderr=diagnostics) as proc:
+            changes=Queue(); errors=[]
             def read_events():
                 try:
                     for line in proc.stdout:
                         detail=codex_activity(line)
+                        try:
+                            event=json.loads(line)
+                            if event.get('type') in ('error','turn.failed'):
+                                value=event.get('message') or event.get('error',{})
+                                if isinstance(value,dict):value=value.get('message','')
+                                if isinstance(value,str):errors.append(value[:1000]);del errors[:-8]
+                        except (UnicodeError,ValueError,AttributeError):pass
                         if detail:changes.put(detail)
                 finally:changes.put(None)
             reader=threading.Thread(target=read_events,daemon=True)
@@ -108,7 +126,9 @@ def run_codex_progress(cmd,prompt,timeout,report):
                     item=changes.get(timeout=remaining)
                     if item is None:break
                     report(item)
-                return proc.wait(timeout=max(0,deadline-monotonic()))
+                code=proc.wait(timeout=max(0,deadline-monotonic()))
+                end=diagnostics.seek(0,2);diagnostics.seek(max(0,end-12000))
+                return code,' '.join(errors)+' '+diagnostics.read(12000).decode(errors='replace')
             except Empty:
                 raise subprocess.TimeoutExpired(cmd,timeout) from None
             finally:
@@ -167,12 +187,13 @@ def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeou
                 notify('waiting','正在调用本机 Codex，等待建立会话')
                 try:
                     if progress_event:
-                        code=run_codex_progress(cmd,prompt,timeout,lambda detail:notify('waiting',detail))
+                        code,diagnostic=run_codex_progress(cmd,prompt,timeout,lambda detail:notify('waiting',detail))
                     else:
-                        code=subprocess.run(cmd,input=prompt,text=True,capture_output=True,timeout=timeout).returncode
+                        process=subprocess.run(cmd,input=prompt,text=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=timeout)
+                        code,diagnostic=process.returncode,process.stderr[-12000:]
                 except subprocess.TimeoutExpired:raise ModelRequestTimeout('本地 Codex 响应超时，请稍后再试。') from None
                 if code or not dest.is_file():
-                    raise RuntimeError('本地 Codex 调用失败，请检查本机登录、网络及额度。')
+                    raise RuntimeError(codex_failure_message(diagnostic))
                 reply=dest.read_text()
             try:
                 notify('validating','已收到完整回复，正在校验内容')

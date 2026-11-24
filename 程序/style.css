@@ -332,3 +332,11 @@ html[data-theme="深海"] :is(button:not(.lime):not(.play),input:not([type=range
 .brandHome{display:inline-flex;align-items:center;min-height:32px;padding:2px 4px;border:0;border-radius:4px;background:transparent;color:var(--ink);font:inherit;font-weight:650;text-decoration:none;cursor:pointer}
 .brandHome:hover{background:transparent;color:var(--lime)}
 .brandHome:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+
+/* StageCut internal-team first-use states */
+.teamReadiness{display:flex;gap:12px;align-items:center;justify-content:space-between;margin:12px 0;padding:12px 14px;border:1px solid var(--line,#555);border-radius:8px}
+.teamReadiness p{font-size:.83rem;line-height:1.45;margin:.3rem 0 0}
+.teamReadiness .row{gap:8px;flex-shrink:0}
+.emptyStage{padding:24px;max-width:44rem;margin:24px auto}
+#stagePage .workspace[hidden],#stagePage .timeline[hidden]{display:none!important}
+@media(max-width:720px){.teamReadiness{display:block}.teamReadiness .row{flex-wrap:wrap;margin-top:8px}}

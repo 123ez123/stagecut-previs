@@ -152,6 +152,7 @@ async function run(){
   const executable=findChrome();
   temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
   const origin=await startService();
+  if(process.argv.includes('--internal-team-flow'))return require('./internal_team_browser_flow.cjs')({origin,browser:await startBrowser(executable),errors});
   if(process.argv.includes('--settings-voice-flow'))return require('./settings_voice_flow.cjs')({origin,browser:await startBrowser(executable),waitFor});
   const rehearsal=process.argv.includes('--rehearsal-flow');
   if(rehearsal||process.argv.includes('--outline-flow')){
