@@ -71,7 +71,7 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await type('#aiBaseUrl',provider.url);await type('#aiModel','outline-test');await click('#aiSave');
     await until("document.querySelector('#aiSettingsStatus').textContent.includes('已保存')");await click('#aiClose');
     await click('.createTile');await nameDialog('拆镜流程验收');
-    await click('.libBar button[aria-label="＋ 新建作品"]');await nameDialog('站台的灯');await click('.episodeRow a');
+    await click('.libBar button[aria-label="＋ 新建作品"]');await nameDialog('站台的灯');
     await until("document.querySelector('#scriptInput')?.offsetHeight>0");
     await type('#scriptInput',source);await click('#planShots');await waitCall(1);
     await has('剧情节拍');assert.equal(await query("document.querySelector('#dialog').open"),false);
@@ -157,11 +157,11 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     assert.equal((await savedData()).planDraft.outline.cards.length,1);
     await shot('05-生成失败保留旧单');passed('再次生成收到 HTTP 503，页面给出失败原因、重试按钮，已保存的导演单仍在。');
     await click('#split');await waitCall(8);
-    await until("document.querySelector('#dialog').open && document.querySelector('#dlgTitle').textContent==='按导演单排演'");
-    await answer(8,503);await until("document.querySelector('#dlgTitle').textContent==='操作未完成'");
+    await until("document.querySelector('#rehearsalDock').dataset.running==='true' && !document.querySelector('#dialog').open");
+    await answer(8,503);await until("document.querySelector('#rehearsalDockBody [role=alert]')?.textContent.includes('HTTP 503')");
     assert.equal((await savedData()).planDraft.outline.cards.length,1);
     passed('从已有导演单进入排演会显示拍摄阶段；排演接口失败仍可保留已审导演单。');
-    await until("document.querySelector('#dlgBody button.lime')?.textContent==='继续未完成的排演'");
+    await until("document.querySelector('#rehearsalDockBody button.lime')?.textContent==='继续未完成的排演'");
     await browser.send('Page.reload',{ignoreCache:true});
     await until("document.querySelector('#split')?.textContent==='继续未完成的排演' && document.querySelector('#scriptNext')?.textContent.includes('HTTP 503')");
     assert.equal(provider.requests.length,8);

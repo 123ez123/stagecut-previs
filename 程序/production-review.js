@@ -1,3 +1,4 @@
+import {missingPropMotions} from './motion-representation.js';
 import {dialogueEvents} from './audio-timeline.js';
 // 数值、画面意见、人工复看的原话分别保留。有意遮挡可以说明；已证实的错误需要返修。
 export const dimensions={physics:'物理速度',camera:'拍摄',blocking:'调度',occlusion:'遮挡',rhythm:'节奏',pose:'朝向姿态'};
@@ -59,6 +60,7 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
   }
   // 距离是导演预计，一项表演可能由数段动作构成。未能对应的对象列为待查，防止漏拍道具。
   const planned=s.directorCard?.previs?.motions||[];
+  for(const missing of missingPropMotions(p,s))add('blocking',missing,true);
   for(const a of s.actions||[]){
    if(!a.teleport&&!a.elastic)continue;
    const name=p.roles?.find(v=>v.id===a.actor)?.name||a.actor;

@@ -22,13 +22,14 @@ PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); ta
 # 每次核验规则或渲染方式变化，旧的通过记录都须重算。
 import hashlib
 REVIEW_BUILD=hashlib.sha256(STYLE.encode()+b''.join((ROOT/name).read_bytes() for name in
-    ('qa.js','shot-continuity.js','production-review.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
+    ('qa.js','shot-continuity.js','production-review.js','motion-representation.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
 store=LocalProjectStore(SAVE/'项目库')
 outline_store=OutlineStore(SAVE/'.拆镜任务',store)
 rehearsals=RehearsalStore(SAVE/'.排演任务',store)
 def safe(name):return re.sub(r'[^\w\u4e00-\u9fff.-]+','-',name).strip('.-')[:55] or '工程'
 def unique():return uuid.uuid4().hex[:12]
 def valid(p):
+    if p.get('rehearsePreviewOnly'):raise ValueError('已通过镜头是只读预览，请返回正式工程编辑或导出。')
     if p.get('format')!='stagecut/1' or p.get('fps')!=24 or not p.get('roles') or not p.get('sets') or not p.get('shots'):raise ValueError('工程缺少有效角色、场景或镜头')
     keys=[s['id'] for s in p['shots']]
     if len(keys)!=len(set(keys)):raise ValueError('镜号重复')
@@ -132,7 +133,9 @@ def task(fn,report=False,model_job=False,outline=None,assets=None,source=None,re
                 if rehearsal:rehearsals.remember(key,record)
         try:
             if model_job:
-                with ai.session():value=fn(update) if report else fn()
+                with ai.session():
+                    if rehearsal:value=fn(update,on_batch=lambda index,batch:rehearsals.keep_batch(key,index,batch))
+                    else:value=fn(update) if report else fn()
             else:value=fn(update) if report else fn()
             with lock:
                 record=tasks[key]
@@ -388,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
             try:return self.reply(mm.public_settings())
             except ValueError as error:return self.reply({'error':str(error)},code=400)
         if path=='/minimax':return self.reply((ROOT/'minimax.html').read_bytes(),'text/html')
-        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':3})
+        if path=='/api/info':return self.reply({'app':'stagecut','token':TOKEN,'directorSheet':2,'reviewBuild':REVIEW_BUILD,'dialogueTracks':1,'cameraDesk':2,'outlineProgress':2,'taskProgress':3,'rehearsalPreview':1})
         if path.startswith('/api/task/'):
             since=parse_qs(urlparse(self.path).query).get('since',[None])[0]
             try:
@@ -442,6 +445,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({'ok':True,'copy':copy},headers={'X-Draft-Revision':revision(dest)})
             elif action=='rehearsal-current':
                 with lock:result=rehearsals.current(d['project'],d['episode'],load_task)
+            elif action=='rehearsal-preview':
+                # 读磁盘与编译快照不占任务更新锁；返回时核对作品仍指向同一版排演。
+                def read_record(key):
+                    with lock:return dict(load_task(key))
+                result=rehearsals.preview(d['project'],d['episode'],d.get('job'),read_record,SAVE/'.拆镜断点')
+                if result['job']:
+                    with lock:current=rehearsals.current(d['project'],d['episode'],load_task)
+                    if current['job']!=result['job']:raise Conflict('作品已发生修改，请重新打开排镜页。')
+                if result['project']:
+                    # 单独标注发给浏览器的副本，正式结果仍可在完成全片核验后正常保存。
+                    result['project']={**result['project'], 'rehearsePreviewOnly':True}
             elif action=='rehearsal-commit':
                 with lock:result=rehearsals.commit(d,load_task,valid)
             elif action=='outline-retry-save':
@@ -465,9 +479,9 @@ class Handler(BaseHTTPRequestHandler):
                         entry=load_task(key)
                         found={'job':key,'startedAt':entry['startedAt'],'state':entry['state']} if entry else {'job':None}
                     return self.reply(found)
-                def make(update):
+                def make(update,on_batch=None):
                     if d.get('manual'):return manual(d['script'],d.get('settings',''))
-                    project=split_ai(d['script'],d.get('settings',''),d.get('library',[]),update,SAVE/'.拆镜断点',outline_only=action=='outline',approved=d.get('outline'),progress_event=update)
+                    project=split_ai(d['script'],d.get('settings',''),d.get('library',[]),update,SAVE/'.拆镜断点',outline_only=action=='outline',approved=d.get('outline'),progress_event=update,on_batch=on_batch)
                     if action=='outline':return project
                     return with_voices(project,update)
                 # 场景参考改变后，用户主动生成时应开启新任务。恢复查询只依赖作品与已保存的文字。

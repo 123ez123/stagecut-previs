@@ -132,7 +132,10 @@ async function startBrowser(executable, profileName='browser') {
     const center=await evaluate(`(async()=>{const e=document.querySelector(${literal});e.scrollIntoView({block:'nearest',inline:'nearest'});
       await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
       const b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
-      if(!b.width||!b.height||!e.contains(document.elementFromPoint(x,y)))throw Error('控件被遮住：'+${literal});return {x,y};})()`);
+      const hit=document.elementFromPoint(x,y);
+      if(!b.width||!b.height||!e.contains(hit))throw Error('控件被遮住：'+${literal}+
+        '，点击位置 '+Math.round(x)+','+Math.round(y)+'，实际命中 '+(hit?.closest('[id]')?.id||hit?.tagName||'窗口外'));
+      return {x,y};})()`);
     for(const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
       await send('Input.dispatchMouseEvent',{type,buttons,button:'left',clickCount:1,...center});
   }
@@ -154,9 +157,13 @@ async function run(){
   const origin=await startService();
   if(process.argv.includes('--internal-team-flow'))return require('./internal_team_browser_flow.cjs')({origin,browser:await startBrowser(executable),errors});
   if(process.argv.includes('--settings-voice-flow'))return require('./settings_voice_flow.cjs')({origin,browser:await startBrowser(executable),waitFor});
-  const rehearsal=process.argv.includes('--rehearsal-flow');
+  if(process.argv.includes('--partial-preview-copy')){
+    return require('./partial_preview_flow.cjs').checkCopy({origin,temporary,openBrowser:profile=>startBrowser(executable,profile),errors});
+  }
+  const partialOnly=process.argv.includes('--partial-preview-flow');
+  const rehearsal=partialOnly||process.argv.includes('--rehearsal-flow');
   if(rehearsal||process.argv.includes('--outline-flow')){
-    return require(rehearsal?'./rehearsal_browser_flow.cjs':'./outline_browser_flow.cjs')({origin,temporary,waitFor,errors,
+    return require(rehearsal?'./rehearsal_browser_flow.cjs':'./outline_browser_flow.cjs')({origin,temporary,waitFor,errors,partialOnly,
       restartService:async()=>{await stopChild(serviceProcess);await startService(new URL(origin).port);},
       openBrowser:profile=>startBrowser(executable,profile)});
   }
@@ -239,7 +246,7 @@ async function run(){
   await click('.tileOpen[aria-label="回归样本"]');await until("!!document.querySelector('.projectBible')");
 
   await click('.libBar button[aria-label="＋ 新建作品"]');await nameDialog('试播集');
-  await click('.episodeRow a');await until("document.body.dataset.ready==='true' && !!window.stagecut?.project && !!location.search.match(/episode=/)",'进入分集');
+  await until("document.body.dataset.ready==='true' && !!window.stagecut?.project && !!location.search.match(/episode=/)",'进入分集');
   assert.equal(await evaluate('stagecut.project.title'),'试播集');
   await click('header [data-open-settings]');await until("document.querySelector('#aiSettingsDialog').open && !document.querySelector('#aiFields').disabled");await click('#aiClose');
   console.log('通过：空库新建项目、零默认集、手动建集并打开。');
@@ -253,6 +260,11 @@ async function run(){
   await send('Page.reload',{ignoreCache:true});
   await until("document.body.dataset.ready==='true' && document.querySelector('[aria-current=page]')?.dataset.page==='review'",'刷新保留审片位置');
   await click('[data-page="stage"]');
+  await click('#projectMenu summary');
+  await evaluate("const th=document.getElementById('themeChoice');th.value='云白';th.dispatchEvent(new Event('change',{bubbles:true}))");
+  assert.equal(await evaluate('document.documentElement.dataset.theme'),'云白');
+  await click('#examples');await click('[data-example="8"]');
+  await until("stagecut.project.title==='过闸' && document.querySelectorAll('#rail .clip').length===7",'内置样片');
   await send('Emulation.setDeviceMetricsOverride',{width:1024,height:700,deviceScaleFactor:1,mobile:false});
   await click('[data-tab="quick"]');
   await checkSubjectArrow();
@@ -265,11 +277,6 @@ async function run(){
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
   console.log('通过：后退、前进、刷新回到同一制作阶段，拖机位仅在机位页，1024 像素宽可直接点击。');
 
-  await click('#projectMenu summary');
-  await evaluate("const th=document.getElementById('themeChoice');th.value='云白';th.dispatchEvent(new Event('change',{bubbles:true}))");
-  assert.equal(await evaluate('document.documentElement.dataset.theme'),'云白');
-  await click('#examples');await click('[data-example="8"]');
-  await until("stagecut.project.title==='过闸' && document.querySelectorAll('#rail .clip').length===7",'内置样片');
   for(const tab of ['roles','set']){
     await click('[data-tab="'+tab+'"]');
     await checkFieldRow('#inspector .propertyRow:has(.roleColorFields)');
@@ -375,10 +382,11 @@ async function run(){
   await click('#libraryBack');await until("document.body.dataset.ready==='true' && !!document.querySelector('.episodeRow a')",'保存回项目库');
   await click('.episodeRow a');
   await until("document.body.dataset.ready==='true' && !!window.stagecut?.project && stagecut.project.shots.some(s=>s.dialogue?.some(l=>l.track==='对白 1'))",'分集重新打开后保留音轨');
-  // 模拟一次磁盘保存冲突，Logo 须留在现场，重试后直接回到所有项目。
+  // 保存返回冲突时，Logo 留在现场；核对磁盘版本后才能返回所有项目。
   await evaluate(`window.failHomeSave=true;const realFetch=window.fetch.bind(window);window.fetch=(u,o)=>{if(window.failHomeSave&&String(u)==='/api/library'&&o?.body&&JSON.parse(o.body).op==='save'){window.failHomeSave=false;return Promise.resolve(new Response(JSON.stringify({error:'回归测试保存冲突'}),{status:409}));}return realFetch(u,o);};`);
   await click('#brandHome');await until("!window.failHomeSave && !document.querySelector('#brandHome').disabled && document.querySelector('#status').textContent.includes('保存失败')");
   assert(await evaluate("location.search.includes('episode=')"));
+  await click('#verifySave');await until("document.querySelector('#saveRecovery').hidden",'核对保存回执');
   await click('#brandHome');await until("location.search==='' && !!document.querySelector('.tileOpen')",'工作台品牌直达所有项目');
   assert.equal(await evaluate("document.documentElement.dataset.theme"),'云白');assert.deepEqual(errors,[]);
   console.log('通过：整集显示多句对白、新建轨道、换轨、保存重开；浏览器脚本异常为零。');

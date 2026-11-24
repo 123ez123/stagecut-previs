@@ -51,3 +51,18 @@ stage.shots[0].directorCard.previs.motions=[row(0,1,1),row(2,1,1)];assert.deepEq
 stage.shots[0].directorCard.previs.motions=[{...row(0,3.5),mode:'特殊'}];assert.deepEqual(take(early),[]);
 stage.shots[0].directorCard.previs.motions=[row(0,3.5)];stage.shots[0].takeWindows={};assert.deepEqual(take(early),[]);
 console.log('通过：等距离、等全镜均速仍发现起动和停稳偏差；排除多段、往返、采样缺口、附着物、重名、特殊运动及子剪镜头');
+
+// 特殊速度只免除现实限速，不能令镜头里必须有的实体自动消失。
+const {missingPropMotions}=await import('../程序/motion-representation.js');
+const placedProp={id:'S009',scene:'canal',prop:{name:'彩色糖纸船'}};
+const absent={id:'S011',scene:'canal',directorCard:{previs:{motions:[
+ {object:'彩色糖纸船',mode:'特殊',distanceM:1.75,durationSeconds:4.25},
+ {object:'彩色糖纸船',mode:'现实',distanceM:.23,durationSeconds:.75},
+ {object:'星河',mode:'特殊',distanceM:3,durationSeconds:1}
+]}}};
+const example={shots:[placedProp,absent],sets:[{id:'canal'}]};
+assert.equal(missingPropMotions(example,absent).length,1);
+assert.match(missingPropMotions(example,absent)[0],/彩色糖纸船/);
+assert.deepEqual(missingPropMotions(example,{...absent,scene:'别的场次'}),[]);
+assert.deepEqual(missingPropMotions(example,{...absent,prop:placedProp.prop}),[]);
+assert.deepEqual(missingPropMotions({...example,sets:[{id:'canal',blocks:[{name:'彩色糖纸船（白模）'}]}]},absent),[]);
