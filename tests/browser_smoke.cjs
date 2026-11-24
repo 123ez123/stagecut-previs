@@ -277,6 +277,20 @@ async function run(){
   await click('[data-tab="shot"]');
   await checkSubjectArrow();
   await until("(()=>{const panel=document.getElementById('inspector'),orbit=document.getElementById('orbit');const r=orbit.getBoundingClientRect();return panel.scrollTop===0 && r.bottom<=panel.getBoundingClientRect().bottom && orbit.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()","小窗口机位首屏能直接点拖机位");
+  const cameraButtonState=() => evaluate(`[...document.querySelectorAll('#inspector .cameraActions button')].map(button=>{
+    const style=getComputedStyle(button);
+    return [button.getAttribute('aria-pressed'),style.backgroundColor,style.borderColor,style.boxShadow];
+  })`);
+  const idleCameraButtons=await cameraButtonState();
+  assert.equal(idleCameraButtons.length,3);
+  assert.equal(idleCameraButtons[0][0],'false');
+  assert.deepEqual(idleCameraButtons[0],idleCameraButtons[1]);
+  assert.deepEqual(idleCameraButtons[0],idleCameraButtons[2]);
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await click('#compactSettings');
+  await until("document.querySelector('#orbit')?.offsetWidth>0",'手机宽度打开机位属性');
+  assert.deepEqual(await cameraButtonState(),idleCameraButtons);
+  await click('#compactSettings');
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
   console.log('通过：后退、前进、刷新回到同一制作阶段，拖机位仅在机位页，1024 像素宽可直接点击。');
 
@@ -308,6 +322,10 @@ async function run(){
 
   // 右窗应在编辑首尾帧和按住原机位对照期间继续走自己的时钟。
   await click('[data-tab="shot"]');await click('#orbit');
+  const activeCameraButtons=await cameraButtonState();
+  assert.equal(activeCameraButtons[0][0],'true');
+  assert.notEqual(activeCameraButtons[0][3],idleCameraButtons[0][3]);
+  assert.deepEqual(activeCameraButtons.slice(1),idleCameraButtons.slice(1));
   await until("Number(document.querySelector('.loopScreen')?.dataset.frame)>0",'本镜开始独立循环');
   assert(await evaluate("Math.abs(document.getElementById('screen').clientWidth-document.querySelector('.loopScreen').clientWidth)<3"));
   await click('.duetControls button:nth-child(2)');
@@ -322,7 +340,8 @@ async function run(){
   await until("document.getElementById('compareCamera').getAttribute('aria-pressed')==='false'",'释放原机位');
   await click('.duetControls button:last-child');
   assert(await evaluate("!document.querySelector('.loopScreen')&&document.getElementById('screen').closest('.viewerWell')!==null"));
-  console.log('通过：等宽双画面、编辑尾帧、按住原机位对照时独立循环、结束后恢复单画面。');
+  assert.deepEqual(await cameraButtonState(),idleCameraButtons);
+  console.log('通过：机位工具仅选中时高亮、等宽双画面、编辑尾帧、按住原机位对照时独立循环、结束后恢复单画面。');
   await click('[data-camera-kit="low"]');await click('#endKey');await click('#orbit');
   const eye=await evaluate("(()=>{const c=document.querySelector('#screen canvas:not([hidden])').getBoundingClientRect();return {x:c.x+c.width/2,y:c.y+c.height/2}})()");
   await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,...eye});

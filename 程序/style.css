@@ -84,7 +84,7 @@ main{max-width:none;padding:0 clamp(10px,1.5vw,30px) 8px}
 #legend{border-top:1px solid var(--border);padding:4px 12px;background:#1e2123}#legend:empty{display:none}
 .quickhead{margin:0 0 3px;font-size:11px}.quickhead b{color:var(--muted)}.quickhead+h3{font-size:16px;line-height:1.45;margin:0 0 9px;font-weight:600}
 .shotActions,.sectionLine,.keyPair{display:flex;align-items:center;gap:6px}.shotActions button{flex:1;background:#292d2e;font-size:12px}.shotActions button:first-child{background:var(--accent-wash);border-color:var(--accent-border);color:var(--accent-ink)}
-.quickSection{margin:11px 0;padding-top:10px;border-top:1px solid var(--border)}.sectionLine{justify-content:space-between}.sectionLine h4{margin:0;font-size:13px;color:#efe9de}.sectionLine .frameLink{padding:0;color:var(--accent-ink)}
+.quickSection{margin:11px 0;padding-top:10px;border-top:1px solid var(--border)}.sectionLine{justify-content:space-between}.sectionLine h4{margin:0;font-size:13px;color:#efe9de}.sectionLine .frameLink{padding:0;color:var(--muted)}
 .preset{margin:7px 0 0;gap:4px}.preset button{padding:5px;background:#272b2e;border-color:#414548}.preset button[aria-pressed=true],#mapToggle[aria-pressed=true]{border-color:var(--accent-border);background:var(--accent-wash);color:var(--accent-ink)}
 .keyPair{gap:0;padding:2px;border-radius:5px;background:#15181a}.keyPair button{padding:2px 8px;border:0;font-size:12px;background:transparent}.keyPair button.on{background:var(--accent-wash);color:var(--accent-ink)}
 .cameraActions{margin:7px 0}.cameraActions button{width:100%;padding:4px}.duo,.trip{min-width:0}.duo>*{min-width:0}

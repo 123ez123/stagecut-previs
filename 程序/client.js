@@ -1004,7 +1004,6 @@ function inspector(){
   $('reframe').onclick=async()=>{try{await fitPreset(s,s.lens,$('camMove').value);}catch(e){status(e.message);}};
   bindCameraRoute(s);cameraTools(host,s);cameraRestoreControls(s,host);
   $('orbit').onclick=()=>{pause();setMap(false);frame=key?s.frames-1:0;draw();setMode(mode==='orbit'?'navigate':'orbit');inspector();};
-  $('orbit').classList.toggle('on',mode==='orbit');
  }else if(tab==='actor'){
    const a=actor();who=a.actor;const e=key?'end':'start',travel=motion(p,s,a);
    const role=p.roles.find(r=>r.id===a.actor),vehicle=['赛车','汽车'].includes(role.profile);
