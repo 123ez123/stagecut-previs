@@ -46,6 +46,7 @@ class MiniMaxDefaultTest(unittest.TestCase):
         with patch.object(voices,'speak') as local,patch.object(mm,'casting') as cast,patch.object(mm,'synth') as cloud:
             s=self.generate(self.shot(),defer=True)
             self.assertIn('MiniMax API Key',s['dialogue'][0]['voicePending'])
+            self.assertIn('选择本机音色',s['dialogue'][0]['voicePending'])
             self.assertNotIn('clip',s['dialogue'][0])
             with self.assertRaisesRegex(ValueError,'MiniMax API Key'):self.generate(self.shot())
             for fn in (local,cast,cloud):fn.assert_not_called()

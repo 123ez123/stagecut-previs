@@ -535,6 +535,13 @@ function breakdown(){
 }
 const openPerformances=new WeakSet();
 const referenceVoices={auto:'MiniMax · 自动选角', 'local-auto':'本机 · 自动选择',tingting:'婷婷 · 普通话',eddy:'Eddy · 普通话',grandpa:'Grandpa · 老年男声',espeak:'eSpeak · 离线参考音'};
+function pendingVoiceMessage(line){
+ const voice=p.roles.find(r=>r.name===line.speaker)?.referenceVoice;
+ // 旧工程的提示保留了当时的 MiniMax 配置。切换本机音色后显示现在可执行的操作。
+ if(voice&&voice!=='auto'&&Object.hasOwn(referenceVoices,voice)&&line.voicePending.includes('MiniMax API Key'))
+  return '已选本机音色，可直接点「补配本镜缺失对白」。';
+ return line.voicePending;
+}
 function generatedReference(line){
  return line.voiceProvider==='minimax'||line.voiceProvider==='macos'||line.voiceProvider==='espeak'||/^cmn(?:\+|$)/.test(line.voice||'');
 }
@@ -766,7 +773,7 @@ function compositionPanel(s,host){
  '<div class="row">'+button('reactionCut','切到反应')+'</div>'+
  '<details><summary>镜头信息</summary>'+field('镜头名','shotName',s.name)+field('时长 · 秒','duration',(s.frames/24).toFixed(2),'number','min=".25" step=".05"')+field('这一镜要看见什么','intent',s.intent)+field('对应原文','source',s.source)+field('入镜状态','entry',s.entry)+field('出镜状态','exit',s.exit)+'</details>'+
  '<details><summary>导演笔记</summary>'+(s.emotion?'<p>'+esc(s.emotion.owner+' · '+s.emotion.before+' → '+s.emotion.after)+'</p><p>'+esc(s.emotion.view+' · '+s.emotion.why)+'</p>':'')+field('为什么在这里切','cutNote',s.cut||'')+field('交给 Seedance 的表演','perfNote',s.performance||'')+'</details>'+
- '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句'+((s.dialogue||[]).some(l=>l.voicePending)?' · 待配':'')+'</summary>'+((s.dialogue||[]).some(l=>l.voicePending)?'<p class="hint">'+esc(s.dialogue.find(l=>l.voicePending).voicePending)+'</p>':'')+'<label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','补配本镜缺失对白')+'</details>'+
+ '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句'+((s.dialogue||[]).some(l=>l.voicePending)?' · 待配':'')+'</summary>'+((s.dialogue||[]).some(l=>l.voicePending)?'<p class="hint">'+esc(pendingVoiceMessage(s.dialogue.find(l=>l.voicePending)))+'</p>':'')+'<label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','补配本镜缺失对白')+'</details>'+
  '<div class="sep"></div><div class="row">'+button('quickAI','AI 改这一镜')+button('quickOut','导出本镜')+'</div>';
  const primary=host.querySelector('.quickSection');
  host.querySelector('h3').insertAdjacentHTML('afterend','<div class="quickPlayback">'+button('playShot','单镜回放')+'</div>');

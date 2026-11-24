@@ -4,7 +4,7 @@
 #scriptPage #manual{border-color:transparent;background:transparent;color:var(--muted)}
 #reviewPage .findingPoints{margin:10px 0;padding-inline-start:20px}
 #reviewPage .findingPoints li{margin:.4em 0}
-#reviewPage .findingPoints li::marker{color:var(--gold)}
+#reviewPage .findingPoints li::marker{color:var(--warning)}
 #reviewPage .reviewNote input{width:100%;margin:.4rem 0}
 #reviewPage .reviewNote>summary,#reviewPage .moreFindings>summary{cursor:pointer;color:var(--muted)}
 #reviewPage .reviewcard:focus-visible{outline:2px solid var(--lime);outline-offset:-2px}
@@ -116,7 +116,7 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
  #scriptPage .scriptActions .row>button{min-height:40px}
 }
 
-.saveRecovery{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:.55rem .8rem;margin-bottom:.6rem;border-radius:.55rem;border:1px solid var(--border);border-inline-start:3px solid var(--gold);background:var(--surface);color:var(--ink)}
+.saveRecovery{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:.55rem .8rem;margin-bottom:.6rem;border-radius:.55rem;border:1px solid var(--border);border-inline-start:3px solid var(--warning);background:var(--surface);color:var(--ink)}
 .saveRecovery .row{gap:.48rem;flex-wrap:wrap}
 .saveRecovery button{min-height:32px}
 
@@ -126,4 +126,4 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
 .deliveryChecklist li p{grid-column:1;color:var(--muted)}
 .deliveryChecklist li button{grid-column:2;grid-row:1/3;min-height:36px}
 .deliveryChecklist .checkState-ok{color:var(--lime)}
-.deliveryChecklist .checkState-blocked{color:var(--gold)}
+.deliveryChecklist .checkState-blocked{color:var(--warning)}

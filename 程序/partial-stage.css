@@ -36,7 +36,7 @@
  .partialSequence {padding:4px 7px}
 }
 
-#partialWarning {margin:0 0 3px;color:var(--gold);font-size:12px}
+#partialWarning {margin:0 0 3px;color:var(--warning);font-size:12px}
 
 /* 后台排演面板悬浮在取景区域，给预览的播放条和镜头卡留出点击空间。 */
 body:has(#stagePage:not([hidden]).viewingCheckpoints) .rehearsalDock {bottom:8.5rem}

@@ -62,7 +62,7 @@ def speak(text,voice,wpm,cache,ffmpeg,native=None):
 
 def minimax_line(text,role,line,context,cache,ffmpeg,activity=None):
     cfg=mm.public_settings()
-    if not cfg['configured']:raise mm.ConnectionUnavailable('对白待配。请在「设置 → 配音」填写 MiniMax API Key，再补配本镜缺失对白。')
+    if not cfg['configured']:raise mm.ConnectionUnavailable('对白待配。可在「设置 → 配音」填写 MiniMax API Key，或在「全局 → 角色参考音」选择本机音色，再点「补配本镜缺失对白」。')
     voice=role.get('referenceVoice')
     if voice not in mm.VOICES:
         # 同一次排演的设定和剧本固定；同一角色的多句对白只做一次选角，避免逐句等待模型和声线漂移。
