@@ -628,10 +628,10 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         return out
 
 def clamp(v,a,b):return max(a,min(b,float(v)))
-def camera_keys(lens,move,actor,actions):
+def camera_keys(lens,move,actor,actions,shoulder=None):
     # 三机位位于同一侧；每个机位都有独立起止值，用户修改一个镜头不会覆盖其他机位。
     x,z=actor['start'][:2];ex,ez=actor['end'][:2]
-    def solve(x,z):
+    def solve(x,z,endpoint):
         h=actor.get('height',1.65); lift=actor.get('lift',0)
         aim=[x,h*.76+lift,z];fov=37
         if lens in ['全景','双人']:
@@ -642,17 +642,19 @@ def camera_keys(lens,move,actor,actions):
         elif lens=='俯拍':
             aim=[x,h*.40+lift,z];eye=[x+.50,5.3+lift,z+2.5];fov=42
         elif lens=='过肩' and len(actions)>1:
-            other=min((a for a in actions if a['actor']!=actor['actor']), key=lambda a:math.dist(a['start'][:2],[x,z]))
-            dx,dz=other['start'][0]-x,other['start'][1]-z;d=max(.1,math.hypot(dx,dz));dx/=d;dz/=d
-            eye=[other['start'][0]+dx*1.68+dz*.51,max(h,other.get('height',1.7))+.21+lift*.25,other['start'][1]+dz*1.68-dx*.51];fov=38
+            # 指定前景时，落幅使用同一角色的落点。自动选肩沿用原有机位，避免改写旧工程。
+            other=shoulder or min((a for a in actions if a['actor']!=actor['actor']),key=lambda a:math.dist(a['start'][:2],[x,z]))
+            sx,sz=other[endpoint if shoulder else 'start'][:2]
+            dx,dz=sx-x,sz-z;d=max(.1,math.hypot(dx,dz));dx/=d;dz/=d
+            eye=[sx+dx*1.68+dz*.51,max(h,other.get('height',1.7))+.21+lift*.25,sz+dz*1.68-dx*.51];fov=38
         elif lens=='细节':
             aim=[x,h*.63+lift,z];eye=[x+.52,h*.83+lift,z+1.47];fov=34
         else:
             eye=[x+.54,h*.96+lift,z+1.85];fov=34
         return dict(eye=eye,aim=aim,fov=fov)
-    a=solve(x,z);b=json.loads(json.dumps(a))
+    a=solve(x,z,'start');b=json.loads(json.dumps(a))
     if move!='固定':
-        b=solve(ex,ez);ax,ay,az=b['aim'];dx,dy,dz=[v-u for v,u in zip(b['eye'],b['aim'])]
+        b=solve(ex,ez,'end');ax,ay,az=b['aim'];dx,dy,dz=[v-u for v,u in zip(b['eye'],b['aim'])]
         factor={'推近':.76,'拉远':1.32}.get(move,1)
         b['eye']=[ax+dx*factor,ay+dy*factor,az+dz*factor]
         if move=='横移':b['eye'][0]+=.95
@@ -926,8 +928,14 @@ def global_rule(project,role_id,rule,progress=None):
 def reframe(shot,roles):
     actions=[]
     for a in shot['actions']:
-        r=next(r for r in roles if r['id']==a['actor']);actions.append(dict(a,height=r['height'],lift=r['lift'] if r['float'] else 0))
-    cams=camera_keys(shot['lens'],shot['move'],next(a for a in actions if a['actor']==shot['focus']),actions)
+        r=next(r for r in roles if r['id']==a['actor'])
+        if shot['lens']=='过肩' and r.get('framingAnchor') and a['actor']!=shot['focus']:continue
+        actions.append(dict(a,height=r['height'],lift=r['lift'] if r['float'] else 0))
+    focus=next(a for a in actions if a['actor']==shot['focus'])
+    shoulder=None
+    if shot['lens']=='过肩' and len(actions)>2:
+        shoulder=next((a for a in actions if a!=focus and a['actor']==shot.get('shoulderActor')),None)
+    cams=camera_keys(shot['lens'],shot['move'],focus,actions,shoulder=shoulder)
     if shot['lens'] in ('中景','近景','细节','全景'):
         temp=dict(shot,cameras=cams,scale={'细节':'特写'}.get(shot['lens'],shot['lens']))
         camera_stage(temp,next(r for r in roles if r['id']==shot['focus']))

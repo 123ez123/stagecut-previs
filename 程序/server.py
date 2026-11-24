@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 from seedance import package as seedance_package
 from render_cache import render_keys,remember,STYLE
 from single_shot import read_brief,build_single_shot
+from qwen_local_voice import local_available as qwen_available
 from voices import voice_shot,audio_tracks
 import minimax_voice as mm
 import ai_connection as ai
@@ -380,7 +381,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:model='unavailable'
             try:
                 local_voice=(sys.platform=='darwin' and Path('/usr/bin/say').is_file()) or bool(shutil.which('espeak-ng'))
-                voice='configured' if mm.public_settings()['configured'] else 'local-possible' if local_voice else 'unconfigured'
+                voice='qwen-local' if qwen_available() else 'configured' if mm.public_settings()['configured'] else 'local-possible' if local_voice else 'unconfigured'
             except ValueError:voice='unavailable'
             return self.reply(dict(model=model,voice=voice,encoding=bool(shutil.which('ffmpeg') and shutil.which('ffprobe'))))
         if path=='/api/ai-settings':

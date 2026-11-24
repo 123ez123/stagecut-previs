@@ -14,6 +14,9 @@ import voices
 
 class MiniMaxDefaultTest(unittest.TestCase):
     def setUp(self):
+        no_local_model=patch.object(voices,'local_available',return_value=False)
+        no_local_model.start()
+        self.addCleanup(no_local_model.stop)
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base=Path(self.temp.name)

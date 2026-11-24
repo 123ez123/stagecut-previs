@@ -10,7 +10,7 @@ import {renderSpeedInspector} from './speed-inspector.js';
 import {isSignalTransfer} from './signal-transfer.js';
 import {inheritedFixture,fixturePose,setFixtureKey} from './fixture-motion.js';
 import {rememberCameras,resetCamera,comparisonShot,restoreRenderedKey} from './camera-baseline.js';
-import {cameraKits,targetTrack,subjectValue,applyCameraKit,clearAimRigs} from './camera-kits.js';
+import {cameraKits,targetTrack,subjectValue,applyCameraKit,clearAimRigs,povOwners,applyPOVCamera,removePOVCamera} from './camera-kits.js';
 import {createTwinView} from './twin-view.js';
 import {createSingleShot} from './single-shot.js';
 import workspaceLayoutCSS from './workspace-layout.css';
@@ -199,7 +199,7 @@ function edit(fn,{retime=true,visual=true}={}){
  redraw();
 }
 const editorPages=['script','stage','review'];
-let readinessRevision=0,openAISettings=null;
+let readinessRevision=0,openAISettings=null,localVoiceReady=false;
 async function refreshWorkReadiness(){
  const current=++readinessRevision,button=$('refreshReadiness'),rows=$('readinessRows');
  button.disabled=true;
@@ -209,7 +209,8 @@ async function refreshWorkReadiness(){
   const caps=await api('work-readiness',undefined,AbortSignal.timeout(8000));
   if(current!==readinessRevision)return;
   const model=caps.model==='codex-available'?'AI：已找到本机 Codex，尚未验证实际模型回复。':caps.model==='compatible-configured'?'AI：已配置兼容接口，尚未验证实际模型回复。':caps.model==='unavailable'?'AI：无法读取连接配置，先检查设置。':'AI：没有可用的连接配置，先检查设置。';
-  const voice=caps.voice==='configured'?'对白：已配置 MiniMax，未试音。':caps.voice==='local-possible'?'对白：检测到可能可用的本机语音，尚未验证普通话。':caps.voice==='unconfigured'?'对白：未配置 MiniMax，当前未检测到可用本机语音。':'对白：无法读取配音配置，可先保留台词。';
+  localVoiceReady=caps.voice==='qwen-local';
+  const voice=localVoiceReady?'对白：本地千问可用，默认按角色选音。':caps.voice==='configured'?'对白：已配置 MiniMax，未试音。':caps.voice==='local-possible'?'对白：检测到可能可用的本机语音，尚未验证普通话。':caps.voice==='unconfigured'?'对白：未配置配音，也未检测到可用本机语音。':'对白：无法读取配音配置，可先保留台词。';
   rows.textContent=model+' '+browser+' '+voice+' '+(caps.encoding?'本机编码工具可用，未实际导出。':'本机编码工具不完整。');
  }catch{if(current===readinessRevision)rows.textContent='暂时读不到本机配置，可刷新重查。 '+browser;}
  finally{if(current===readinessRevision)button.disabled=false;}
@@ -254,7 +255,8 @@ function draw(){
  const meter=$('liveVehicleKph');
  if(meter){const speed=stage.cast[$('speedSubject').value]?.p.userData.speedKph;meter.textContent=Number.isFinite(speed)?speed.toFixed(1):'—';}
  if(mapOn)drawMap?.();
- $('shotCode').textContent=s.id;$('shotTitle').textContent=s.name;$('shotMeta').textContent=set().name+'  ·  '+s.lens+'  ·  '+s.move;
+ const pov=s.viewRig?.eyes&&p.roles.find(r=>r.id===s.viewRig.actor);
+ $('shotCode').textContent=s.id;$('shotTitle').textContent=s.name;$('shotMeta').textContent=set().name+'  ·  '+(pov?'主观 · '+pov.name:s.lens)+'  ·  '+s.move;
 }
 function pause(){if(playing)scheduleThumbs();playing=playingLoop=false;playSerial++;singleStop=null;player.stop();$('soundMeter').style.setProperty('--level','0%');const play=$('play');if(play)play.textContent='▶';}
 function locate(n,refresh=true){const {index:i,frame:local}=currentTimeline().at(n);const changed=i!==idx;idx=i;frame=local;if(changed){who=shot().focus;key=0;activeCard();if(!playing||!browsingDuringPlayback)revealClip();if(refresh)inspector();}draw();}
@@ -565,25 +567,27 @@ function breakdown(){
  list.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>choose(+b.dataset.goto,true));
 }
 const openPerformances=new WeakSet();
-const referenceVoices={auto:'MiniMax · 自动选角', 'local-auto':'本机 · 自动选择',tingting:'婷婷 · 普通话',eddy:'Eddy · 普通话',grandpa:'Grandpa · 老年男声',espeak:'eSpeak · 离线参考音'};
+const referenceVoices={auto:'默认 · 自动选角','qwen-Vivian':'本地千问 · 女声','qwen-Dylan':'本地千问 · 男声','qwen-Uncle_Fu':'本地千问 · 成熟男声',
+ 'minimax-auto':'MiniMax · 自动选角','local-auto':'本机 · 自动选择',tingting:'婷婷 · 普通话',eddy:'Eddy · 普通话',grandpa:'Grandpa · 老年男声',espeak:'eSpeak · 离线参考音'};
 function pendingVoiceMessage(line){
- const voice=p.roles.find(r=>r.name===line.speaker)?.referenceVoice;
+ const voice=p.roles.find(r=>r.name===line.speaker)?.referenceVoice||'auto';
  // 旧工程的提示保留了当时的 MiniMax 配置。切换本机音色后显示现在可执行的操作。
- if(voice&&voice!=='auto'&&Object.hasOwn(referenceVoices,voice)&&line.voicePending.includes('MiniMax API Key'))
+ if((voice==='auto'?localVoiceReady:voice!=='minimax-auto'&&Object.hasOwn(referenceVoices,voice))&&line.voicePending.includes('MiniMax API Key'))
   return '已选本机音色，可直接点「补配本镜缺失对白」。';
  return line.voicePending;
 }
 function generatedReference(line){
- return line.voiceProvider==='minimax'||line.voiceProvider==='macos'||line.voiceProvider==='espeak'||/^cmn(?:\+|$)/.test(line.voice||'');
+ return ['minimax','qwen-local','macos','espeak'].includes(line.voiceProvider)||/^cmn(?:\+|$)/.test(line.voice||'');
 }
 function referenceCast(){
- return p.roles.map(({id,name,rule,referenceVoice})=>({id,name,rule,referenceVoice}));
+ return p.roles.map(({id,name,rule,referenceVoice,gender,age})=>({id,name,rule,referenceVoice,gender,age}));
 }
 function refitRoleVoice(role){
  const shots=p.shots.map(s=>({s,lines:(s.dialogue||[]).filter(l=>l.speaker===role.name&&l.clip&&generatedReference(l))})).filter(x=>x.lines.length);
  if(!shots.length)return status('这个角色还没有可替换的参考对白。可先在构图页的「参考对白」补配。');
  const count=shots.reduce((n,x)=>n+x.lines.length,0);
- dialog('替换「'+role.name+'」的参考对白', '<p>'+((role.referenceVoice||'auto')==='auto'?'MiniMax 按账户用量计费。':'')+count+' 句 · '+shots.length+' 个镜头。保留原入点、对白轨及画面剪点。</p>'+button('confirmLocalRevoice','替换 '+count+' 句'));
+ const choice=role.referenceVoice||'auto',cloud=choice==='minimax-auto'||choice==='auto'&&!localVoiceReady||!Object.hasOwn(referenceVoices,choice);
+ dialog('替换「'+role.name+'」的参考对白', '<p>'+(cloud?'MiniMax 按账户用量计费。':'')+count+' 句 · '+shots.length+' 个镜头。保留原入点、对白轨及画面剪点。</p>'+button('confirmLocalRevoice','替换 '+count+' 句'));
  $('confirmLocalRevoice').onclick=()=>working('替换角色参考音',async()=>{
   const staged=[];let fallback=false;
   for(const {s,lines} of shots){
@@ -813,13 +817,23 @@ function legend(){
 function setMap(on){
  mapOn=on;$('mapCanvas').hidden=!on;$('mapToggle').textContent=on?'返回取景':'俯视摆位';$('mapToggle').setAttribute('aria-pressed',String(on));if(on){pause();setMode('navigate');drawMap?.();}
 }
-async function fitPreset(s,lens,move){
+let framingRequest=0;
+async function fitPreset(s,lens,move,shoulder=s.shoulderActor){
+ const request=++framingRequest;
  const scale=['双人','过肩'].includes(lens)?'中景':lens==='细节'?'特写':lens;
- const draft={...s,lens,move,scale};clearAimRigs(draft);draft.cameras=await api('reframe',{shot:draft,roles:p.roles});
+ const draft={...s,lens,move,scale};
+ if(lens==='过肩'&&shoulder&&shoulder!==s.focus&&s.actions.some(a=>a.actor===shoulder))draft.shoulderActor=shoulder;
+ else delete draft.shoulderActor;
+ clearAimRigs(draft);draft.cameras=await api('reframe',{shot:draft,roles:p.roles});
+ if(request!==framingRequest||shot()!==s)return;
  const off=new Stage(document.createElement('div'),{offscreen:true});
  try{off.resize(320,180);await coverage({...p,shots:[draft]},off);}
  finally{off.dispose();}
- if(shot()===s)edit(()=>{clearAimRigs(s);delete s.cameraParts;Object.assign(s,{lens,move,scale,cameras:draft.cameras});},{retime:false});
+ if(request===framingRequest&&shot()===s)edit(()=>{
+  clearAimRigs(s);delete s.cameraParts;
+  if(draft.shoulderActor)s.shoulderActor=draft.shoulderActor;else delete s.shoulderActor;
+  Object.assign(s,{lens,move,scale,cameras:draft.cameras});
+ },{retime:false});
 }
 function cameraRoute(s){
  const path=cameraPathMode(s);
@@ -839,9 +853,17 @@ function bindCameraRoute(s){
 }
 function compositionPanel(s,host){
  const preset=['全景','双人','中景','近景','过肩','细节'];
+ const cast=s.actions.filter(a=>!p.roles.find(r=>r.id===a.actor)?.framingAnchor);
+ const follow=cast.length===1;
+ const shoulders=cast.filter(a=>a.actor!==s.focus);
+ const shoulderPicker=s.lens==='过肩'&&shoulders.length>1?select('从谁肩后','shoulderSubject',
+  opt('','就近选择',s.shoulderActor||'')+shoulders.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,s.shoulderActor)).join('')):'';
  const screenplay=(s.dialogue||[]).map(l=>l.speaker+'｜'+l.text).join('\n');
  host.innerHTML='<div class="quickhead"><b>'+esc(s.tempo||'平稳')+'</b><span>'+esc(s.scale||s.lens)+' · '+esc(s.support||'平稳')+'</span></div><h3>'+esc(s.intent||s.name)+'</h3>'+
- '<section class="quickSection"><div class="sectionLine"><h4>构图</h4></div><div class="preset">'+preset.map((v,i)=>'<button data-preset="'+v+'" aria-pressed="'+(v===s.lens)+'" title="应用整镜 · '+['交代空间','两人同框','看动作','看反应','过肩看人','看道具'][i]+'">'+(v==='细节'?'特写':v)+'</button>').join('')+'</div></section>'+
+ '<section class="quickSection"><div class="sectionLine"><h4>构图</h4></div><div class="preset">'+preset.map((v,i)=>{
+  if(v==='过肩'&&follow)return '<button data-preset="过肩" aria-pressed="'+Boolean(s.cameraFollow&&!s.viewRig?.eyes)+'" title="让摄影机跟随本镜角色">跟随</button>';
+  return '<button data-preset="'+v+'" aria-pressed="'+(v===s.lens)+'" title="应用整镜 · '+['交代空间','两人同框','看动作','看反应','过肩看人','看道具'][i]+'"'+(v==='过肩'&&!cast.length?' disabled':'')+'>'+(v==='细节'?'特写':v)+'</button>';
+ }).join('')+'</div>'+shoulderPicker+'</section>'+
  '<div class="row">'+button('reactionCut','切到反应')+'</div>'+
  '<details><summary>镜头信息</summary>'+field('镜头名','shotName',s.name)+field('时长 · 秒','duration',(s.frames/24).toFixed(2),'number','min=".25" step=".05"')+field('这一镜要看见什么','intent',s.intent)+field('对应原文','source',s.source)+field('入镜状态','entry',s.entry)+field('出镜状态','exit',s.exit)+'</details>'+
  '<details><summary>导演笔记</summary>'+(s.emotion?'<p>'+esc(s.emotion.owner+' · '+s.emotion.before+' → '+s.emotion.after)+'</p><p>'+esc(s.emotion.view+' · '+s.emotion.why)+'</p>':'')+field('为什么在这里切','cutNote',s.cut||'')+field('交给 Seedance 的表演','perfNote',s.performance||'')+'</details>'+
@@ -865,7 +887,14 @@ function compositionPanel(s,host){
   s.actions.map(a=>{const plan=motion(p,s,a);return '<p>'+esc(p.roles.find(r=>r.id===a.actor)?.name)+' · '+plan.distance.toFixed(2)+' 米 · 峰值 '+plan.peak.toFixed(1)+' m/s · 朝向 '+Math.round(a.start[2])+'° → '+Math.round(a.end[2])+'°</p>';}).join('');host.append(card);
  }
  $('playShot').onclick=()=>{setMap(false);pause();frame=0;draw();play(true);};
- host.querySelectorAll('[data-preset]').forEach(b=>b.onclick=async()=>{const lens=b.dataset.preset;try{await fitPreset(s,lens,s.move);}catch(e){status(e.message);}});
+ host.querySelectorAll('[data-preset]').forEach(b=>b.onclick=async()=>{
+  const lens=b.dataset.preset;
+  if(lens==='过肩'&&follow){
+   framingRequest++;edit(()=>applyCameraKit(stage,p,s,'follow',cast[0].actor),{retime:false});return;
+  }
+  try{await fitPreset(s,lens,s.move);}catch(e){status(e.message);}
+ });
+ bind('shoulderSubject',async id=>{try{await fitPreset(s,'过肩',s.move,id);}catch(e){status(e.message);inspector();}});
  bind('cutNote',v=>edit(()=>s.cut=v));bind('perfNote',v=>edit(()=>s.performance=v));$('quickAI').onclick=()=>oneDialog('revise',idx);$('quickOut').onclick=()=>exportFilm(true);
  function readLines(){const originalLines=[...(s.dialogue||[])];const raw=$('lineText').value,wait=Math.max(0,Math.min(30,+$('linePause').value||0));let lines=[];
  for(const text of raw.split(/\n/).filter(x=>x.trim())){const parts=text.match(/^([^｜|：:]+)[｜|：:](.+)$/);if(!parts){status('每行请写成：角色｜台词');return null;}const speaker=parts[1].trim(),words=parts[2].trim();
@@ -1062,16 +1091,25 @@ function inspector(){
  }else if(tab==='shot'){
   const cam=s.cameras[key];
   const names=s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,s.focus)).join('');
+  const pov=s.viewRig?.eyes?s.viewRig.actor:'',owners=povOwners(p,s);
+  const rigOwner=pov&&p.roles.find(r=>r.id===pov);
+  if(rigOwner&&!owners.some(r=>r.id===pov))owners.push(rigOwner);
+  const povTarget=select('POV · 谁的眼睛','povSubject',opt('','常规机位',pov)+owners.map(r=>opt(r.id,r.name,pov)).join(''));
   host.innerHTML='<h3>摄影机</h3>'+select('拍谁','takeSubject',names)+
    '<div class="sectionLine"><h4>关键帧</h4><div class="keyPair">'+button('startKey','起点')+button('endKey','终点')+'</div></div>'+
    '<div class="cameraActions">'+button('orbit','拖机位')+button('aimHere','对准主体')+button('pickDetail','部件特写')+'</div>'+
    field('焦距 · mm','focal',focalLength(cam.fov).toFixed(1),'number','min="8.5" max="115.7" step="0.1"')+
    '<div class="lensPresets">'+[24,35,50,85].map(mm=>'<button data-mm="'+mm+'" title="'+mm+' 毫米">'+mm+'</button>').join('')+'<small>mm</small></div>'+
-   '<section class="quickSection"><div class="sectionLine"><h4>拍法</h4><small>整镜</small></div><div class="preset">'+cameraKits.map(([id,label])=>'<button data-camera-kit="'+id+'" title="整镜应用'+label+'">'+label+'</button>').join('')+'</div></section>'+
+   '<section class="quickSection"><div class="sectionLine"><h4>拍法</h4><small>整镜</small></div><div class="preset">'+cameraKits.map(([id,label])=>'<button data-camera-kit="'+id+'" title="整镜应用'+label+'">'+label+'</button>').join('')+'</div>'+povTarget+'</section>'+
    '<details><summary>路线与稳定方式</summary>'+cameraRoute(s)+select('稳定方式','support',['平稳','轻手持','追拍手持'].map(v=>opt(v,v,s.support||'平稳')).join(''))+
    select('镜头运动','camMove',['固定','推近','拉远','横移','绕拍'].map(v=>opt(v,v,s.move)).join(''))+button('reframe','重设整镜机位')+'</details>'+
    '<details id="lensOptions"><summary>倾斜、注视与跟随</summary></details>';
   bind('focal',v=>edit(()=>cam.fov=Math.max(10,Math.min(100,verticalFov(Math.max(8.5,+v||35)))),{retime:false}));
+  $('povSubject').disabled=!owners.length;
+  $('povSubject').title=owners.length?'选择本镜的第一人称视点角色':'本镜没有可作为第一人称的角色';
+  bind('povSubject',id=>edit(()=>{
+   if(id)applyPOVCamera(stage,p,s,id);else removePOVCamera(stage,p,s);
+  },{retime:false}));
   bind('support',v=>edit(()=>s.support=v,{retime:false}));
   for(const b of host.querySelectorAll('[data-camera-kit]'))b.onclick=()=>edit(()=>applyCameraKit(stage,p,s,b.dataset.cameraKit,$('takeSubject').value),{retime:false});
   $('reframe').onclick=async()=>{try{await fitPreset(s,s.lens,$('camMove').value);}catch(e){status(e.message);}};

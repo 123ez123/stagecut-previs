@@ -15,7 +15,7 @@ export function createConnectionSettings(api, openVoice) {
    </div>
    <button type="button" id="aiTest">测试连接</button>
   </fieldset>
-  <div class="connectionVoice"><div><h3>对白配音</h3><p>默认使用 MiniMax</p></div><button id="aiVoiceSettings" type="button" title="在新窗口配置 MiniMax 密钥并试音">配音设置与试音 ↗</button></div>
+  <div class="connectionVoice"><div><h3>对白配音</h3><p>默认优先使用已安装的本地千问</p></div><button id="aiVoiceSettings" type="button" title="在新窗口配置 MiniMax 密钥并试音">MiniMax 设置与试音 ↗</button></div>
   <p class="connectionHint" id="aiScopeNote">连接设置用于本机全部项目。测试会发起模型请求，可能产生少量费用。</p>
   <div class="connectionFooter"><div class="connectionFeedback"><p id="aiSettingsStatus" role="status" aria-live="polite"></p><progress id="aiSettingsProgress" aria-labelledby="aiSettingsStatus" hidden></progress></div><button type="button" id="aiRetry" hidden>重新读取</button><button type="submit" id="aiSave" class="lime">保存设置</button></div>
   <div id="aiLeave" class="connectionLeave" hidden><span>有尚未保存的设置</span><button type="button" id="aiKeep">继续编辑</button><button type="button" id="aiDiscard">放弃修改</button></div>

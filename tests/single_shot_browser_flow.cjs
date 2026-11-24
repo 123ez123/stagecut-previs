@@ -67,7 +67,26 @@ module.exports=async function({origin,program,browser,errors}){
   assert.deepEqual(listed.find(p=>p.id===ordinary.id),ordinary);
   assert.equal(listed.filter(p=>p.singleShot).length,1);
 
-  await click('[data-tab="shot"]');await click('#lensOptions > summary');
+  await click('[data-tab="shot"]');
+  const rig="stagecut.project.shots[0].viewRig";
+  for(const role of project.roles.slice(0,2)){
+   await evaluate(`(()=>{const select=document.getElementById('povSubject');select.value=${JSON.stringify(role.id)};select.dispatchEvent(new Event('change'));})()`);
+   assert.equal(await evaluate(rig+'.actor'),role.id);
+   assert.equal(await evaluate(rig+'.eyes'),true);
+  }
+  await evaluate("(()=>{const select=document.getElementById('povSubject');select.value='';select.dispatchEvent(new Event('change'));})()");
+  assert.equal(await evaluate(rig),undefined);
+  assert.deepEqual(await evaluate('stagecut.project.shots[0].cameras'),project.shots[0].cameras);
+  await click('[data-tab="quick"]');
+  assert.equal(await evaluate("!!document.querySelector('#shoulderSubject')"),false);
+  await click('[data-preset="过肩"]');
+  await until("!!document.querySelector('#shoulderSubject')",'选择过肩才显示前景角色');
+  const shoulder=project.roles[2].id;
+  await evaluate(`(()=>{const select=document.getElementById('shoulderSubject');select.value=${JSON.stringify(shoulder)};select.dispatchEvent(new Event('change'));})()`);
+  await until("stagecut.project.shots[0].shoulderActor==="+JSON.stringify(shoulder),'过肩前景角色写入本镜');
+  assert.equal(await evaluate('stagecut.project.shots[0].focus'),project.shots[0].focus);
+  await click('#undo');await click('#undo');await click('[data-tab="shot"]');
+  await click('#lensOptions > summary');
   await click('#rollKey');await send('Input.insertText',{text:'0'});
   const beforeRoll=project.shots[0].cameras[0].roll||0;
   await evaluate("(()=>{const roll=document.querySelector('#rollKey');roll.value=12;roll.dispatchEvent(new Event('change'));})()");
@@ -91,7 +110,17 @@ module.exports=async function({origin,program,browser,errors}){
   ].join('\n'),output],{encoding:'utf8'});
   assert.equal(checked.status,0,checked.stderr);
   assert.deepEqual(JSON.parse(checked.stdout),[1,project.shots[0].frames]);
+  const solo=structuredClone(project);
+  solo.title='单人跟随测试';
+  solo.roles=solo.roles.slice(0,1);solo.shots[0].actions=solo.shots[0].actions.slice(0,1);
+  const savedSolo=await post('library',{op:'createSingle',request:crypto.randomUUID().replaceAll('-',''),data:solo});
+  await send('Page.navigate',{url:origin+'/?'+new URLSearchParams({project:savedSolo.id,episode:savedSolo.episodes[0].id,page:'stage'})});
+  await until("document.body.dataset.ready==='true' && stagecut.project.title==='单人跟随测试'");
+  assert.equal(await evaluate(`document.querySelector('[data-preset="过肩"]').textContent`),'跟随');
+  await click('[data-preset="过肩"]');
+  assert.equal(await evaluate('stagecut.project.shots[0].cameraFollow.actor'),solo.roles[0].id);
+  assert.notEqual(await evaluate('stagecut.project.shots[0].lens'),'过肩');
   assert.deepEqual(errors,[]);
-  console.log('通过：首页直达、麦克风被拒提示、模拟转写自动生成、阶段进度、独立保存、微调刷新、单镜视频和 XML 导出。');
+  console.log('通过：首页直达、模拟语音到单镜生成和导出、多人 POV、过肩选人、单人跟随。');
  }finally{fakeModel.closeAllConnections();await new Promise(resolve=>fakeModel.close(resolve));}
 };

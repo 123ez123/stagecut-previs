@@ -1,7 +1,8 @@
-"""生成可编辑的参考对白。默认 MiniMax，明确选择本机音色时使用离线引擎。"""
+"""生成可编辑的参考对白。自动配音优先采用已安装的本地千问，明确选定的系统或云端音色单独保留。"""
 from array import array
 from voicefiles import dialogue_events,prepare_line,writewav,SPF
 import minimax_voice as mm
+from qwen_local_voice import VOICES as QWEN_VOICES,local_available,local_speak
 import base64,hashlib,json,math,os,re,shutil,subprocess,sys,tempfile,wave
 from functools import lru_cache
 from pathlib import Path
@@ -31,6 +32,53 @@ def preferred_voice(roles,speaker):
         elif re.search('父亲|男士|男声|男性|男孩',note):choice='eddy'
         else:choice=('tingting','eddy')[idx%2]
     return NATIVE_NAMES[choice],ESPEAK[idx%len(ESPEAK)]
+
+def qwen_cast(role, speaker, title):
+    # 本地选角只读年龄、性别与角色说明，不用在线模型。未知角色按名字稳定分配，换镜后声线一致。
+    metadata = str(role.get('age') or '')
+    if metadata.isdecimal():
+        metadata += '岁'
+    rule = role.get('rule') or ''
+    age = mm.age_from_note(metadata) or mm.age_from_note(rule) or mm.age_from_note(speaker)
+    gender = mm.gender_from_note(str(role.get('gender') or '')) or mm.gender_from_note(rule) or mm.gender_from_note(speaker)
+    preset = mm.EPISODE.get(speaker) if 'JET MOTO GO' in (title or '').upper() else None
+    if preset:
+        age,gender = age or preset[0],gender or preset[1]
+    index = int.from_bytes(hashlib.sha256(speaker.encode()).digest()[:2],'big')
+    if gender == '女':
+        return 'Vivian'
+    if gender == '男':
+        return 'Uncle_Fu' if age in ('成年','老年') or re.search('成熟|低沉男声|低沉的男声',rule) else 'Dylan'
+    pool = ('Vivian','Uncle_Fu') if age == '老年' else ('Vivian','Dylan')
+    return pool[index % len(pool)]
+
+
+def qwen_emotion(line, shot):
+    # 传给声音引擎的指令只来自固定情绪表。别人的反应以及整段导演笔记不会串进这句对白。
+    requested = line.get('emotion')
+    if isinstance(requested,str) and requested in mm.EMOTIONS and requested != 'auto':
+        return requested
+    mood = shot.get('emotion')
+    cues = [requested] if isinstance(requested,str) else []
+    if isinstance(mood,dict) and mood.get('owner') == line['speaker']:
+        cues.append(mood.get('after',''))
+    labels = (
+        ('surprised','惊讶|惊喜|震惊|错愕|惊诧'),
+        ('fearful','害怕|惊恐|恐惧|惊慌|慌张|担忧'),
+        ('angry','愤怒|暴怒|气愤|生气|恼火'),
+        ('sad','悲伤|伤心|失落|沮丧|难过'),
+        ('disgusted','厌恶|嫌弃|反感'),
+        ('happy','高兴|开心|兴奋|欣喜|快乐'),
+        ('calm','平静|冷静|安定|从容|平和'),
+    )
+    for cue in cues:
+        if not isinstance(cue,str):
+            continue
+        for emotion,pattern in labels:
+            if re.fullmatch(pattern,cue.strip()):
+                return emotion
+    return 'auto'
+
 
 def speak(text,voice,wpm,cache,ffmpeg,native=None):
     cache.mkdir(parents=True,exist_ok=True)
@@ -105,13 +153,32 @@ def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False,progress=None):
         replace=line.pop('replaceLocalVoice',False)
         reuse=line.get('reuseVoiceIndex') is not None and defer and line.get('samples',0)>0
         if replace or not (existing or reuse):
-            explicit=role.get('referenceVoice','auto')
+            explicit=role.get('referenceVoice') or 'auto'
             local=explicit in NATIVE_NAMES or explicit in ('espeak','local-auto')
             try:
                 if len(text)>2000:raise ValueError('单句超过 2000 字，请拆分对白。')
-                if local:
+                wpm={'舒缓':155,'平稳':183,'紧张':215}.get(s.get('tempo'),180)
+                preset=explicit.removeprefix('qwen-') if explicit.startswith('qwen-') else None
+                if preset is not None and preset not in QWEN_VOICES:
+                    raise ValueError('选中的本机千问音色不可用，请重新选择音色。')
+                if preset is not None or (explicit in ('auto','local-auto') and local_available()):
+                    if preset is not None and not local_available():
+                        raise ValueError('已选择千问音色，请先安装本机模型，或更换角色参考音。')
+                    local=True
+                    voice=preset or qwen_cast(role,line['speaker'],context.get('title'))
+                    emotion=qwen_emotion(line,s)
+                    if progress:progress(index,len(lines),line['speaker'],'正在本机生成千问角色配音')
+                    try:
+                        clip,samples=local_speak(text,voice,emotion,wpm,cache,ffmpeg)
+                    except (OSError,subprocess.SubprocessError) as error:
+                        # 子进程的原始 FFmpeg 命令包含用户的缓存路径，不能写入可分享的工程。
+                        raise ValueError('本机千问配音未能生成音频，请检查本机模型和 FFmpeg 后重试。') from error
+                    if not isinstance(clip,str) or not clip or type(samples) is not int or samples<=0:
+                        raise ValueError('本机千问没有返回可播放的配音，请重试。')
+                    made=dict(clip=clip,samples=samples,voice=voice,voiceProvider='qwen-local',
+                              model='Qwen3-TTS-12Hz-1.7B-CustomVoice',emotion=emotion,wpm=wpm)
+                elif local:
                     native,voice=preferred_voice(roles,line['speaker'])
-                    wpm={'舒缓':155,'平稳':183,'紧张':215}.get(s.get('tempo'),180)
                     made=speak(text,voice,wpm,cache,ffmpeg,native)
                 else:
                     if defer and context.get('voiceError'):raise mm.ConnectionUnavailable(context['voiceError'])

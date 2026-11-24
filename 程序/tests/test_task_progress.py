@@ -43,6 +43,7 @@ class TaskProgressTests(unittest.TestCase):
             return {'voice':next(iter(voices.mm.VOICES))}
         with tempfile.TemporaryDirectory() as folder, patch.object(server,'SAVE',Path(folder)), \
                 patch.object(server,'tool',return_value='ffmpeg'), \
+                patch.object(voices,'local_available',return_value=False), \
                 patch.object(voices.mm,'public_settings',return_value={'configured':True,'region':'cn'}), \
                 patch.object(voices.mm,'casting',side_effect=cast) as casting, \
                 patch.object(voices.mm,'synth',return_value={'samples':4800,'clip':'audio'}) as synthesis:
