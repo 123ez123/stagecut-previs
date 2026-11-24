@@ -427,6 +427,25 @@ async function run(){
   for(let i=0;i<4;i++)await click('#undo');
   console.log('通过：倾斜滑条只修改选中的关键帧，布景预设、滑条、数字输入、俯视选中和撤销均可用。');
 
+  const sceneBlocksBefore=await evaluate('stagecut.project.sets[0].blocks');
+  await click('#addBlock');
+  await evaluate("(()=>{const type=document.querySelector('#blockType');type.value='手和前臂';type.dispatchEvent(new Event('change'));})()");
+  assert.equal(await evaluate("document.querySelector('#placeBlock').textContent"),'添加到本镜');
+  await click('#placeBlock');
+  const prop=await evaluate('stagecut.project.shots[0].closeupProps[0]');
+  assert.equal(prop.kind,'手和前臂');
+  assert.deepEqual(await evaluate('stagecut.project.sets[0].blocks'),sceneBlocksBefore);
+  assert.equal(await evaluate("document.querySelector('#blockChoice').selectedOptions[0].textContent"),prop.name+' · 本镜');
+  await click('#next');
+  assert(await evaluate(`![...document.querySelector('#blockChoice').options].some(option=>option.value===${JSON.stringify(prop.id)})`));
+  await click('#previous');await click('#frameCloseup');
+  const framed=await evaluate('stagecut.project.shots[0]');
+  assert.equal(framed.fixtureFocus,prop.id);assert.deepEqual(framed.cameras[0],framed.cameras[1]);
+  await click('#undo');await click('#undo');
+  assert.deepEqual(await evaluate('stagecut.project.sets[0].blocks'),sceneBlocksBefore);
+  assert.equal(await evaluate('stagecut.project.shots[0].closeupProps'),undefined);
+  console.log('通过：手和前臂只出现在选中镜头，特写机位与撤销可用，同场布景未改变。');
+
   // 在两种排镜视图间往返，验证播放帧、真实插入位置、音轨显隐共用同一份状态。
   const original=await evaluate('stagecut.project.shots.map(s=>s.id)');
   await evaluate("const seek=document.getElementById('seek');seek.value=17;seek.dispatchEvent(new Event('input'))");

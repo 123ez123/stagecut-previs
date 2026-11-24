@@ -1,4 +1,5 @@
 import {isSignalTransfer} from './signal-transfer.js';
+import {closeupPresets,sceneBlocks} from './closeup-props.js';
 import {detailFixture,fixtureReading,inspectHandProp} from './framing-target.js';
 import {defaultRampPercent} from './camera-path.js';
 import {reverseTravel,axisIntent} from './cut_axis.js';
@@ -84,6 +85,12 @@ export function validate(p){
  const ids=p.roles.map(r=>r.id),sets=p.sets.map(s=>s.id),vec=v=>Array.isArray(v)&&v.length===3&&v.every(number);
  for(const s of p.shots){
   if(!sets.includes(s.scene)||!Number.isInteger(s.frames)||s.frames<1||s.frames>14400||!Array.isArray(s.actions)||!s.actions.some(a=>a.actor===s.focus))fail('镜号 '+s.id);
+  if(s.closeupProps!==undefined){
+   if(!Array.isArray(s.closeupProps)||s.closeupProps.some(b=>!b||typeof b.id!=='string'||!b.id||typeof b.name!=='string'||!Object.hasOwn(closeupPresets,b.kind)||
+    ![b.x,b.y,b.z,b.yaw].every(number)||![b.w,b.h,b.d,b.scale].every(positive)))fail('本镜局部道具 '+s.id);
+   const blocks=sceneBlocks(p.sets.find(v=>v.id===s.scene),s);
+   if(new Set(blocks.map(b=>b.id)).size!==blocks.length)fail('本镜道具编号重复 '+s.id);
+  }
   if(!s.actions.every(a=>ids.includes(a.actor)&&vec(a.start)&&vec(a.end)&&number(a.speed)&&a.speed>0))fail('动作 '+s.id);
   for(const a of s.actions)for(const k of ['look','lookUp','lean','bank','via','liftKeys','gestureKeys'])if(a[k]!==undefined&&(!Array.isArray(a[k])||a[k].length!==2||!a[k].every(number)))fail('姿态或路线 '+s.id);
   for(const a of s.actions){

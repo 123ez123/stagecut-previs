@@ -5,6 +5,7 @@ import {raceCourse,drawRaceCourse,disposeRaceCourse,closestCourseFrame} from './
 import {applyTracking,cameraRoll} from './camera-kits.js';
 import {buildSilhouette,silhouetteBounds} from './silhouettes.js';
 import {pickSceneTarget} from './framing-target.js';
+import {sceneBlocks} from './closeup-props.js';
 import {stageSection,stageActor} from './reaction.js';
 import {cameraEye,cameraProgress} from './camera-path.js';
 import * as T from 'three';
@@ -185,6 +186,12 @@ function architecture(set,route){
       if(!wide){const edge=box(lit,color,face*headW*.5,y,0,.012,r*.80,d*.36);edge.material=lamp.material;}
      }
     }
+   }else if(item.kind==='手和前臂'){
+     box(solid,c,0,h*.49,-d*.145,w*.72,h*.98,d*.71);
+     box(solid,c,0,h*.35,d*.34,w,h*.70,d*.32);
+   }else if(item.kind==='脚'||item.kind==='鞋子'){
+     box(solid,c,0,h*.27,0,w,h*.54,d);
+     box(solid,c,0,h*.61,-d*.18,w*.88,h*.78,d*.55);
    }else if(item.kind==='树'){
      mesh(solid,rod,'#62594d',0,h*.24,0,w*.065,h*.48,d*.065);
      ball(solid,item.color?c:'#63846c',0,h*.66,0,w/2,h*.34,d/2);
@@ -373,7 +380,9 @@ export class Stage{
  }
  cameraData(){return {eye:this.cam.position.toArray(),aim:(this.orbit?.target||this.cameraAim).toArray(),fov:this.cam.fov};}
  prepare(p,shot){
-  const set=p.sets.find(v=>v.id===shot.scene);const route=raceCourse(p,set);const signature=(route?.signature||'')+'|'+set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor])+'|'+set.kind+'|'+JSON.stringify(set.blocks||[])+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
+  const base=p.sets.find(v=>v.id===shot.scene),blocks=sceneBlocks(base,shot);
+  const set=shot.closeupProps?.length?{...base,blocks}:base;
+  const route=raceCourse(p,base);const signature=(route?.signature||'')+'|'+set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor])+'|'+set.kind+'|'+JSON.stringify(blocks)+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
   if(signature!==this.sceneSignature){
     this.world.background.set(set.sky||'#adb7ac');
     const ambient=this.world.getObjectByProperty('type','HemisphereLight'),sun=this.world.getObjectByProperty('type','DirectionalLight');
@@ -689,7 +698,7 @@ export class Stage{
  }
  fixtureView(p,shot){
   const node=this.set.children.find(n=>n.userData.fixture===shot.fixtureFocus);
-  const spec=p.sets.find(s=>s.id===shot.scene)?.blocks.find(b=>b.id===shot.fixtureFocus);
+  const spec=sceneBlocks(p.sets.find(s=>s.id===shot.scene),shot).find(b=>b.id===shot.fixtureFocus);
   if(!spec||!node)return {visible:false,hidden:false};
   const pt=node.localToWorld(V(0,spec.h,0)),projected=pt.clone().project(this.cam);
   const visible=Math.abs(projected.x)<.9&&Math.abs(projected.y)<.88&&Math.abs(projected.z)<=1;

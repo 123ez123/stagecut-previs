@@ -9,6 +9,7 @@ import {outlineProgress,outlineSignature,watchOutline} from './outline-progress.
 import {renderSpeedInspector} from './speed-inspector.js';
 import {isSignalTransfer} from './signal-transfer.js';
 import {inheritedFixture,fixturePose,setFixtureKey} from './fixture-motion.js';
+import {closeupPresets,sceneBlocks,placeCloseup,frameCloseup,clearCloseupFocus} from './closeup-props.js';
 import {rememberCameras,resetCamera,comparisonShot,restoreRenderedKey} from './camera-baseline.js';
 import {cameraKits,targetTrack,subjectValue,applyCameraKit,clearAimRigs,povOwners,applyPOVCamera,removePOVCamera} from './camera-kits.js';
 import {createTwinView} from './twin-view.js';
@@ -673,7 +674,8 @@ function rangeField(label,id,value,min,max,step,clamped=false){
   '<input id="'+id+'" type="number" aria-label="'+esc(label)+'数值" step="any" value="'+value+'"'+
   (clamped?' min="'+min+'" max="'+max+'"':'')+'></div>';
 }
-function positionField(label,id,value,points){
+function positionField(label,id,value,points,precise=false){
+ if(precise){const center=Math.floor(value*2)/2;return rangeField(label+' · m',id,value,center-.5,center+1,.01);}
  const min=Math.floor((Math.min(-5,value,...points)-2)/5)*5;
  const max=Math.ceil((Math.max(5,value,...points)+2)/5)*5;
  return rangeField(label+' · m',id,value,min,max,.1);
@@ -824,13 +826,13 @@ async function fitPreset(s,lens,move,shoulder=s.shoulderActor){
  const draft={...s,lens,move,scale};
  if(lens==='过肩'&&shoulder&&shoulder!==s.focus&&s.actions.some(a=>a.actor===shoulder))draft.shoulderActor=shoulder;
  else delete draft.shoulderActor;
- clearAimRigs(draft);draft.cameras=await api('reframe',{shot:draft,roles:p.roles});
+ clearAimRigs(draft);clearCloseupFocus(draft);draft.cameras=await api('reframe',{shot:draft,roles:p.roles});
  if(request!==framingRequest||shot()!==s)return;
  const off=new Stage(document.createElement('div'),{offscreen:true});
  try{off.resize(320,180);await coverage({...p,shots:[draft]},off);}
  finally{off.dispose();}
  if(request===framingRequest&&shot()===s)edit(()=>{
-  clearAimRigs(s);delete s.cameraParts;
+  clearAimRigs(s);clearCloseupFocus(s);delete s.cameraParts;
   if(draft.shoulderActor)s.shoulderActor=draft.shoulderActor;else delete s.shoulderActor;
   Object.assign(s,{lens,move,scale,cameras:draft.cameras});
  },{retime:false});
@@ -946,7 +948,7 @@ function pointCamera(s,hit,closer,subjectId=null,partName=null){
  edit(()=>{
   if(other){delete other.aimTrim;s.cameras[opposite]=other;}
   if(partName||s.cameraParts){s.cameraParts??=[null,null];s.cameraParts[key]=partName;}
-  if(subjectId){s.focus=subjectId;who=subjectId;}clearAimRigs(s);s.cameras[key]=cam;setMode('navigate');},{retime:false});
+  if(subjectId){s.focus=subjectId;who=subjectId;clearCloseupFocus(s);}clearAimRigs(s);s.cameras[key]=cam;setMode('navigate');},{retime:false});
 }
 function bindShotSubject(s,panel){
  const watching=subjectValue(s.cameraLook)||s.lookLock||'',following=subjectValue(s.cameraFollow)||s.trackingId||'';
@@ -1199,29 +1201,42 @@ function inspector(){
  }else if(tab==='set'){
    const scene=set(),assets=scene.assets||[];if(!assets.some(a=>a.id===selectedAsset))selectedAsset=assets[0]?.id;
    const a=assets.find(a=>a.id===selectedAsset);
-   const blocks=scene.blocks||[],block=blocks.find(v=>v.id===blockId)||blocks[0];
+   const blocks=sceneBlocks(scene,s),block=blocks.find(v=>v.id===blockId)||blocks[0];
+   const local=s.closeupProps?.includes(block);
    const actors=s.actions.flatMap(action=>[action.start,action.end]);
    const position=(v,prefix)=>['x','y','z'].map((k,i)=>{
     const coords=[...assets,...blocks].map(item=>item[k]);
     if(k!=='y')coords.push(...actors.map(point=>point[k==='x'?0:1]));
-    return positionField(['左右','高度','前后'][i],prefix+k,v[k],coords);
+    return positionField(['左右','高度','前后'][i],prefix+k,v[k],coords,prefix==='block-'&&local);
    }).join('');
    host.innerHTML='<h3>'+esc(scene.name)+'</h3>'+select('镜头所在场次','changeScene',p.sets.map(v=>opt(v.id,v.name,scene.id)).join(''))+button('newScene','＋ 新场次')+select('本场简模','kind',['gallery','court','empty'].map((v,i)=>opt(v,['拱廊','露台','空场地'][i],scene.kind)).join(''))+button('loadAsset','＋ 添加场景图 / GLB')+'<p class="hint">图片作为场景参考板。GLB 按模型原点放置，可调比例和位置。支持自包含、未压缩的 GLB。</p>'+(a?select('本场资产','assetChoice',assets.map(v=>opt(v.id,v.name,a.id)).join(''))+position(a,'')+'<div class="duo">'+field('缩放','scale',a.scale,'number','step=".1"')+field('旋转 °','yaw',a.yaw,'number','step=".1"')+'</div>'+button('removeAsset','移除此资产'):'');
    const controls='<div class="sep"></div><h3>遮挡物</h3>'+button('addBlock','＋ 添加布景或道具');
-   host.insertAdjacentHTML('beforeend',controls+(block?select('本场遮挡物','blockChoice',blocks.map(v=>opt(v.id,v.name,block.id)).join(''))+position(block,'block-')+field('名称','blockName',block.name)+colorField('布景颜色','blockTint','blockHex',block.color||'#98a59d')+'<details><summary>跨场共用尺寸</summary>'+field('同一物件填写同一名称','sharedSize',block.sharedSize||'')+'</details><div class="trip">'+[['w','宽（米）'],['h','高（米）'],['d','厚（米）'],['yaw','旋转 °'],['scale','全场倍率']].map(([k,n])=>field(n,'block-'+k,block[k],'number','step=".1"')).join('')+'</div>'+button('removeBlock','移除此块'):''));
+   host.insertAdjacentHTML('beforeend',controls+(block?select('布景与道具','blockChoice',blocks.map(v=>opt(v.id,v.name+(s.closeupProps?.includes(v)?' · 本镜':''),block.id)).join(''))+
+    (local?button('frameCloseup','拍特写'):'')+position(block,'block-')+field('名称','blockName',block.name)+colorField('布景颜色','blockTint','blockHex',block.color||'#98a59d')+
+    (local?'':'<details><summary>跨场共用尺寸</summary>'+field('同一物件填写同一名称','sharedSize',block.sharedSize||'')+'</details>')+
+    '<div class="trip">'+[['w','宽（米）'],['h','高（米）'],['d','厚（米）'],['yaw','旋转 °'],['scale',local?'本镜倍率':'全场倍率']].map(([k,n])=>field(n,'block-'+k,block[k],'number','step="'+(local?'.01':'.1')+'"')).join('')+'</div>'+button('removeBlock','移除此块'):''));
    $('addBlock').onclick=()=>{const outdoor=['树','灌木','车','楼体'];
-    const options='<optgroup label="户外">'+outdoor.map(t=>opt(t,t==='车'?'静态车辆':t,'墙')).join('')+'</optgroup><optgroup label="其他布景">'+Object.keys(catalog.fixtures).filter(t=>!outdoor.includes(t)).map(t=>opt(t,t,'墙')).join('')+'</optgroup>';
-    dialog('添加遮挡物',select('形状','blockType',options)+button('placeBlock','添加到本场'));$('placeBlock').onclick=()=>{const kind=$('blockType').value;closeDialog();edit(()=>{const dims=catalog.fixtures[kind];
+    const options='<optgroup label="局部特写 · 仅本镜">'+Object.keys(closeupPresets).map(t=>opt(t,t,'墙')).join('')+'</optgroup><optgroup label="户外">'+outdoor.map(t=>opt(t,t==='车'?'静态车辆':t,'墙')).join('')+'</optgroup><optgroup label="其他布景">'+Object.keys(catalog.fixtures).filter(t=>!outdoor.includes(t)).map(t=>opt(t,t,'墙')).join('')+'</optgroup>';
+    dialog('添加布景或道具',select('形状','blockType',options)+button('placeBlock','添加到本场'));
+    bind('blockType',kind=>{$('placeBlock').textContent=Object.hasOwn(closeupPresets,kind)?'添加到本镜':'添加到本场';});
+    $('placeBlock').onclick=()=>{const kind=$('blockType').value;closeDialog();edit(()=>{
+     if(Object.hasOwn(closeupPresets,kind)){
+      const part=placeCloseup(scene,s,kind,stage.cameraData());
+      (s.closeupProps??=[]).push(part);blockId=part.id;return;
+     }
+     const dims=catalog.fixtures[kind];
      scene.blocks??=[];blockId=crypto.randomUUID();
-     let n=scene.blocks.length+1;while(scene.blocks.some(b=>b.name===kind+n))n++;
-     scene.blocks.push({id:blockId,kind,name:kind+n,w:dims[0],h:dims[1],d:dims[2],x:0,y:0,z:-1,yaw:0,scale:1});});};};
+     let n=scene.blocks.length+1;while(blocks.some(b=>b.name===kind+n))n++;
+     scene.blocks.push({id:blockId,kind,name:kind+n,w:dims[0],h:dims[1],d:dims[2],x:0,y:0,z:-1,yaw:0,scale:1});
+    },{retime:!Object.hasOwn(closeupPresets,kind)});};};
    if(block){
+    if(!local){
      const keys=s.fixtureKeys?.[block.id]||[],pose=fixturePose(keys.length?keys:inheritedFixture(p,s,block.id),frame/Math.max(1,s.frames-1));
      const f=document.createElement('details');f.innerHTML='<summary>本镜布景位移</summary>'+field('镜内帧（从 0 起）','fixtureFrame',frame,'number','min="0" max="'+(s.frames-1)+'"')+
        '<div class="trip">'+['左右 X','高度 Y','前后 Z'].map((label,i)=>field(label+' · 米','fixtureAxis'+i,+pose[i+1].toFixed(3),'number','step=".05"')).join('')+'</div>'+
        '<label><input type="checkbox" id="fixtureCarry">后镜沿用落点</label>'+button('fixtureKeyWrite','记录位置')+
        (keys.length?'<p class="hint">'+keys.map(k=>Math.round(k[0]*(s.frames-1))+' 帧').join('　')+'</p>':'');
-     $('blockName').closest('label')?.after(f);if(!f.isConnected)host.append(f);
+     $('blockName').closest('label').after(f);
      $('fixtureCarry').checked=keys.length?!!s.fixtureCarry?.includes(block.id):true;
      $('fixtureFrame').onchange=()=>{pause();frame=Math.min(s.frames-1,Math.max(0,Math.round(+$('fixtureFrame').value||0)));$('fixtureFrame').value=frame;draw();
        const pos=fixturePose(keys.length?keys:inheritedFixture(p,s,block.id),frame/Math.max(1,s.frames-1));for(let i=0;i<3;i++)$('fixtureAxis'+i).value=+pos[i+1].toFixed(3);
@@ -1230,7 +1245,21 @@ function inspector(){
        if(!xyz.every(Number.isFinite))return status('请输入有效的米制位移。');
        edit(()=>{frame=n;setFixtureKey(p,s,block.id,n,xyz,carry);},{retime:false});$('fixtureFrame')?.closest('details')?.setAttribute('open','');status('已记录 '+block.name+' 在第 '+n+' 帧的位置。');
      };
-     bind('blockChoice',v=>{blockId=v;inspector();});bind('blockTint',v=>edit(()=>{block.color=v;},{retime:false}));bindHex('blockHex',block,()=>block.color||'#98a59d');bind('blockName',v=>edit(()=>renameFixture(scene,block,v.trim()||'遮挡物')));
+     }else $('frameCloseup').onclick=()=>edit(()=>{
+      setMap(false);setMode('navigate');stage.at(p,s,key,false);
+      const camera=frameCloseup(stage,block);
+      clearAimRigs(s);delete s.cameraParts;delete s.cameraBend;delete s.requiredOnScreen;
+      if(s.takeWindows)delete s.takeWindows.camera;
+      Object.assign(s,{cameras:[camera,clone(camera)],move:'固定',cameraPath:'直线',lens:'细节',scale:'特写',fixtureFocus:block.id,viewSubject:block.name});
+     },{retime:false});
+     bind('blockChoice',v=>{blockId=v;inspector();});bind('blockTint',v=>edit(()=>{block.color=v;},{retime:false}));bindHex('blockHex',block,()=>block.color||'#98a59d');
+     bind('blockName',v=>edit(()=>{
+      const name=v.trim()||block.kind;
+      if(blocks.some(item=>item!==block&&item.name===name))throw Error('当前镜头已经有同名道具。');
+      if(!local){renameFixture(scene,block,name);return;}
+      if(s.fixtureFocus===block.id)s.viewSubject=name;
+      block.name=name;
+     },{retime:!local}));
      bind('sharedSize',v=>edit(()=>{block.sharedSize=v.trim();const other=fixtureCopies(block).find(a=>a!==block);
        if(other)for(const key of ['w','h','d','scale'])block[key]=other[key];
      }));
@@ -1240,11 +1269,16 @@ function inspector(){
       if(v.trim()===''||!Number.isFinite(value)||value<.001||value>limit){
        status('布景尺寸请填写 0.001 到 '+limit+' 米');inspector();return;
       }
-      edit(()=>sizeFixture(block,k,value));
+      if(local)edit(()=>{block[k]=value;},{retime:false});else edit(()=>sizeFixture(block,k,value));
      });
-     bind('block-scale',v=>edit(()=>sizeFixture(block,'scale',fixedSize(v))));
+     bind('block-scale',v=>{if(local)edit(()=>{block.scale=fixedSize(v);},{retime:false});else edit(()=>sizeFixture(block,'scale',fixedSize(v)));});
      bind('block-yaw',v=>edit(()=>{block.yaw=Number(v)||0;}));
-     $('removeBlock').onclick=()=>edit(()=>{scene.blocks=blocks.filter(v=>v!==block);for(const sh of p.shots.filter(sh=>sh.scene===scene.id)){
+     $('removeBlock').onclick=()=>edit(()=>{
+      if(local){
+       if(s.fixtureFocus===block.id)clearCloseupFocus(s);
+       s.closeupProps=s.closeupProps.filter(v=>v!==block);return;
+      }
+      scene.blocks=scene.blocks.filter(v=>v!==block);for(const sh of p.shots.filter(sh=>sh.scene===scene.id)){
        sh.events=(sh.events||[]).filter(e=>e.target!==block.name);if(sh.prop?.restOn===block.name)sh.prop=null;
      }});
    }
@@ -1597,6 +1631,8 @@ function insertContinuation(i){
  const ctx=contextAround('insert',i);
  edit(()=>{
   const template=ctx.prev||ctx.next,s=clone(template);s.id='S-'+crypto.randomUUID().slice(0,8);s.name='承接镜';delete s.directorCard;delete s.takeWindows;delete s.colorTag;s.frames=36;s.intent='';s.source='';s.entry=ctx.prev?.exit||'';s.exit=ctx.next?.entry||'';s.move='固定';delete s.cameraPath;delete s.cameraBend;s.cameras=[clone(template.cameras[ctx.prev?1:0]),clone(template.cameras[ctx.prev?1:0])];delete s.aiContext;s.dialogue=[];s.events=[];s.soundCues=[];delete s.trackingId;delete s.settleSeconds;delete s.camHoldOut;
+  clearCloseupFocus(s);
+  delete s.closeupProps;
   for(const a of s.actions){delete a.directorMotion;delete a.takeWindow;delete a.poseCues;delete a.takeTiming;delete a.teleport;delete a.elastic;const start=ctx.prev?a.end:a.start,end=ctx.next?.scene===s.scene?ctx.next.actions.find(v=>v.actor===a.actor)?.start:null;// 承接镜只取两个剪点的真实姿态，避免把上一镜整段冲刺或后仰重演一次。
    if(a.takeKeys?.length){const left=keySample(a,ctx.prev?1:0),following=ctx.next?.scene===s.scene&&ctx.next.actions.find(v=>v.actor===a.actor),right=following?.takeKeys?.length?keySample(following,0):left.slice();
     right[1]=(end||start)[0];right[2]=(end||start)[1];right[4]=(end||start)[2];a.takeKeys=[[0,...left.slice(1)],[1,...right.slice(1)]];
@@ -2035,7 +2071,7 @@ function wire(){
   }
  },commit:(h,dx,dz)=>edit(()=>{
    if(h.kind==='actor'){const a=shot().actions.find(a=>a.actor===h.id);const e=key?'end':'start';a[e][0]+=dx;a[e][1]+=dz;}
-   if(h.kind==='block'){const b=set().blocks.find(b=>b.id===h.id);b.x+=dx;b.z+=dz;}
+   if(h.kind==='block'){const b=sceneBlocks(set(),shot()).find(b=>b.id===h.id);if(b){b.x+=dx;b.z+=dz;}}
    if(h.kind==='bend'){const s=shot();s.cameraBend??=initialBend(s);s.cameraBend[0]+=dx;s.cameraBend[2]+=dz;manualCameraMove(s);}
    if(h.kind==='camera'){manualCameraMove(shot());const cam=shot().cameras[key];cam.eye[0]+=dx;cam.eye[2]+=dz;}
  })});

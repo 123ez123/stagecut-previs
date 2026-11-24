@@ -1,6 +1,7 @@
 // 机位关键帧始终存世界坐标。绑定额外补偿真实运动与首尾插值的差，因此手调关键帧后仍能跟车。
 import {Vector3,Raycaster} from 'three';
 import {partHit,wheelNode} from './framing-target.js';
+import {clearCloseupFocus} from './closeup-props.js';
 
 export const cameraKits=[
  ['ground','贴地跟拍'],['low','低机位仰拍'],['high','高空俯拍'],['dutch','倾斜构图']
@@ -91,13 +92,13 @@ function headView(stage,id){
  return {eye,aim:eye.clone().addScaledVector(dir,6)};
 }
 const povCameraFields=['cameras','viewRig','trackFixture','trackingId','lookLock','cameraLook','cameraFollow',
- 'cameraParts','cameraPath','cameraBend','move','camEase','camHoldIn','camHoldOut','support','directorCamera'];
+ 'cameraParts','cameraPath','cameraBend','move','camEase','camHoldIn','camHoldOut','support','directorCamera','fixtureFocus','viewSubject'];
 function captureCamera(shot){
  const fields=Object.fromEntries(povCameraFields.filter(k=>Object.hasOwn(shot,k)).map(k=>[k,structuredClone(shot[k])]));
  return {fields,cameraWindow:structuredClone(shot.takeWindows?.camera??null)};
 }
 function prepareEyeCamera(shot){
- clearAimRigs(shot);
+ clearAimRigs(shot);clearCloseupFocus(shot);
  for(const k of ['cameraParts','cameraBend','camHoldIn','camHoldOut'])delete shot[k];
  if(shot.takeWindows)delete shot.takeWindows.camera;
  Object.assign(shot,{cameraPath:'直线',move:'跟拍',camEase:'匀速',support:'平稳',directorCamera:true});
@@ -223,7 +224,7 @@ export function applyCameraKit(stage,p,s,name,selected){
   end.add(v(follow.points[1]).sub(v(follow.points[0])));
   end.y=start.y+to.y-from.y;
  }
- clearAimRigs(s);
+ clearAimRigs(s);clearCloseupFocus(s);
  s.cameraLook=watch;
  const follows=name==='ground'||name==='follow';
  if(follows)s.cameraFollow=follow;

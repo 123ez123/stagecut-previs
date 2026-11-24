@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,os,shutil,tempfile,re
 
 ROOT=Path(__file__).parent
-STYLE=hashlib.sha256(b'1280x720/24/mjpeg91/x264crf17'+b''.join((ROOT/n).read_bytes() for n in ('stage.js','silhouettes.js','reaction.js','camera-path.js','camera-kits.js','coast.js','race-course.js','fixture-motion.js','keytrack.js','posebeats.js','motion.js','performance.js','direction-intent.js','signal-transfer.js','catalog.json','package-lock.json'))).hexdigest()
+STYLE=hashlib.sha256(b'1280x720/24/mjpeg91/x264crf17'+b''.join((ROOT/n).read_bytes() for n in ('stage.js','closeup-props.js','silhouettes.js','reaction.js','camera-path.js','camera-kits.js','coast.js','race-course.js','fixture-motion.js','keytrack.js','posebeats.js','motion.js','performance.js','direction-intent.js','signal-transfer.js','catalog.json','package-lock.json'))).hexdigest()
 def digest(data):
     return hashlib.sha256(json.dumps(data,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
 def render_keys(p):

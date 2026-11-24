@@ -1,9 +1,10 @@
 import {isSignalTransfer} from './signal-transfer.js';
+import {sceneBlocks} from './closeup-props.js';
 // 从导演单指定的拍摄对象找实物，避免在钟面、仪表等插入镜里误把持有者当主体。
 import {Box3, Sphere, Vector2, Vector3, Raycaster} from 'three';
 
 export function detailFixture(p,shot){
- const blocks=p.sets.find(s=>s.id===shot.scene)?.blocks||[];
+ const blocks=sceneBlocks(p.sets.find(s=>s.id===shot.scene),shot);
  if(shot.fixtureFocus)return blocks.find(b=>b.id===shot.fixtureFocus);
  if((shot.prop&&!isSignalTransfer(p,shot)) || !['近景','特写'].includes(shot.scale)||!shot.viewSubject)return null;
  const named=blocks.map(block=>({block,name:block.name.split(/[（(]/)[0].trim()}))

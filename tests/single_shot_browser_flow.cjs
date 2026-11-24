@@ -96,6 +96,21 @@ module.exports=async function({origin,program,browser,errors}){
   const editorUrl=await evaluate('location.href');
   await send('Page.reload');await until("document.body.dataset.ready==='true' && stagecut.project.shots[0].cameras[0].roll===12");
   assert.equal(await evaluate('location.href'),editorUrl);
+  await click('[data-tab="set"]');
+  for(const kind of ['脚','鞋子','手和前臂']){
+   await click('#addBlock');
+   await evaluate(`document.querySelector('#blockType').value=${JSON.stringify(kind)}`);
+   await click('#placeBlock');
+   assert.equal(await evaluate('stagecut.project.shots[0].closeupProps.at(-1).kind'),kind);
+  }
+  // 用独特的测试色检查导出像素，防止工程字段保存了、视频却没有画出局部道具。
+  await evaluate("(()=>{const tint=document.querySelector('#blockTint');tint.value='#f020f0';tint.dispatchEvent(new Event('change'));})()");
+  await click('#frameCloseup');
+  const local=await evaluate('stagecut.project.shots[0].closeupProps.at(-1)');
+  await until("document.querySelector('#saved').textContent==='已自动保存'");
+  await send('Page.reload');
+  await until("document.body.dataset.ready==='true' && stagecut.project.shots[0].closeupProps?.length===3",'重开后保留本镜道具');
+  assert.equal(await evaluate('stagecut.project.shots[0].fixtureFocus'),local.id);
   await click('#export');
   await until("!!document.querySelector('#finalPlayback') && stagecut.output",'导出单镜预览和达芬奇时间线');
   const output=await evaluate('stagecut.output');
@@ -106,10 +121,13 @@ module.exports=async function({origin,program,browser,errors}){
    "timeline=ET.parse(folder/'时间线.xml')",
    "clips=len(timeline.findall('.//sequence/media/video/track/clipitem'))",
    "info=subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=nb_frames','-of','json',str(folder/'全片预览.mp4')])",
-   "print(json.dumps([clips,int(json.loads(info)['streams'][0]['nb_frames'])]))"
+   "rgb=subprocess.check_output(['ffmpeg','-v','error','-i',str(folder/'全片预览.mp4'),'-frames:v','1','-vf','scale=160:90','-pix_fmt','rgb24','-f','rawvideo','-'])",
+   "painted=sum(r>95 and b>85 and g<min(r,b)*.74 for r,g,b in zip(rgb[::3],rgb[1::3],rgb[2::3]))",
+   "prompts=''.join(p.read_text() for p in (folder/'Seedance参考').glob('*.txt'))",
+   "print(json.dumps([clips,int(json.loads(info)['streams'][0]['nb_frames']),'手和前臂1仅在本镜' in prompts,painted>20]))"
   ].join('\n'),output],{encoding:'utf8'});
   assert.equal(checked.status,0,checked.stderr);
-  assert.deepEqual(JSON.parse(checked.stdout),[1,project.shots[0].frames]);
+  assert.deepEqual(JSON.parse(checked.stdout),[1,project.shots[0].frames,true,true]);
   const solo=structuredClone(project);
   solo.title='单人跟随测试';
   solo.roles=solo.roles.slice(0,1);solo.shots[0].actions=solo.shots[0].actions.slice(0,1);

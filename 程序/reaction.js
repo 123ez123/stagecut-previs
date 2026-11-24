@@ -113,7 +113,9 @@ export function splitReaction(p,index,at,listener){
  }
  second.id='S-'+crypto.randomUUID().slice(0,8);second.focus=listener;
  second.name=r.name+'的反应';second.intent='看'+r.name+'听到这一句时的反应';second.move='固定';second.support='平稳';second.lens=second.scale='近景';
- for(const k of ['cameraFollow','cameraLook','cameraParts','viewRig','trackingId','trackFixture','fixtureFocus','requiredOnScreen','cameraBend','camHoldIn','camHoldOut','shutter','directorCard'])delete second[k];
+ clearCloseupFocus(second);
+ for(const k of ['cameraFollow','cameraLook','cameraParts','viewRig','trackingId','trackFixture','fixtureFocus','closeupProps','requiredOnScreen','cameraBend','camHoldIn','camHoldOut','shutter','directorCard'])delete second[k];
  second.cameraPath='直线';delete second.takeWindows.camera;
  return [first,second];
 }
+import {clearCloseupFocus} from './closeup-props.js';

@@ -1,5 +1,6 @@
 import {Vector3} from 'three';
 import {cameraEye,cameraPathMode,pathMiddle,initialBend} from './camera-path.js';
+import {sceneBlocks} from './closeup-props.js';
 // 顶视图只存在于编辑器。全片视频始终使用导演摄影机。
 export function floorplan(canvas,{get,commit,select}){
  const g=canvas.getContext('2d');let basis=null,drag=null,marks=[];
@@ -9,7 +10,7 @@ export function floorplan(canvas,{get,commit,select}){
   let pathShot=s;
   if(drag?.hit.kind==='bend')pathShot={...s,cameraBend:drag.bend.map((v,i)=>v+(i===0?drag.dx:i===2?drag.dz:0))};
   const route=Array.from({length:41},(_,i)=>cameraEye(pathShot,i/40,new Vector3()));
-  const boxes=set.blocks||[],points=[...s.actions.flatMap(a=>[a.start,a.end]),...boxes.map(v=>[v.x,v.z]),...route.map(pt=>[pt.x,pt.z])];
+  const boxes=sceneBlocks(set,s),points=[...s.actions.flatMap(a=>[a.start,a.end]),...boxes.map(v=>[v.x,v.z]),...route.map(pt=>[pt.x,pt.z])];
   const xx=points.map(v=>v[0]),zz=points.map(v=>v[1]);let xmin=Math.min(...xx),xmax=Math.max(...xx),zmin=Math.min(...zz),zmax=Math.max(...zz);
   const w=canvas.width,h=canvas.height;
   const view=drag?.view||{x:(xmin+xmax)/2,z:(zmin+zmax)/2,scale:Math.min((w-140)/Math.max(5,xmax-xmin),(h-100)/Math.max(3,zmax-zmin))};
