@@ -26,7 +26,7 @@ def shot(card):
     for k in ('x0','z0','x1','z1','yaw0','yaw1','jumpHeight','ground0','ground1','look0','look1','pitch0','pitch1','lean0','lean1','bank0','bank1'):
         action[k]=0
     return dict(scene='站台',source=SOURCE,title=key,focus='阿宁',seconds=3,move='固定',lens='全景',intent='看见灯',
-                entry='抬头',exit='定睛',startCamera=camera,endCamera=camera,directorId=key,perspective=EMOTION,
+                entry='抬头',exit='定睛',startCamera=camera,endCamera=camera,directorId=key,perspective=dict(EMOTION),
                 rhythm=dict(phase='等待',signal='目光'+key,carry='灯'),beat=1,alsoCovers=[],viewChoice='依附人物',
                 viewSubject='灯',targetActor='',scale='中景',angle='平视',cut='定睛',performance='等候',
                 support='平稳',settleSeconds=.3,event=[],dialogue=[],reactionDelay=0,prop=None,actions=[action])
@@ -42,6 +42,33 @@ class BoundedRehearsalTests(unittest.TestCase):
         plan={'motions':[{'object':label} for label in labels]}
         planner.normalize_motion_names(plan,names)
         self.assertEqual([r['object'] for r in plan['motions']],[names[0],*labels[1:]])
+
+    def test_lighting_event_can_follow_a_moving_character(self):
+        outline=fixture(1)
+        outline['fixtures']=[dict(scene='站台',name='阿宁底座',kind='其他',source=SOURCE,
+                                  x=0,z=0,yaw=0,sizeMeters=[])]
+        source=shot(outline['cards'][0])
+        source['event']=[dict(kind='亮绿灯',target='阿宁',at=.25),dict(kind='熄灯',target='阿宁',at=.5)]
+        raw=dict(title='移动信标',roles=[dict(name='阿宁',height=1.7,floating=False,lift=0,rule='')],shots=[source])
+        project=planner.compile_rehearsal(raw,outline,SOURCE,'')
+        self.assertEqual([r['name'] for r in project['roles'] if r.get('signal')],['阿宁'])
+        self.assertEqual(project['shots'][0]['events'],source['event'])
+        self.assertFalse(project['sets'][0]['blocks'][0].get('signal'))
+
+    def test_omitted_pov_observer_requires_matching_neighboring_cuts(self):
+        outline=fixture(3)
+        cards=outline['cards']
+        cards[1].update(framing='POV',view='眼睛所见')
+        def raw():
+            shots=[shot(c) for c in cards]
+            shots[1]['actions']=[dict(shots[1]['actions'][0],actor='灯')]
+            return dict(title='看到灯',shots=shots,roles=[dict(name=name,height=1.7,floating=False,lift=0,rule='') for name in ('阿宁','灯')])
+        project=planner.compile_rehearsal(raw(),outline,SOURCE,'')
+        self.assertEqual(project['shots'][1]['viewRig']['actor'],project['roles'][0]['id'])
+        broken=raw()
+        broken['shots'][2]['actions'][0]['yaw0']=20
+        with self.assertRaisesRegex(ValueError,'D002 主观镜缺少「阿宁」的眼位'):
+            planner.compile_rehearsal(broken,outline,SOURCE,'')
 
     def test_timeout_keeps_valid_child_and_rechecks_full_parent(self):
         directory=TemporaryDirectory();self.addCleanup(directory.cleanup)

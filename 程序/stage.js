@@ -117,7 +117,9 @@ function puppet(scene,role){
   box(helmet,'#ffd064',0,.145,0,.045,.012,.095);
   for(const side of [-1,1]){const palm=ball(grips,'#e0ad76',side*.127,.37,.261,.037,.032,.043);palm.userData.side=side;}
  }
- return {p,body,torso,head,face,contact,radio,glints,helmet,grips,axles,silhouette};
+ const signal=role.signal&&ball(body,'#77ffb1',0,1.05,0,.095);
+ if(signal){signal.material=new T.MeshBasicMaterial({color:'#77ffb1'});signal.visible=false;}
+ return {p,body,torso,head,face,contact,radio,glints,helmet,grips,axles,silhouette,signal};
 }
 // 布景按实际摆位做成独立体块；每块有稳定编号，用场次共享的倍率以底面中心为基准缩放。
 export function setPieces(kind){
@@ -418,7 +420,7 @@ export class Stage{
       item.userData.auditAsset=asset.name||"场景模型";item.position.set(asset.x,asset.y,asset.z);item.scale.setScalar(asset.scale);item.rotation.y=rad(asset.yaw);this.set.add(item);
     })]);
   }
-  const actors=p.roles.map(r=>[r.id,r.color,r.profile,r.silhouette,r.trim,r.glasses,r.model?.id].join('~')).join('|');
+  const actors=p.roles.map(r=>[r.id,r.color,r.profile,r.silhouette,r.trim,r.glasses,r.model?.id,r.signal].join('~')).join('|');
   if(actors!==this.actorSignature){
    Object.values(this.cast).forEach(r=>this.world.remove(r.p));this.cast=Object.fromEntries(p.roles.map(r=>[r.id,puppet(this.world,r)]));this.actorSignature=actors;
    // 自包含角色模型和场景资产共用加载器，导出首帧之前等待两者就绪。
@@ -480,6 +482,10 @@ export class Stage{
    if(vehicle)n.p.userData.speedKph=sample.speed*3.6;
    n.p.visible=true;n.p.scale.setScalar(role.height*pose.scale);
    n.body.scale.set(wide,tall,wide);n.p.rotation.y=rad(yaw);n.p.position.set(x,air+pose.altitude,z);
+   if(n.signal){
+    const color=signalState(p,shot,role.name,t,'off');
+    n.signal.visible=color!=='off';n.signal.material.color.set(color==='green'?'#77ffb1':'#ff6048');
+   }
    const angle=(field)=>{const [first,last]=poseKeys(a,field);return mix(first,last,smooth);};
    // 只做一次起势和收势。沿身体前方的加速位移可以产生小幅倾斜，停住时完全静止。
    const displacement=Math.hypot(a.end[0]-a.start[0],a.end[1]-a.start[1]);

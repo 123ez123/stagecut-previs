@@ -81,12 +81,18 @@ def match_fixture(text,fixtures):
     if len(matches)==1:return matches[0]
     return None
 
+LIGHT_EVENTS={'亮红灯','亮绿灯','熄灯'}
+
+
 def resolve_events(raw,fixtures):
     valid=[]
+    moving={a['actor'] for a in raw['actions']}
     for e in raw['event']:
+        # 角色的完整名字优先于相似的布景名，例如「信标」与「信标底座」。
+        if e['kind'] in LIGHT_EVENTS and e['target'] in moving and e['target'] not in fixtures:
+            valid.append(e);continue
         name=match_fixture(e['target'],fixtures)
         if name:valid.append(dict(e,target=name));continue
-        moving={a['actor'] for a in raw['actions']}
         prop=(raw.get('prop') or {}).get('name')
         if e['kind']=='靠近' and (e['target'] in moving or e['target']==prop):continue
         if e['target']==prop and raw['prop']['fromActor']!=raw['prop']['toActor']:continue
@@ -143,7 +149,7 @@ def apply_outline(project,plan,raw,script,*,partial=False):
             if any(not str(em.get(k,'')).strip() for k in ('before','after','trigger','why','release','owner')) or em['view']!=spec.get('viewChoice'):
                 raise ValueError('本镜情绪、所见证据或切出依据不完整')
             if em['view']=='眼睛所见' and em['owner'] not in {k for k in kinds if any(a['actor']==k for a in spec.get('actions',[]))}:
-                raise ValueError('主观视点必须属于本镜在场人物')
+                raise ValueError(f"{spec['directorId']} 主观镜缺少「{em['owner']}」的眼位。请提供本镜观察者的站位。")
             if seen_shots and seen_shots[-1]==(idx,em['trigger'],spec['rhythm']['signal']):
                 raise ValueError('连续两镜复制了同一个触发与可见动作，请具体说明后镜接到什么变化')
             seen_shots.append((idx,em['trigger'],spec['rhythm']['signal']))
@@ -154,9 +160,15 @@ def apply_outline(project,plan,raw,script,*,partial=False):
         fixtures=next(v for v in project['sets'] if v['id']==s['scene']).get('blocks',[])
         known={v['name'] for v in fixtures}
         for event in s['events']:
-            if event['kind'] in ('亮红灯','亮绿灯'):
+            if event['kind'] in LIGHT_EVENTS:
                 for block in fixtures:
                     if block['name']==event['target']:block['signal']=True
+                if event['target'] not in known:
+                    emitter=next((r for r in project['roles'] if r['name']==event['target'] and
+                                  any(a['actor']==r['id'] for a in s['actions'])),None)
+                    if emitter:
+                        emitter['signal']=True
+                        continue
             if event['target'] not in known:raise ValueError('镜头的互动对象未布置：'+event['target']+'。可用 '+str(known))
     if not partial and covered!=set(range(len(plan['beats']))):raise ValueError('有剧本节拍没有进入镜头')
     lines=[line['text'] for s in project['shots'] for line in s['dialogue']]

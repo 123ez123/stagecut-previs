@@ -97,7 +97,20 @@ module.exports=async function scenePropsFlow({origin,browser,errors}){
   const reused=await evaluate('stagecut.project.shots[0].closeupProps.at(-1)');
   assert.equal(reused.w,10.9);assert.deepEqual(reused.whitebox,aircraft.whitebox);
   assert.notEqual(reused.id,aircraft.id);
+  await click('[data-tab="actor"]');
+  if(!await evaluate("document.querySelector('#eventIndex').closest('details').open"))await click('#inspector details:has(#eventIndex) > summary');
+  const subject=await evaluate('stagecut.project.roles.find(r=>r.id===stagecut.project.shots[0].actions[0].actor).name');
+  await choose('eventIndex','new');
+  await choose('eventType','亮绿灯');await choose('eventTarget',subject);
+  await click('#eventSave');
+  assert(await evaluate('stagecut.project.roles.some(r=>r.signal)'));
+  if(!await evaluate("document.querySelector('#eventIndex').closest('details').open"))await click('#inspector details:has(#eventIndex) > summary');
+  await choose('eventIndex','new');await choose('eventType','熄灯');await choose('eventTarget',subject);
+  await click('#eventSave');
+  const lamps=await evaluate('stagecut.project.shots[0].events.slice(-2).map(e=>[e.kind,e.target])');
+  assert.deepEqual(lamps,[['亮绿灯',subject],['熄灯',subject]]);
   assert.deepEqual(errors,[]);
   console.log('通过：场景内连续添加、仅本镜和整场、俯视定位、飞机预设跨作品复用、AI 白模切页后打开结果及保存重开。');
+  console.log('通过：场内人物可作为亮灯和熄灯事件的作用对象。');
  }finally{releaseModel();await new Promise(resolve=>fake.close(resolve));}
 };

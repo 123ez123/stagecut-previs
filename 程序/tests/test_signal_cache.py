@@ -21,5 +21,7 @@ class SignalCacheTest(unittest.TestCase):
         self.assertEqual(a[2],b[2])
         self.assertNotEqual(a[3],b[3])
         self.assertEqual(a[4],b[4])
+        changed['shots'][0]['events'][0]['kind']='熄灯'
+        self.assertNotEqual(a[1],render_keys(changed)[1])
 
 if __name__=='__main__':unittest.main()

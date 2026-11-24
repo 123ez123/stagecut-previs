@@ -51,10 +51,16 @@ SHOT['properties'].update(director_fields);SHOT['required'].extend(director_fiel
 SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(SHOT)))
 # 场名等字段由已确认的导演单锁定。机位、表演和运动仍须由模型给出。
 CARD_OWNED_FIELDS=frozenset(('scene','beat','alsoCovers','source','intent','entry','exit','cut','seconds','viewChoice'))
-REHEARSAL_SHOT=obj({k:v for k,v in SHOT['properties'].items() if k not in CARD_OWNED_FIELDS})
+REHEARSAL_SHOT=obj({**{k:v for k,v in SHOT['properties'].items() if k not in CARD_OWNED_FIELDS},
+                    'event':seq(obj(dict(target=S,kind=enum([*SHOT['properties']['event']['items']['properties']['kind']['enum'],'熄灯']),at=N)))})
 REHEARSAL_SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(REHEARSAL_SHOT)))
 PREVIOUS_REHEARSAL_SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(obj({'scene':S,**REHEARSAL_SHOT['properties']}))))
-REHEARSAL_OUTPUT_NOTE='输出只填写 schema 中的排演字段。导演卡已经锁定场名、原文、节拍、时长、视点、目的和剪接点，工作台会按 directorId 填回；拍摄时须落实该节拍所属场地的空间与道具。'
+REHEARSAL_OUTPUT_NOTE=(
+    '输出只填写 schema 中的排演字段。导演卡已经锁定场名、原文、节拍、时长、视点、目的和剪接点，工作台会按 directorId 填回；拍摄时须落实该节拍所属场地的空间与道具。\n'
+    '主观镜的观察者必须出现在 actions，即使其身体不会入画，因为摄影机需要实际眼位。'
+    '只实现每镜运动表已确认的位移。对白或反应镜里其他不入画的对象可以省略；仍在画内且导演表无位移时，承接上镜落点，保留朝向和表演。'
+    '如果灯光来自能移动的角色，亮灯或熄灯的 target 用角色目录中的完整名称。固定灯光用布景名，短暂一闪要给两个时点。'
+)
 
 def validate_rehearsal_reply(raw):
     # 有些兼容服务仍会交回旧版的完整镜头；按实际交回的格式校验，缺失摄影或运动字段都不能通过。
@@ -322,6 +328,25 @@ def bind_rehearsal_cards(shots,cards,beats):
         shot['scene']=beats[int(shot['beat'])-1]['scene']
 
 
+def restore_stationary_pov(shots,positions):
+    fields={'x':0,'z':0,'yaw':0,'scale':1,'ground':0,'look':0,'pitch':0,'lean':0,'bank':0}
+    for before,shot,after in zip(shots,shots[1:],shots[2:]):
+        if shot.get('viewChoice')!='眼睛所见':continue
+        owner=shot['perspective']['owner']
+        if any(row['actor']==owner for row in shot['actions']):continue
+        motion=shot['directorCard'].get('previs',{}).get('motions',[])
+        if any(row['object']==owner and row['mode']!='静止' for row in motion):continue
+        # 有缺镜、跨场或两侧姿态不同都保持严格校验。只有已知同一个静止眼位才能补回。
+        order=[positions[s['directorId']] for s in (before,shot,after)]
+        if len({before['scene'],shot['scene'],after['scene']})!=1 or order!=list(range(order[0],order[0]+3)):continue
+        left=next((a for a in before['actions'] if a['actor']==owner),None)
+        right=next((a for a in after['actions'] if a['actor']==owner),None)
+        if left is None or right is None:continue
+        pose={key:left.get(key+'1',default) for key,default in fields.items()}
+        if any(not math.isclose(value,right.get(key+'0',fields[key]),abs_tol=.015) for key,value in pose.items()):continue
+        shot['actions'].append(dict(actor=owner,action='停留',**{key+end:value for key,value in pose.items() for end in ('0','1')}))
+
+
 def compile_rehearsal(raw,outline,script,settings,*,partial=False):
     """部分预览沿用正式版摄影与表演，只跳过需要全片才成立的覆盖检查。"""
     cards=outline['cards']
@@ -331,6 +356,7 @@ def compile_rehearsal(raw,outline,script,settings,*,partial=False):
         ids={s['directorId'] for s in raw['shots']}
         cards=[c for c in cards if c['id'] in ids]
     bind_rehearsal_cards(raw['shots'],cards,outline['beats'])
+    restore_stationary_pov(raw['shots'],positions)
     if not partial and requested and len(raw['shots'])!=requested:raise ValueError(f'指定 {requested} 镜，实际收到 {len(raw["shots"])} 镜。')
     for sh in raw['shots']:resolve_events(sh,[f['name'] for f in outline['fixtures'] if f['scene']==sh['scene']])
     project=apply_outline(compile_plan(raw,script,settings),outline,raw,script,partial=partial)

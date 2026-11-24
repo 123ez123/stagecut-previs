@@ -106,7 +106,7 @@ export function eventState(p,s,name,t,kind){
  return false;
 }
 
-export const signalEventColor=kind=>kind==='亮红灯'?'red':kind==='亮绿灯'?'green':null;
+export const signalEventColor=kind=>kind==='亮红灯'?'red':kind==='亮绿灯'?'green':kind==='熄灯'?'off':null;
 export function isSignalFixture(b){
  return b.signal===true||b.kind==='信号灯'||/信号灯|红绿灯|交通灯|发车灯|起跑灯|起步灯|放行灯|闸灯|指示灯/.test(b.name);
 }
@@ -121,7 +121,7 @@ export function signalState(p,s,label,t,initial='red'){
   }
   if(color)return color;
   const entry=shot.entrySignals?.[label];
-  if(entry==='green'||entry==='red')return entry;
+  if(entry==='green'||entry==='red'||entry==='off')return entry;
  }
  return initial;
 }

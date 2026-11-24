@@ -1046,18 +1046,28 @@ function compositionPanel(s,host){
  working('合成参考对白',async()=>{const {job}=await api('voice',{shot:{...s,dialogue:lines},roles:referenceCast(),title:p.title,script:p.script});const result=await poll(job,'合成参考对白');snapshot();s.dialogue=result.dialogue;s.frames=result.frames;modified();redraw();await saveTaskEdits(job);status('参考对白已保存。');});};
 }
 function interactionPanel(s,host){
- const blocks=set().blocks||[];if(!blocks.length)return;
- const events=s.events||[],types=['靠近','取物','放下','滑动','损坏','亮红灯','亮绿灯'];
+ const blocks=set().blocks||[],actors=s.actions.map(a=>p.roles.find(r=>r.id===a.actor)).filter(Boolean);
+ const events=s.events||[],lighting=['亮红灯','亮绿灯','熄灯'];
+ const types=blocks.length?['靠近','取物','放下','滑动','损坏',...lighting]:lighting;
  const options=events.map((e,i)=>opt(String(i),e.kind+' · '+e.target,String(0))).join('')+opt('new','＋ 新互动',events.length?'':'new');
  host.insertAdjacentHTML('beforeend','<details><summary>本镜与布景互动</summary>'+select('互动','eventIndex',options)+
-  select('动作','eventType',types.map(t=>opt(t,t,types[0])).join(''))+select('作用对象','eventTarget',blocks.map(b=>opt(b.name,b.name,blocks[0].name)).join(''))+
+  select('动作','eventType',types.map(t=>opt(t,t,types[0])).join(''))+select('作用对象','eventTarget','')+
   field('发生在镜内 %','eventTime',50,'number','min="0" max="100"')+'<div class="row">'+button('eventSave','应用互动')+button('eventRemove','移除互动')+'</div></details>');
+ const targets=name=>{
+  const objects=signalEventColor($('eventType').value)?[...blocks,...actors]:blocks;
+  $('eventTarget').innerHTML=[...new Set(objects.map(b=>b.name))].map(v=>opt(v,v,name)).join('');
+ };
  const update=()=>{const event=events[Number($('eventIndex').value)];$('eventRemove').disabled=!event;
-  $('eventType').value=event?.kind||types[0];$('eventTarget').value=event?.target||blocks[0].name;$('eventTime').value=Math.round(100*(event?.at??.5));
- };$('eventIndex').onchange=update;update();
+  $('eventType').value=event?.kind||types[0];targets(event?.target);$('eventTime').value=Math.round(100*(event?.at??.5));
+ };$('eventIndex').onchange=update;$('eventType').onchange=()=>targets($('eventTarget').value);update();
  $('eventSave').onclick=()=>{const mode=$('eventIndex').value,kind=$('eventType').value,target=$('eventTarget').value,at=Math.max(0,Math.min(1,Number($('eventTime').value)/100||0));
   if(['取物','放下','滑动'].includes(kind)&&(!s.prop||isSignalTransfer(p,s)))return status('先在「道具与交接」中选择手持物。');
-  edit(()=>{s.events??=[];if(signalEventColor(kind))blocks.find(b=>b.name===target).signal=true;const e={target,kind,at};if(mode==='new')s.events.push(e);else s.events[Number(mode)]=e;s.events.sort((a,b)=>a.at-b.at);});
+  if(!target)return status('请先选择作用对象。');
+  edit(()=>{
+   s.events??=[];
+   if(signalEventColor(kind)){const lamp=[...blocks,...actors].find(b=>b.name===target);if(lamp)lamp.signal=true;}
+   const e={target,kind,at};if(mode==='new')s.events.push(e);else s.events[Number(mode)]=e;s.events.sort((a,b)=>a.at-b.at);
+  });
  };
  $('eventRemove').onclick=()=>{const i=Number($('eventIndex').value);if(Number.isInteger(i))edit(()=>s.events.splice(i,1));};
 }
@@ -2121,7 +2131,10 @@ async function exportFilm(single=false,overlapAccepted=false){
    if(project.sets.find(v=>v.id===selected.scene)?.crowds?.length)selected.crowdStartFrame??=before(idx);
    for(const a of selected.actions){const m=motion(p,shot(),shot().actions.find(v=>v.actor===a.actor));a.entryMps=m.entry;a.exitMps=m.exit;}
    selected.entryDamage=(set().blocks||[]).filter(b=>eventState(p,shot(),b.name,-1,'损坏')).map(b=>b.name);
-   selected.entrySignals=Object.fromEntries((set().blocks||[]).filter(isSignalFixture).map(b=>[b.name,signalState(p,shot(),b.name,-1)]));
+   selected.entrySignals=Object.fromEntries([
+    ...(set().blocks||[]).filter(isSignalFixture).map(b=>[b.name,signalState(p,shot(),b.name,-1)]),
+    ...p.roles.filter(r=>r.signal).map(r=>[r.name,signalState(p,shot(),r.name,-1,'off')])
+   ]);
    selected.dialogue=dialogueWindow(p,before(idx),before(idx)+selected.frames);project.shots=[selected];project.title+=' · '+project.shots[0].id;delete project.visualReview;}
  for(const s of project.shots){if(isSignalTransfer(p,s))s.communicationSignal=true;else delete s.communicationSignal;}
  startProgress('导出调度参考','正在准备渲染…','<p class="hint">每镜生成干净 MP4 和中文提示词，同时保留达芬奇 XML 与 MOV。</p><button id="cancelExport">取消本次导出</button>');

@@ -87,7 +87,17 @@ export function runMeter(root){
  return {update,startJob,signal,lost,timing:data=>renderTaskTiming(by('taskTimingHost'),data),stop(){stopped=true;clearInterval(timer);retry.onclick=null;}};
 }
 
-// 网络断开后保持原调用栈和任务号，恢复的是同一次轮询。按钮只唤醒下一次查询。
+function pollingDelay(ms,signal,report){
+ return new Promise(resolve=>{
+  const wake=()=>{clearTimeout(timer);signal?.removeEventListener('abort',wake);resolve();};
+  const timer=setTimeout(wake,ms);
+  signal?.addEventListener('abort',wake,{once:true});
+  report?.(wake);
+  if(signal?.aborted)wake();
+ });
+}
+
+// 网络断开后保持原调用栈和任务号，恢复的是同一次轮询。收起可立即中断本页等待。
 export async function pollTask(get,job,label,meter,base={},signal){
  let failures=0,seq;
  meter.startJob();meter.update(label,base,true);
@@ -101,10 +111,7 @@ export async function pollTask(get,job,label,meter,base={},signal){
   }catch{
    signal?.throwIfAborted();
    failures++;
-   await new Promise(resolve=>{
-    const timer=setTimeout(resolve,Math.min(10000,failures*1000));
-    meter.lost(failures,()=>{clearTimeout(timer);resolve();});
-   });
+   await pollingDelay(Math.min(10000,failures*1000),signal,wake=>meter.lost(failures,wake));
    continue;
   }
   signal?.throwIfAborted();
@@ -127,6 +134,6 @@ export async function pollTask(get,job,label,meter,base={},signal){
    }
    meter.update(text,progress,true);
   }
-  await new Promise(resolve=>setTimeout(resolve,800));
+  await pollingDelay(800,signal);
  }
 }
