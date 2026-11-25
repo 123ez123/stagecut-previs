@@ -40,6 +40,20 @@ class ShotContractTest(unittest.TestCase):
         check_screen(good,SCRIPT,'',CAST,scene_line=1)
         self.assertEqual(good['screen']['evidence'],'泰伦抬眼，伸手去按亮着的按钮。')
 
+    def test_adjacent_lines_are_valid_picture_evidence_in_one_scene(self):
+        current=card(evidence='@4、@5')
+        check_screen(current,SCRIPT,'',CAST,scene_line=1)
+        self.assertIn('看那边的灯。',current['screen']['evidence'])
+        with self.assertRaisesRegex(ValueError,'本场原文或连续两行'):
+            check_screen(card(evidence='@5、@6'),SCRIPT,'',CAST,scene_line=1)
+
+    def test_an_ordinary_dialogue_quote_does_not_justify_a_hold(self):
+        normal=card(3,holdQuote='@3')
+        check_screen(normal,SCRIPT,'',CAST)
+        self.assertEqual(normal['screen']['holdQuote'],'')
+        with self.assertRaisesRegex(ValueError,'静止画面'):
+            check_screen(card(18,holdQuote='@3'),SCRIPT,'',CAST)
+
     def test_screen_proof_and_actor_must_be_available_in_actual_shot(self):
         with self.assertRaisesRegex(ValueError,'来自另一场'):
             check_screen(card(evidence='@8'),SCRIPT,'',CAST,scene_line=1)

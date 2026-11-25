@@ -6,11 +6,11 @@ from script_structure import numbered_lines, source_span
 WORD = re.compile(r"[A-Za-z0-9]+|[^\W\dA-Za-z_]")
 AUTHOR_TAKE = re.compile(r'一镜到底|全程(?:只用|保持)全景|(?:全片|整片)\s*(?:共|只要|只用)?\s*(?:1|一)\s*镜')
 EMPTY = {'无','主体','人物','道具','动作','情绪','气氛','反应','环境','场景','表演','对白','观众','画面','继续','延续情绪','保留情绪','更有电影感'}
-AUTHOR_HOLD = re.compile(r'静候|停顿|静默|沉默|停住|凝视|持续|等候|等待|不动|一动不动|良久|片刻|长镜|慢慢|缓缓')
+AUTHOR_HOLD = re.compile(r'静候|停顿|静默|沉默|停住|凝视|持续|等候|等待|不动|良久|片刻|长镜|慢慢|缓缓|按住|紧盯|保持|僵持')
 LABELS = {'人物','时间','地点','出场人物','场景','画幅','景别','摄影','机位','时长','音效'}
 SCREEN_NOTE = (
     'screen 为本镜唯一主要画面任务。subject 写可架机位对准的主体或局部；change 写观众在本镜首次读到的具体变化，'
-    '只写一个主要信息。evidence 引用原文，允许用 @行号。actor 填取景中心的精确角色名，拍墙、窗、道具、多人关系或主观所见时填空。'
+    '只写一个主要信息。evidence 引用原文，可填单个 @行号，或两个连续行号如 @7、@8。actor 填取景中心的精确角色名，拍墙、窗、道具、多人关系或主观所见时填空。'
     'revealAt 是从第几秒已能辨认关键画面，readFor 是连续保留的秒数。小反应或局部动作要在切出前留足时间读清，'
     '不要在一镜中用大特写同时交代来回多次的空间动作；可在同场用已有槽位重新分配全景、动作、反应和细节。'
     '白模必须有对应画面元素。局部动作写清取景对象；线索如果依赖材质、细纹或复杂特效，用现有布景、持物或有色简模表达同一线索，在 blocking 写明。'
@@ -90,14 +90,23 @@ def check_screen(card,script,settings,cast,*,scene_line=None):
             raise ValueError('请写出观众具体要看清哪个主体、做了什么或出现了什么变化。')
     if screen['actor'] and screen['actor'] not in cast:raise ValueError('镜头的拍摄主体须是角色清单中的精确名称。')
     where=card.get('id') or '节拍 '+str(card['beat'])
-    span=source_span(script,screen['evidence'])
+    evidence=screen['evidence'].strip()
+    if markers:=re.fullmatch(r'@(\d{1,6})\s*[、,，]\s*@(\d{1,6})',evidence):
+        start,end=map(int,markers.groups())
+        left=source_span(script,'@'+str(start));right=source_span(script,'@'+str(end))
+        if end!=start+1 or not left or not right or left['sceneLine']!=right['sceneLine']:
+            raise ValueError(f'{where} 的画面证据必须是本场原文或连续两行。')
+        if scene_line and left['sceneLine'] and left['sceneLine']!=scene_line:
+            raise ValueError(f'{where} 的画面证据来自另一场。')
+        evidence='\n'.join(numbered_lines(script)[start-1:end])
+    span=source_span(script,evidence)
     if scene_line and span and span['sceneLine'] and span['sceneLine']!=scene_line:
         raise ValueError(f'{where} 的画面证据来自另一场。')
-    screen['evidence']=resolve_source(screen['evidence'],script,f'{where} 画面要点')
+    screen['evidence']=resolve_source(evidence,script,f'{where} 画面要点')
     if screen['holdQuote']:
-        screen['holdQuote']=resolve_source(screen['holdQuote'],script+'\n'+settings,f'{where} 留白')
-        if not AUTHOR_HOLD.search(screen['holdQuote']) and not AUTHOR_TAKE.search(settings):
-            raise ValueError(f'{where} 的额外留白须引用明确停顿、持续动作或长镜要求。')
+        quote=resolve_source(screen['holdQuote'],script+'\n'+settings,f'{where} 留白')
+        # 台词原文可以支持画面看点，但只有明确的持续状态才能放宽时长检查。
+        screen['holdQuote']=quote if AUTHOR_HOLD.search(quote) else ''
     at,read=screen.get('revealAt'),screen.get('readFor')
     sec=card['seconds'];minimum=min(sec,.5 if card['framing'] in ('CU','ECU','POV') else .4)
     if (type(at) not in (int,float) or type(read) not in (int,float) or
