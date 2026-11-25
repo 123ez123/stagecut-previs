@@ -4,7 +4,7 @@ from itertools import groupby
 from math import hypot,isfinite
 import re
 from directing import resolve_source,evidence_text
-from episode_direction import check_card_rhythm,check_shot_choices,group_budgets
+from episode_direction import VIEW_METHOD,check_card_rhythm,check_perspective_cards,check_shot_choices,group_budgets
 from previs_rules import DIRECTION,plan_schema,validate_plan
 
 FRAMES=['ECU','CU','MCU','MS','WS','EWS','OTS','POV','AERIAL','TWO_SHOT']
@@ -60,7 +60,9 @@ def preview_cards(cards):
 
 def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_event=None):
     cards=[];ids=set(range(1,len(outline['beats'])+1));cast=[r['name'] for r in outline['cast']]
-    budgets=group_budgets(outline,groups) if 'directionPlan' in outline else []
+    direction=outline.get('directionPlan')
+    budgets=group_budgets(outline,groups) if direction else []
+    remaining=(direction or {}).get('perspectiveBeats',[])
     for i,(subset,count) in enumerate(groups,1):
         title=f'编制导演单 · 第 {i}/{len(groups)} 组 · 节拍 {subset[0]}–{subset[-1]}'
         if progress:progress(title)
@@ -73,16 +75,21 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_
         if any(word in script for word in ('追车','赛车','发车格','车队追','车辆追逐')):
             prompt+='对竞速段，先选观众此刻追哪辆车。切入车手主观前交代前车在画框哪边、两车距离怎样变；切出用同一个轮、标线或路桩接动作。给高速镜写出镜长内的米数、近处静止参照从何处掠过。允许整段做一个有充分变化的长镜；没有新动作、对白或信息的等候与滑行要给出保留理由。'
         if count:prompt+=f'本组共 {count} 镜。'
-        if 'directionPlan' in outline:
-            brief['wholeDirection']=outline['directionPlan']
+        planned=[row for row in remaining if row['beat'] in subset]
+        remaining=[row for row in remaining if row not in planned]
+        if direction:
+            brief['wholeDirection']=direction
+            brief['requiredViews']=planned
             brief['nextBeat']=outline['beats'][subset[-1]] if subset[-1]<len(outline['beats']) else None
             brief['budgetSeconds']=budgets[i-1]
             prompt+=' 先对照全片导演判断和本组时长。让观众第一次看到或听到的线索落在指定阶段，高潮镜保留到反应读清，跟速或短切都要落在可见变化上。写清固定或运镜在何时有动机。'
+            prompt+=VIEW_METHOD+' requiredViews 是本组必须实现的实际镜头。反应特写选 CU 或 ECU、依附人物、owner 填反应者；细节特写选 ECU，owner 照抄；人物眼位选 POV、眼睛所见、owner 填观察者。写清听到哪句才切、看清哪个局部、下一镜如何接回。'
         def verify(data):
             checked=check_cards(data['cards'],outline['beats'],script,cast,subset,count,settings=settings,require_plan=True)
-            if 'directionPlan' in outline:
+            if direction:
                 check_card_rhythm(checked,brief['budgetSeconds'])
                 check_shot_choices(checked,outline,script)
+                check_perspective_cards(checked,planned)
             return {'cards':checked}
         data=ask(prompt+'\n剧本：'+evidence_text(script)+'\n节拍：'+str(brief),schema,verify,[])
         cards.extend(data['cards'])
@@ -142,13 +149,22 @@ def apply_cards(shots,cards):
         s['perspective'].update(owner=c['owner'],view=c['view'])
         if c['framing'] in LENSES:s['lens']=LENSES[c['framing']]
         if c['framing'] in SCALES:s['scale']=SCALES[c['framing']]
+        if intent:=c.get('cameraIntent'):
+            s['viewSubject']=intent['target']
+            if intent['mode']=='反应特写':
+                if c['owner'] not in {a['actor'] for a in s['actions']}:
+                    raise ValueError(f"{c['id']} 反应特写缺少目标演员「{c['owner']}」的站位。")
+                s['focus']=c['owner']
+                s['targetActor']=''
+                s['scale']='特写'
         s['directorCard']=dict(c)
 
-def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,group_event=None):
+def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,group_event=None,enforce_views=False):
     """逐镜稿写出后再查接缝。返修限于当前组，可同时看到组外前后镜。"""
     cards=outline['cards'];beats=outline['beats'];cast=[r['name'] for r in outline['cast']]
     notes=[];start=0
     groups=shoot_groups(cards,beats)
+    views=outline.get('directionPlan',{}).get('perspectiveBeats',[]) if enforce_views else []
     for i,block in enumerate(groups,1):
         title=f"开拍前复核 · 第 {i}/{len(groups)} 组 · {block[0]['id']}–{block[-1]['id']}"
         if progress:progress(title)
@@ -158,6 +174,7 @@ def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,grou
         context=dict(settings=settings,before=cards[start-1] if start else None,cards=cards[start:end],
                      after=cards[end] if end<len(cards) else None)
         if 'directionPlan' in outline:context['wholeDirection']=outline['directionPlan']
+        if views:context['requiredViews']=[row for row in views if any(row['beat'] in (c['beat'],*c['alsoCovers']) for c in block)]
         def verify(result):
             edits=result['edits']
             if not set(e['id'] for e in edits)<=ids or len(set(e['id'] for e in edits))!=len(edits):
@@ -174,8 +191,10 @@ def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,grou
                 length=sum(c['seconds'] for c in revised)
                 if abs(length-prior)>max(1,prior*.15):
                     raise ValueError('逐镜复核明显改变了本组时长，请保留原组节奏预算。')
+            check_perspective_cards(cards[:start]+revised+cards[end:],views)
             return dict(cards=revised,checks={k:result[k] for k in ('knowledge','space','cut')},changed=list(replacements))
-        result=ask(DIRECTION+DIRECTOR_NOTE+'审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。追车戏请核对入主观前后的前车方位、两车距离和近景参照，写清弯中可感知的速度变化。cut 核对每个切点能否从上镜的动作或声音找到下镜的对象，以及是否连续几秒都在重复已知信息。引用镜号和可观察证据，任何未由原文交代的剧情信息都不准写成既定事实。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
+        view_note=VIEW_METHOD+'保持 requiredViews 的拍摄目标和指定视点。发现大景别盖过关键反应，返修到观众可读的具体部位。' if views else ''
+        result=ask(DIRECTION+DIRECTOR_NOTE+view_note+'审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。追车戏请核对入主观前后的前车方位、两车距离和近景参照，写清弯中可感知的速度变化。cut 核对每个切点能否从上镜的动作或声音找到下镜的对象，以及是否连续几秒都在重复已知信息。引用镜号和可观察证据，任何未由原文交代的剧情信息都不准写成既定事实。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
         cards[start:end]=result['cards'];notes.append(dict(first=block[0]['id'],last=block[-1]['id'],**result['checks'],changed=result['changed']))
         start=end
         if group_event:
@@ -183,4 +202,5 @@ def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,grou
             group_event(**milestone,reviewedCards=end,detail='本组镜头的视点、走位与剪点已通过复核',
                         **revised_preview)
     check_cards(cards,beats,script,cast,range(1,len(beats)+1),settings=settings,require_plan=True)
+    check_perspective_cards(cards,views,attach=True)
     return notes

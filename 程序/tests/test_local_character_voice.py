@@ -65,13 +65,26 @@ class LocalCharacterVoiceTest(unittest.TestCase):
     def test_missing_model_and_explicit_alternatives_keep_their_routes(self):
         self.ready.return_value=False
         self.assertEqual(self.render({'name':'小李'})['voiceProvider'],'minimax')
-        self.assertEqual(self.render({'name':'小李','referenceVoice':'local-auto'})['voiceProvider'],'macos')
+        self.assertIn('本地千问暂不可用',self.render({'name':'小李','referenceVoice':'local-auto'})['voicePending'])
         self.ready.return_value=True
         for preset in ('minimax-auto','lovely_girl'):
             self.assertEqual(self.render({'name':'小李','referenceVoice':preset})['voiceProvider'],'minimax')
         for preset in ('tingting','grandpa','espeak'):
             self.assertEqual(self.render({'name':'小李','referenceVoice':preset})['voiceProvider'],'macos')
         self.assertFalse(self.qwen.called)
+
+    def test_auto_model_is_fixed_for_the_batch_and_reported_per_line(self):
+        context={};role={'name':'小李'}
+        def line(text):
+            shot={'frames':96,'dialogue':[{'speaker':'小李','text':text}]}
+            return voices.voice_shot(shot,[role],self.cache,'ffmpeg',context,defer=True)['dialogue'][0]
+        self.assertEqual(line('等等。')['model'],voices.QWEN_MODEL)
+        self.ready.return_value=False
+        pending=line('不要走。')
+        self.assertIn('本地千问暂不可用',pending['voicePending'])
+        self.assertNotIn('clip',pending)
+        self.assertFalse(self.native.called)
+        self.assertFalse(self.cloud.called)
 
     def test_three_named_local_presets_override_cast_and_stay_offline(self):
         for voice in ('Vivian','Dylan','Uncle_Fu'):

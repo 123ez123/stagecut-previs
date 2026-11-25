@@ -10,7 +10,12 @@ const stage={cam,cast:{a:{p:body,head}},occluded:()=>false,project:()=>({visible
 const c={eye:[0,1.38,.18],aim:[0,1.45,0],fov:36};
 const shot=()=>({focus:'a',directorCamera:true,directorCard:{},move:'固定',scale:'特写',viewSubject:'人物双眼',cameras:[structuredClone(c),structuredClone(c)]});
 const s=shot();assert.equal(fitFreshFace(project,s,stage),true);assert(s.cameras[0].eye[2]>c.eye[2]);
-const top=head.getWorldPosition(new Vector3());top.y+=.14*role.height;assert(top.project(cam).y<=.98);
+const top=head.getWorldPosition(new Vector3());top.y+=.14*role.height;assert(top.clone().project(cam).y<=.98);
+const far={eye:[0,1.48,10],aim:[0,1.48,0],fov:36};
+const reaction={...shot(),directorCard:{cameraIntent:{mode:'反应特写'}},cameras:[far,far]};
+assert.equal(fitFreshFace(project,reaction,stage),true);
+const bottom=head.getWorldPosition(new Vector3());bottom.y-=.14*role.height;
+assert((top.project(cam).y-bottom.project(cam).y)>=.50);
 for(const modifier of [{repairLocks:{camera:true}},{viewRig:{eyes:true}},{viewSubject:'人物举起的手掌'},{directorCamera:false}]){
  const keep={...shot(),...modifier};assert.equal(fitFreshFace(project,keep,stage),false);assert.deepEqual(keep.cameras,[c,c]);
 }

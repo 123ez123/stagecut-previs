@@ -9,6 +9,7 @@ export function fitFreshFace(p,s,stage){
     s.fixtureFocus||s.prop||s.angle==='过肩'||s.lens==='过肩'||!n?.head||role?.profile!=='人'||role.model||n.silhouette||
     !/脸|双眼|头肩|眼睛|面部/.test(s.viewSubject||'')||/背影|后脑|遮住脸|只见|额头|眼球|嘴唇/.test(s.viewSubject))return false;
  const original=s.cameras;
+ const reaction=s.directorCard.cameraIntent?.mode==='反应特写';
  if(JSON.stringify(original[0])!==JSON.stringify(original[1]))return false;
  const times=[0,.25,.5,.75,1];
  const context=(p.sets?.find(row=>row.id===s.scene)?.blocks||[]).filter(b=>s.viewSubject.includes(b.name)||
@@ -46,7 +47,9 @@ export function fitFreshFace(p,s,stage){
    }
    const invalid=q.z< -1||q.z>1||stage.occluded(s.focus);
    const required=(s.requiredOnScreen||[]).some(id=>stage.cast[id]&&!stage.project(id).visible);
-   worst=Math.max(worst,(invalid||required?10:0)+Math.max(0,facePenalty,shoulderPenalty,Math.abs(q.x)-.84,top.y-.97,-.97-bottom.y));
+   // 头只是出现在画内还不够。反应镜至少要让头占画高四分之一。
+   const scalePenalty=reaction?Math.max(0,.50-(top.y-bottom.y)):0;
+   worst=Math.max(worst,(invalid||required?10:0)+Math.max(0,facePenalty,shoulderPenalty,scalePenalty,Math.abs(q.x)-.84,top.y-.97,-.97-bottom.y));
   }
   return worst;
  };
@@ -59,7 +62,8 @@ export function fitFreshFace(p,s,stage){
  const aim=head.clone();aim.y-=role.height*(s.scale==='特写'?.025:.10);
  const right=new Vector3(1,0,0).applyQuaternion(stage.cam.quaternion);
  const tan=Math.tan(original[0].fov*Math.PI/360);
- const distance=Math.max(dir.length(),role.height*(s.scale==='特写'?.19:.31)/tan);
+ const safetyDistance=role.height*(s.scale==='特写'?.19:.31)/tan;
+ const distance=Math.max(reaction?Math.min(dir.length(),role.height*.37/tan):dir.length(),safetyDistance);
  // 沿眼睛到原机位的射线退开，保持正反打观察侧；在安全区内保留原本的左右留白。
  dir.normalize();
  const forward=new Vector3(0,0,1).applyQuaternion(n.head.getWorldQuaternion(new Quaternion())).setY(0).normalize();

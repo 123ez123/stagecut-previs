@@ -523,14 +523,14 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             # 已核对原文、节拍覆盖与总时长。节奏和视点在导演判断中复核，避免再重写整表。
             step('beats','全片导演判断 · 快慢、情绪峰值与收尾')
             outline['directionPlan']=episode_direction.make_direction(
-                outline,script,settings,ask_group,DIRECTION_SCHEMA)
+                outline,script,settings,ask_group,DIRECTION_SCHEMA,target_shots(settings))
             step('cards','正在编制逐镜导演单')
             groups=shoot_batches(outline,target_shots(settings)) or [(list(range(1,len(outline['beats'])+1)),target_shots(settings))]
             outline['cards']=build_cards(outline,script,settings,groups,ask_group,CARD_SCHEMA,update,
                                         group_event=milestone if progress_event else None)
             step('review','开拍前审核 · 逐镜信息差、走位与衔接')
             outline['cardReview']=review_cards(outline,script,ask_group,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
-                                              group_event=milestone if progress_event else None)
+                                              group_event=milestone if progress_event else None,enforce_views=True)
             step('review','全片节奏总审 · 情绪峰值、快慢与跨场衔接')
             outline['episodeReview']=episode_direction.review_episode(
                 outline,script,settings,ask_group,EPISODE_REVIEW_SCHEMA)
@@ -568,6 +568,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         for card in cards:normalize_motion_names(card.get('previs'),cast_names)
         prompt+=' 按每张卡的 blocking 给 startCamera 和 endCamera，eye 是机位，aim 是注视点，X/Z 地面坐标、Y 高度均为米，与人物及窗、墙的位置同一坐标系。固定镜首尾相同。隔窗观察时确认机位在正确一侧，目光穿过开口。拟定尺寸要尊重剧本写明的大小。'
         prompt+=' targetActor 是在场注视对象的精确角色姓名；注视道路、道具或空处填空字符串，viewSubject 可以写描述。不得用视点主体代替被看的人。每条 directorId 逐字抄对应导演卡 id，演员的米制站位、真实路程、身体和头部朝向、动作起止、机位视线均须落实 blocking；沿用给定观察者和接点。'
+        if any(c.get('cameraIntent') for c in cards):
+            prompt+=' 有 cameraIntent 时，必须拍清 target，不用同框交代替代。反应特写的 focus 用 owner，机位瞄其面部，构图以头或头肩为主；另一人仍可在画外发声。用固定角度或很小的移动，让脸在反应段持续可读。细节大特写瞄准指定局部。人物眼位拍 target 的真实所见，不从目标反看观察者。'
         card_groups=shoot_groups(cards,outline['beats'])
         def beat_ids_for(group):
             return sorted({int(n) for c in group for n in [c['beat'],*c['alsoCovers']]})

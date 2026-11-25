@@ -3,8 +3,9 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from episode_direction import check_card_rhythm, check_shot_choices, group_budgets, review_episode, validate_direction
+from episode_direction import check_card_rhythm, check_perspective_cards, check_shot_choices, group_budgets, review_episode, validate_direction, validate_perspective
 from planner import EPISODE_REVIEW_SCHEMA
+from director_sheet import apply_cards
 
 SCRIPT = """第1场：控制室
 人物：米拉
@@ -54,6 +55,50 @@ class EpisodeDirectionTests(unittest.TestCase):
 
     def test_shared_beat_does_not_double_the_group_budget(self):
         self.assertEqual(group_budgets(outline(),[([1],8),([1,2],5)]),[3,6])
+
+    def test_character_coverage_rejects_the_previously_accepted_wide_plan(self):
+        book=outline()
+        book['cast']=[{'name':'阿九'}]
+        book['beats'].append(book['beats'][-1])
+        direction=book['directionPlan']
+        direction['perspectiveBeats']=[]
+        with self.assertRaisesRegex(ValueError,'真正可读'):
+            validate_perspective(direction,book,'')
+        self.assertIs(validate_perspective(direction,book,'全片一镜到底'),direction)
+        requirement=dict(beat=2,mode='反应特写',owner='阿九',target='阿九的侧脸',
+                         trigger='灯亮时抬眼',exit='抬眼确认后接发令')
+        direction['perspectiveBeats']=[requirement]
+        validate_perspective(direction,book,'')
+        with self.assertRaisesRegex(ValueError,'反应特写'):
+            check_perspective_cards([card(2,3,owner='阿九',framing='TWO_SHOT')],[requirement])
+        with self.assertRaisesRegex(ValueError,'反应特写'):
+            check_perspective_cards([card(2,3,owner='米拉',framing='CU')],[requirement])
+        close=card(2,3,owner='阿九',framing='CU',entry='灯亮')
+        check_perspective_cards([close],[requirement],attach=True)
+        self.assertEqual(close['cameraIntent']['target'],'阿九的侧脸')
+        close.pop('previs') # 此测试只核对导演卡向排演参数传递的取景要求。
+        shot=dict(directorId='D002',focus='米拉',actions=[{'actor':'阿九'}],perspective={})
+        apply_cards([shot],[close])
+        self.assertEqual((shot['focus'],shot['scale'],shot['viewSubject']),('阿九','特写','阿九的侧脸'))
+
+    def test_first_person_is_not_a_tracking_shot(self):
+        requirement=dict(beat=2,mode='人物眼位',owner='阿九',target='刚亮起的备用灯',trigger='看到灯亮',exit='切回阿九抬手')
+        with self.assertRaisesRegex(ValueError,'人物眼位'):
+            check_perspective_cards([card(2,3,owner='阿九',framing='CU')],[requirement])
+        check_perspective_cards([card(2,3,owner='阿九',framing='POV',view='眼睛所见')],[requirement])
+
+    def test_overhearing_then_leaving_gives_the_listener_a_shot(self):
+        book=outline()
+        book['cast']=[{'name':n} for n in ('米拉','阿九')]
+        book['beats'][0].update(source='门外的米拉听见半句话，悄悄离开。',emotion={'owner':'米拉'})
+        book['beats'].append(book['beats'][-1])
+        direction=book['directionPlan']
+        direction['perspectiveBeats']=[dict(beat=2,mode='反应特写',owner='阿九',target='阿九的眼睛',trigger='灯亮',exit='发令')]
+        with self.assertRaisesRegex(ValueError,'米拉听完后离开'):
+            validate_perspective(direction,book,'')
+        direction['perspectiveBeats'].insert(0,dict(beat=1,mode='人物眼位',owner='米拉',
+            target='门缝内刚递出的信封',trigger='听见交代下一步',exit='记者走出视线'))
+        validate_perspective(direction,book,'')
 
     def test_review_checks_all_groups_and_peaks_on_the_correct_shot(self):
         book=outline();book['cards']=[card(1,6),card(2,3)]

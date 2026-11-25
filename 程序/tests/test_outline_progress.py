@@ -25,6 +25,7 @@ class OutlineProgressTests(unittest.TestCase):
         review=dict(edits=[],knowledge='可见',space='可见',cut='落在黑场')
         changed_review=dict(review,edits=[dict(card,id='D001',framing='CU',purpose='看清停顿')])
         direction=dict(throughline='从明到暗',peakBeat=2,peakReason='屋外灯灭时确认断电',ending='黑场',
+                       perspectiveBeats=[],
                        scenes=[dict(startBeat=n,endBeat=n,goal='找灯',entryEmotion='等待',exitEmotion='警觉',carry='灯变暗') for n in (1,2)],
                        paceBeats=[dict(beat=n,pace='留白',intensity=n,reason='等灯变化',information='只看光源',performance='光灭后保持') for n in (1,2)])
         episode=dict(peakShots=['D008'],dramaticArc='灯灭成为峰值',rhythm='停在黑场',transitions='光线跨场衔接',findings=[])

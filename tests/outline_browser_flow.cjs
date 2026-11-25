@@ -18,6 +18,7 @@ const audit={knowledge:'视点无提前披露',space:'站位朝向一致',cut:'�
 
 const directionFor=beats=>({
   throughline:'目光从低处回到远处，开始认真寻找',peakBeat:beats.length,peakReason:'目光停住时警觉达到最高点',ending:'保留停住的视线',
+  perspectiveBeats:[],
   scenes:beats.map((b,i)=>({startBeat:i+1,endBeat:i+1,goal:b.change,entryEmotion:'等待',exitEmotion:'警觉',carry:'视线'})),
   paceBeats:beats.map((b,i)=>({beat:i+1,pace:i?'加速':'留白',intensity:i?4:2,reason:'抬头后留时间看清站台',information:b.evidence,performance:'视线停在画外'}))
 });
@@ -134,22 +135,25 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     assert.equal(await query("document.querySelector('#split').disabled"),true);
     await shot('02-节拍就地可读');passed('校验不合格会提示自动重试；首批节拍返回即在前端可读，排演入口尚未开放。');
     await has('全片导演判断');
-    await answer(3);await waitCall(4);await has('逐镜');
-    await answer(4);await waitCall(5);await has(card.purpose);await has('中景');await has('待复核');
+    const view={beat:1,mode:'反应特写',owner:'阿宁',target:'阿宁的侧脸',trigger:'抬灯后寻找',exit:'眼睛停住时切出'};
+    await answer(3,{...directionFor([beat]),perspectiveBeats:[view]});await waitCall(4);await has('逐镜');
+    await answer(4);await waitCall(5);await has('缺少 阿宁 的反应特写');
+    assert.equal(await query("document.querySelector('#split').disabled"),true);
+    await answer(5,{cards:[{...card,framing:'CU'}]});await waitCall(6);await has(card.purpose);await has('近景');await has('待复核');
     assert.equal(await query("document.querySelector('#split').disabled"),true);
     for(const [width,height] of [[1360,860],[1024,700],[390,844]]){
       await browser.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
       const dim=await query("(()=>{const e=document.querySelector('#outlineStatus'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,window:innerWidth,overflow:e.scrollWidth-e.clientWidth};})()");
       assert(dim.left>=-1 && dim.right<=width+1 && dim.overflow<=1,JSON.stringify(dim));
-      if(width===390){await click('#planShots');await until("(()=>{const b=document.querySelector('#outlineStatus .outlineDraft').getBoundingClientRect();return b.top>=0 && b.bottom<=innerHeight;})()");assert.equal(provider.requests.length,5);}
+      if(width===390){await click('#planShots');await until("(()=>{const b=document.querySelector('#outlineStatus .outlineDraft').getBoundingClientRect();return b.top>=0 && b.bottom<=innerHeight;})()");assert.equal(provider.requests.length,6);}
       if(width!==1024)await shot('03-剪点复核-'+width);
     }
     passed('1360、1024、390 宽度已实测；镜头卡复核中可读，待审卡仍不能按成品排演。');
-    await answer(5);await waitCall(6);await has('全片节奏总审');
+    await answer(6);await waitCall(7);await has('全片节奏总审');
     await browser.close();browser=null;
-    await answer(6);
+    await answer(7);
     await waitFor(async()=> (await savedData()).planDraft?.outline?.cards?.length===1,'没有浏览器时导演单也应写入作品',15000);
-    assert.equal((await savedData()).planDraft.script,source);assert.equal(provider.requests.length,6);
+    assert.equal((await savedData()).planDraft.script,source);assert.equal(provider.requests.length,7);
     passed('唯一的浏览器关闭后才放行最后一次复核，未重新打开就读到了真实作品文件中保存的一镜。');
     await restartService();
     browser=await openBrowser('outline-fresh');
@@ -168,23 +172,24 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await browser.send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',text:' ',windowsVirtualKeyCode:32});
     await browser.send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
     await until("document.querySelector('.directionCard').open && document.activeElement.matches('.directionCard > summary')");
+    await until("document.querySelector('.directionCard').innerText.includes('阿宁的侧脸') && document.querySelector('.directionCard').innerText.includes('反应特写')");
     await browser.send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false});
     assert.equal(await query("document.querySelector('#scriptInput').value"),source);
-    assert.equal(provider.requests.length,6);await shot('04-重开已保存导演单');
+    assert.equal(provider.requests.length,7);await shot('04-重开已保存导演单');
     passed('工作台服务也重启后，全新浏览器从项目库重开，导演卡可点开，「按导演单排演」已启用，未额外调用模型。');
-    await click('#planShots');await waitCall(7);await answer(7,503);
+    await click('#planShots');await waitCall(8);await answer(8,503);
     await has('HTTP 503');await until("document.querySelector('#retryOutline')?.offsetHeight>0");
     assert.equal((await savedData()).planDraft.outline.cards.length,1);
     await shot('05-生成失败保留旧单');passed('再次生成收到 HTTP 503，页面给出失败原因、重试按钮，已保存的导演单仍在。');
-    await click('#split');await waitCall(8);
+    await click('#split');await waitCall(9);
     await until("document.querySelector('#rehearsalDock').dataset.running==='true' && !document.querySelector('#dialog').open");
-    await answer(8,503);await until("document.querySelector('#rehearsalDockBody [role=alert]')?.textContent.includes('HTTP 503')");
+    await answer(9,503);await until("document.querySelector('#rehearsalDockBody [role=alert]')?.textContent.includes('HTTP 503')");
     assert.equal((await savedData()).planDraft.outline.cards.length,1);
     passed('从已有导演单进入排演会显示拍摄阶段；排演接口失败仍可保留已审导演单。');
     await until("document.querySelector('#rehearsalDockBody button.lime')?.textContent==='继续未完成的排演'");
     await browser.send('Page.reload',{ignoreCache:true});
     await until("document.querySelector('#split')?.textContent==='继续未完成的排演' && document.querySelector('#scriptNext')?.textContent.includes('HTTP 503')");
-    assert.equal(provider.requests.length,8);
+    assert.equal(provider.requests.length,9);
     passed('失败时显示可继续排演的入口，刷新后保留实际错误原因，不自动重发模型请求。');
     assert.deepEqual(errors,[]);
   } finally{

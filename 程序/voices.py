@@ -3,7 +3,7 @@ from array import array
 from voicefiles import dialogue_events,prepare_line,writewav,SPF
 import minimax_voice as mm
 from voice_duration import check_voice_duration, VoiceDurationError
-from qwen_local_voice import VOICES as QWEN_VOICES,local_available,local_speak
+from qwen_local_voice import MODEL_NAME as QWEN_MODEL,VOICES as QWEN_VOICES,local_available,local_speak
 import base64,hashlib,json,math,os,re,shutil,subprocess,sys,tempfile,wave
 from functools import lru_cache
 from pathlib import Path
@@ -163,17 +163,21 @@ def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False,progress=None):
         reuse=line.get('reuseVoiceIndex') is not None and defer and line.get('samples',0)>0
         if replace or not (existing or reuse):
             explicit=role.get('referenceVoice') or 'auto'
-            local=explicit in NATIVE_NAMES or explicit in ('espeak','local-auto')
+            local=explicit in NATIVE_NAMES or explicit in ('espeak','local-auto') or explicit.startswith('qwen-')
             try:
                 if len(text)>2000:raise ValueError('单句超过 2000 字，请拆分对白。')
                 wpm={'舒缓':155,'平稳':183,'紧张':215}.get(s.get('tempo'),180)
                 preset=explicit.removeprefix('qwen-') if explicit.startswith('qwen-') else None
                 if preset is not None and preset not in QWEN_VOICES:
                     raise ValueError('选中的本机千问音色不可用，请重新选择音色。')
-                if preset is not None or (explicit in ('auto','local-auto') and local_available()):
-                    if preset is not None and not local_available():
-                        raise ValueError('已选择千问音色，请先安装本机模型，或更换角色参考音。')
+                if explicit=='auto' and 'autoVoice' not in context:
+                    # 一次批量配音锁定默认引擎。生成中途遇到本机模型异常时，等重试也不会换成系统音色。
+                    context['autoVoice']='qwen-local' if local_available() else 'minimax'
+                qwen=preset is not None or explicit=='local-auto' or explicit=='auto' and context['autoVoice']=='qwen-local'
+                if qwen:
                     local=True
+                    if not local_available():
+                        raise ValueError('本地千问暂不可用。请先安装本机模型后重新配音。')
                     voice=preset or qwen_cast(role,line['speaker'],context.get('title'))
                     emotion=qwen_emotion(line,s)
                     if progress:progress(index,len(lines),line['speaker'],'正在本机生成千问角色配音')
@@ -185,7 +189,7 @@ def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False,progress=None):
                     if not isinstance(clip,str) or not clip or type(samples) is not int or samples<=0:
                         raise ValueError('本机千问没有返回可播放的配音，请重试。')
                     made=dict(clip=clip,samples=samples,voice=voice,voiceProvider='qwen-local',
-                              model='Qwen3-TTS-12Hz-1.7B-CustomVoice',emotion=emotion,wpm=wpm)
+                              model=QWEN_MODEL,emotion=emotion,wpm=wpm)
                 elif local:
                     native,voice=preferred_voice(roles,line['speaker'])
                     made=speak(text,voice,wpm,cache,ffmpeg,native)

@@ -606,10 +606,12 @@ function directorSheet(){
   const s=shotByCard.get(c.id);
   return active&&s?'<button type="button" class="directorJump" data-shot-link="'+esc(s.id)+'">查看本镜 · '+esc(s.id)+'</button>':'';
  };
+ const cameraIntent=c=>c.cameraIntent?'<p><b>'+esc(c.cameraIntent.mode)+'</b> · '+esc(c.cameraIntent.target)+'</p><p class="hint">'+
+  esc(c.cameraIntent.trigger+' → '+c.cameraIntent.exit)+'</p>':'';
  const sceneSources=sourceRows.length?'<details class="checkNotes sceneSources"><summary>节拍与剧本行号</summary><ol>'+
   sourceRows.map(v=>'<li>'+esc(v.heading? v.heading+' · ':'')+esc(v.ambiguous?'原文重复或无法唯一定位，请与剧本复核。':'原文第 '+v.firstLine+(v.lastLine===v.firstLine?'':'–'+v.lastLine)+' 行')+': '+esc(plan.beats[v.beat-1]?.source||'')+'</li>').join('')+
   '</ol><p class="hint">行号按左侧非空剧本行计算；它们定位证据，不决定剪在哪一帧。</p></details>':'';
- host.innerHTML=episodeDirection(plan)+reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt">'+composition(c.framing)+'</span><span><small>'+esc(c.id+' · '+framingNames[c.framing]+' · '+c.owner)+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody">'+shotJump(c)+'<p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ host.innerHTML=episodeDirection(plan)+reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt" aria-hidden="true">'+composition(c.framing)+'</span><span><small>'+esc([c.id,framingNames[c.framing],c.owner,c.cameraIntent?.mode].filter(Boolean).join(' · '))+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody">'+shotJump(c)+cameraIntent(c)+'<p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
  for(const link of host.querySelectorAll('[data-direction-shot],[data-direction-beat]'))link.onclick=()=>{
   const beat=Number(link.dataset.directionBeat);
   const index=plan.cards.findIndex(c=>link.dataset.directionShot?c.id===link.dataset.directionShot:[c.beat,...c.alsoCovers].includes(beat));
@@ -637,6 +639,7 @@ function directorSheet(){
  });
  host.querySelectorAll('[data-card]').forEach(input=>input.onchange=()=>{const c=plan.cards[+input.dataset.card],k=input.dataset.field,val=input.value.trim();if(!val||k==='seconds'&&(+val<.25||+val>120)){input.value=c[k];return;}snapshot();plan.reviewStale=true;for(const x of host.querySelectorAll('.checkNotes summary'))x.textContent=x.textContent.replace('开拍前复核','修改前复核');c[k]=k==='seconds'?+val:val;
   if(['framing','view','owner'].includes(k)){
+   delete c.cameraIntent;
    if(k==='framing')c.view=val==='POV'?'眼睛所见':c.view==='眼睛所见'?'依附人物':c.view;
    if(k==='view')c.framing=val==='眼睛所见'?'POV':c.framing==='POV'?'MS':c.framing;
    if(c.view==='眼睛所见'&&!plan.cast.some(r=>r.name===c.owner))c.owner=plan.cast[0]?.name||c.owner;
@@ -669,11 +672,12 @@ function breakdown(){
 }
 const openPerformances=new WeakSet();
 const referenceVoices={auto:'默认 · 自动选角','qwen-Vivian':'本地千问 · 女声','qwen-Dylan':'本地千问 · 男声','qwen-Uncle_Fu':'本地千问 · 成熟男声',
- 'minimax-auto':'MiniMax · 自动选角','local-auto':'本机 · 自动选择',tingting:'婷婷 · 普通话',eddy:'Eddy · 普通话',grandpa:'Grandpa · 老年男声',espeak:'eSpeak · 离线参考音'};
+ 'minimax-auto':'MiniMax · 自动选角','local-auto':'本地千问 · 自动选角',tingting:'婷婷 · 普通话',eddy:'Eddy · 普通话',grandpa:'Grandpa · 老年男声',espeak:'eSpeak · 离线参考音'};
 function pendingVoiceMessage(line){
  const voice=p.roles.find(r=>r.name===line.speaker)?.referenceVoice||'auto';
  // 旧工程的提示保留了当时的 MiniMax 配置。切换本机音色后显示现在可执行的操作。
- if((voice==='auto'?localVoiceReady:voice!=='minimax-auto'&&Object.hasOwn(referenceVoices,voice))&&line.voicePending.includes('MiniMax API Key'))
+ const local=['auto','local-auto'].includes(voice)||voice.startsWith('qwen-');
+ if((local?localVoiceReady:voice!=='minimax-auto'&&Object.hasOwn(referenceVoices,voice))&&line.voicePending.includes('MiniMax API Key'))
   return '已选本机音色，可直接点「补配本镜缺失对白」。';
  return line.voicePending;
 }
@@ -1080,6 +1084,9 @@ function compositionPanel(s,host){
  const shoulderPicker=s.lens==='过肩'&&shoulders.length>1?select('从谁肩后','shoulderSubject',
   opt('','就近选择',s.shoulderActor||'')+shoulders.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,s.shoulderActor)).join('')):'';
  const screenplay=(s.dialogue||[]).map(l=>l.speaker+'｜'+l.text).join('\n');
+ const voiceModels=[...new Set((s.dialogue||[]).filter(l=>l.clip).map(l=>l.model||
+  ({'qwen-local':'本地千问',minimax:'MiniMax',macos:'macOS 系统配音',espeak:'eSpeak'}[l.voiceProvider]||'已有录音')))];
+
  host.innerHTML='<div class="quickhead"><b>'+esc(s.tempo||'平稳')+'</b><span>'+esc(s.scale||s.lens)+' · '+esc(s.support||'平稳')+'</span></div><h3>'+esc(s.intent||s.name)+'</h3>'+
  '<section class="quickSection"><div class="sectionLine"><h4>构图</h4></div><div class="preset">'+preset.map((v,i)=>{
   if(v==='过肩'&&follow)return '<button data-preset="过肩" aria-pressed="'+Boolean(s.cameraFollow&&!s.viewRig?.eyes)+'" title="让摄影机跟随本镜角色">跟随</button>';
@@ -1088,7 +1095,7 @@ function compositionPanel(s,host){
  '<div class="row">'+button('reactionCut','切到反应')+'</div>'+
  '<details><summary>镜头信息</summary>'+field('镜头名','shotName',s.name)+field('时长 · 秒','duration',(s.frames/24).toFixed(2),'number','min=".25" step=".05"')+field('这一镜要看见什么','intent',s.intent)+field('对应原文','source',s.source)+field('入镜状态','entry',s.entry)+field('出镜状态','exit',s.exit)+'</details>'+
  '<details><summary>导演笔记</summary>'+(s.emotion?'<p>'+esc(s.emotion.owner+' · '+s.emotion.before+' → '+s.emotion.after)+'</p><p>'+esc(s.emotion.view+' · '+s.emotion.why)+'</p>':'')+field('为什么在这里切','cutNote',s.cut||'')+field('交给 Seedance 的表演','perfNote',s.performance||'')+'</details>'+
- '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句'+((s.dialogue||[]).some(l=>l.voicePending)?' · 待配':'')+'</summary>'+((s.dialogue||[]).some(l=>l.voicePending)?'<ul class="hint">'+s.dialogue.filter(l=>l.voicePending).map(l=>'<li>'+esc(l.speaker+' · '+pendingVoiceMessage(l))+'</li>').join('')+'</ul>':'')+'<label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','补配本镜缺失对白')+'</details>'+
+ '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句'+((s.dialogue||[]).some(l=>l.voicePending)?' · 待配':'')+'</summary>'+(voiceModels.length?'<p class="hint">配音来源 · '+esc(voiceModels.join('、'))+'</p>':'')+((s.dialogue||[]).some(l=>l.voicePending)?'<ul class="hint">'+s.dialogue.filter(l=>l.voicePending).map(l=>'<li>'+esc(l.speaker+' · '+pendingVoiceMessage(l))+'</li>').join('')+'</ul>':'')+'<label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','补配本镜缺失对白')+'</details>'+
  '<div class="sep"></div><div class="row">'+button('quickAI','AI 改这一镜')+button('quickOut','导出本镜')+'</div>';
  const primary=host.querySelector('.quickSection');
  host.querySelector('h3').insertAdjacentHTML('afterend','<div class="quickPlayback">'+button('playShot','单镜回放')+'</div>');

@@ -18,6 +18,7 @@ import wave
 from voice_duration import check_voice_duration, VoiceDurationError
 
 
+MODEL_NAME = 'Qwen3-TTS-12Hz-1.7B-CustomVoice'
 MODEL_REVISION = '1c6c0ff58c43afa8df571facde2efa077efd85e2'
 VOICES = {'Vivian', 'Dylan', 'Uncle_Fu'}
 EMOTIONS = {
