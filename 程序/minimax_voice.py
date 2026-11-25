@@ -130,9 +130,11 @@ def synth(d,ffmpeg):
     payload=body(d.get('text'),d.get('voice'),d.get('emotion','auto'))
     # curl 使用系统证书。密钥走标准输入，避免它出现在进程列表、命令历史或工作台工程中。
     import tempfile
-    with tempfile.NamedTemporaryFile('w',encoding='utf8') as req:
-        json.dump(payload,req,ensure_ascii=False);req.flush()
-        cmd=['curl','-sS','--proto','=https','--max-time','90','--connect-timeout','12','--max-filesize','18000000','--config','-','-H','Content-Type: application/json','--data-binary','@'+req.name,ENDPOINTS[region],'-w','\n%{http_code}']
+    with tempfile.TemporaryDirectory(prefix='stagecut-voice-') as directory:
+        # Windows 上打开的临时文件不能按 Unix 的方式交给另一个进程读取。
+        request=Path(directory)/'request.json'
+        request.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf8')
+        cmd=['curl','-sS','--proto','=https','--max-time','90','--connect-timeout','12','--max-filesize','18000000','--config','-','-H','Content-Type: application/json','--data-binary','@'+str(request),ENDPOINTS[region],'-w','\n%{http_code}']
         response=subprocess.run(cmd,input=('header = "Authorization: Bearer '+token+'"\n').encode(),capture_output=True,timeout=100)
     if response.returncode:raise ConnectionUnavailable('未能从 MiniMax 收到完整回复，请检查网络后重试。')
     raw,_,http=response.stdout.rpartition(b'\n')

@@ -12,7 +12,7 @@ from threading import Event, Lock
 def browser_path():
     folders = [os.environ.get('LOCALAPPDATA', ''), os.environ.get('ProgramFiles', ''), os.environ.get('ProgramFiles(x86)', '')]
     locations = [
-        os.getenv('STAGECUT_RENDER_BROWSER'), shutil.which('google-chrome'), shutil.which('chromium'),
+        os.getenv('STAGECUT_RENDER_DESKTOP'), os.getenv('STAGECUT_RENDER_BROWSER'), shutil.which('google-chrome'), shutil.which('chromium'),
         '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
         *(str(Path(folder) / 'Google/Chrome/Application/chrome.exe') for folder in folders if folder),
         *(str(Path(folder) / 'Microsoft/Edge/Application/msedge.exe') for folder in folders if folder),
@@ -56,12 +56,17 @@ class ExportWorkers:
             if entry['cancelled_at']:
                 raise InterruptedError('已取消本次导出。')
             with tempfile.TemporaryDirectory(prefix='stagecut-render-') as profile:
-                command = [browser, '--headless=new', '--no-first-run', '--no-default-browser-check',
-                           '--disable-background-networking', '--disable-background-timer-throttling',
-                           '--disable-renderer-backgrounding', '--user-data-dir='+profile]
-                if sys.platform == 'darwin':
-                    command.append('--use-angle=metal')
-                command.append(f'http://127.0.0.1:{port}/?exportWorker={key}')
+                url=f'http://127.0.0.1:{port}/?exportWorker={key}'
+                profile_arg='--user-data-dir='+profile
+                if browser==os.getenv('STAGECUT_RENDER_DESKTOP'):
+                    # 安装版用自己附带的 Chromium 做后台渲染，独立用户目录避免抢编辑窗口。
+                    command=[browser,'--stagecut-render',url,profile_arg]
+                else:
+                    command=[browser,'--headless=new','--no-first-run','--no-default-browser-check',
+                             '--disable-background-networking','--disable-background-timer-throttling',
+                             '--disable-renderer-backgrounding',profile_arg]
+                    if sys.platform=='darwin':command.append('--use-angle=metal')
+                    command.append(url)
                 with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as renderer:
                     try:
                         expires = time.monotonic() + 7200

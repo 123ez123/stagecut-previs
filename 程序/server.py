@@ -467,6 +467,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():return self.reply({'error':'local only'},code=403)
         path=urlparse(self.path).path
         if path.startswith('/movie/'):return self.play_export(path)
+        if path=='/api/desktop-status' and os.getenv('STAGECUT_DESKTOP')=='1':
+            with lock:return self.reply({'working':bool(renders) or any(item['state'] in ('working','saving') for item in tasks.values())})
         if path=='/api/work-readiness':
             # Passive capability inventory only. Never run a model/voice endpoint here.
             try:
@@ -717,7 +719,9 @@ class Handler(BaseHTTPRequestHandler):
             elif action=='reveal':
                 target=Path(d['path']).resolve()
                 if target.parent!=OUT or not target.is_dir():raise ValueError('交付目录无效')
-                subprocess.Popen(['/usr/bin/open',str(target)]);result={'ok':True}
+                if sys.platform=='win32':os.startfile(str(target))
+                else:subprocess.Popen(['/usr/bin/open' if sys.platform=='darwin' else 'xdg-open',str(target)])
+                result={'ok':True}
             else:raise ValueError('未知操作')
             self.reply(result)
         except Conflict as e:
@@ -745,4 +749,6 @@ def cleanup():
                 operations.record('导出预演','failed',TimeoutError())
 if __name__=='__main__':
     server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler);threading.Thread(target=cleanup,daemon=True).start()
-    print(f'分镜预演工作台 http://127.0.0.1:{PORT}',flush=True);server.serve_forever()
+    address=f'http://127.0.0.1:{server.server_port}'
+    prefix='STAGECUT_READY ' if os.getenv('STAGECUT_DESKTOP')=='1' else '分镜预演工作台 '
+    print(prefix+address,flush=True);server.serve_forever()
