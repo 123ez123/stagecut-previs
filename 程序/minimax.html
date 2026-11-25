@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MiniMax 配音试音 · 分镜工作台</title><style>
-:root{color-scheme:dark;--bg:#151719;--panel:#202426;--field:#191c1e;--line:#464d50;--ink:#f1ede6;--muted:#b5b7b5;--accent:#a8f74f;--button-ink:#12210b;--error:#ffb19b}
+<title>MiniMax 配音试音 · 分镜工作台</title><link rel="stylesheet" href="/interface-motion.css"><style>
+:root{--lime:var(--accent);--border:var(--line);--surface:var(--panel);color-scheme:dark;--bg:#151719;--panel:#202426;--field:#191c1e;--line:#464d50;--ink:#f1ede6;--muted:#b5b7b5;--accent:#a8f74f;--button-ink:#12210b;--error:#ffb19b}
 :root[data-theme="云白"]{color-scheme:light;--bg:#edf0f2;--panel:#fff;--field:#f6f7f8;--line:#bbc5ca;--ink:#222a30;--muted:#485862;--accent:#a8ef64;--error:#983b28}
 :root[data-theme="深海"]{--bg:#101c29;--panel:#1a2c3d;--field:#142431;--line:#486374;--ink:#ebf4ff;--muted:#aec4d7;--accent:#76c9c2;--error:#ffb19b}
 *{box-sizing:border-box}
@@ -25,6 +25,7 @@ p{margin:8px 0}
 #status:empty,#status.error:empty{margin:0}
 #status.error{color:var(--error)}
 #voiceProgress{display:block;width:100%;height:6px;accent-color:var(--accent);margin:4px 0 10px}#voiceProgress[hidden]{display:none}
+@media(prefers-reduced-motion:reduce){#voiceProgress:indeterminate{appearance:none;border:0;border-radius:4px;background:var(--line)}#voiceProgress:indeterminate::-webkit-progress-bar{background:var(--line)}}
 [aria-invalid=true]{border-color:var(--error)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:560px){.grid{grid-template-columns:1fr;gap:0}main{padding:18px 12px 28px}section,details{padding:12px 14px}header{align-items:center;flex-wrap:wrap}}
@@ -33,7 +34,7 @@ p{margin:8px 0}
 function applyVoiceTheme(value){document.documentElement.dataset.theme=['炭黑','云白','深海'].includes(value)?value:'炭黑';}
 try{applyVoiceTheme(localStorage.getItem('stagecut-theme'));}catch{applyVoiceTheme('炭黑');}
 window.addEventListener('storage',e=>{if(e.key==='stagecut-theme')applyVoiceTheme(e.newValue);});
-</script><main><header><h1>配音试音</h1><small>MiniMax · speech-2.8-hd</small></header>
+</script><main class="voicePreview"><header><h1>配音试音</h1><small>MiniMax · speech-2.8-hd</small></header>
 <details id="settings" open><summary>连接 MiniMax</summary><div class="grid"><div><label for="site">账户站点</label><select id="site" name="site"><option value="cn">中国大陆</option><option value="intl">国际站</option></select></div><div><label for="key">API Key</label><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 MiniMax API Key"></div></div><p class="hint">保存后，工作台会用此账户合成对白。生成试音按 MiniMax 账户用量计费。</p><button type="button" id="saveSettings">保存配音设置</button></details>
 <section><label for="scene">试音片段</label><select id="scene" name="scene"></select>
 <div class="grid"><div><label for="speaker">角色</label><input id="speaker" name="speaker" autocomplete="off" maxlength="80"></div><div><label for="note">角色设定</label><input id="note" name="note" autocomplete="off" maxlength="500" placeholder="可选，例如：8岁女孩"></div></div>

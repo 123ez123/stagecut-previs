@@ -155,7 +155,11 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     assert.equal(await apiCount(),1);assert.equal(provider.requests.length,8);
     pass('鼠标点击重新连接后保留已完成的那一组，未追加排演或模型请求。');
     await click('.taskBackground');
-    await until("!location.search.includes('episode=') && !!document.querySelector('.episodeRow a')");
+    try{
+      await until("!location.search.includes('episode=') && !!document.querySelector('.episodeRow a')");
+    }catch(error){
+      await shot('排演返回故障');throw Error(error.message+' · '+await query("location.search+' '+(document.querySelector('.library')?.innerText||'')"));
+    }
     await click('.episodeRow a');
     await until("!document.querySelector('#rehearsalDock').hidden && document.querySelector('#taskProgress')?.value===1");
     assert.equal(await apiCount(),1);assert.equal(provider.requests.length,8);

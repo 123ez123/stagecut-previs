@@ -95,7 +95,7 @@ async function startService(port=0) {
 async function startBrowser(executable, profileName='browser') {
   const profile=path.join(temporary,profileName);
   const child=launch(executable,['--headless','--no-first-run','--disable-background-networking',
-    '--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader',
+    ...(process.env.STAGECUT_CHROME_NATIVE_GPU==='1'?['--ignore-gpu-blocklist']:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']),
     ...(process.argv.includes('--no-webgl-flow')?['--disable-webgl']:[]),
     '--remote-debugging-port=0','--user-data-dir='+profile,'about:blank']);
   const port=await waitFor(async()=>{
@@ -672,7 +672,19 @@ async function run(){
   await click('#brandHome');await until("!window.failHomeSave && !document.querySelector('#brandHome').disabled && document.querySelector('#status').textContent.includes('保存失败')");
   assert(await evaluate("location.search.includes('episode=')"));
   await click('#verifySave');await until("document.querySelector('#saveRecovery').hidden",'核对保存回执');
-  await click('#brandHome');await until("location.search==='' && !!document.querySelector('.tileOpen')",'工作台品牌直达所有项目');
+  // 已写入磁盘但回执断开时，自动读回核对并直接完成原先的返回动作。
+  await evaluate(`window.fetch=async(u,o)=>{
+    const response=await realFetch(u,o);
+    if(String(u)==='/api/library'&&o?.body){
+      const op=JSON.parse(o.body).op;
+      if(op==='save'){sessionStorage.setItem('lost-save-count',String(Number(sessionStorage.getItem('lost-save-count'))+1));throw new TypeError('模拟回执丢失');}
+      if(op==='read')sessionStorage.setItem('lost-save-read',String(Number(sessionStorage.getItem('lost-save-read'))+1));
+    }
+    return response;
+  };`);
+  await click('#brandHome');await until("location.search==='' && !!document.querySelector('.tileOpen')",'工作台自动核对回执后直达所有项目');
+  assert.equal(await evaluate("sessionStorage.getItem('lost-save-count')"),'1');
+  assert.equal(await evaluate("sessionStorage.getItem('lost-save-read')"),'1');
   assert.equal(await evaluate("document.documentElement.dataset.theme"),'云白');assert.deepEqual(errors,[]);
   console.log('通过：整集显示多句对白、新建轨道、换轨、保存重开；浏览器脚本异常为零。');
 }

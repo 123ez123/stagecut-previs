@@ -55,8 +55,14 @@ module.exports=async function({origin,browser,temporary,errors}){
  await screenshot('03-百镜时间线');
 
  // 量一次连续滑杆操作和随后清空的空闲窗口。用户输入直接驱动取景，标尺与音轨始终是原节点。
- const point=await evaluate(`(async()=>{
+ await until(`(async()=>{
   const slider=document.getElementById('rollKeyRange');slider.scrollIntoView({block:'center'});
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  const b=slider.getBoundingClientRect();
+  return document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)===slider;
+ })()`,'长时间线与属性栏分隔调整后滑杆可直接操作');
+ const point=await evaluate(`(async()=>{
+  const slider=document.getElementById('rollKeyRange');
   await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
   const rect=slider.getBoundingClientRect(),ruler=document.getElementById('editRuler').firstChild,voice=document.getElementById('voiceTrack').firstChild;
   const run=window.stateMotionTrial={deltas:[],long:[],ruler,voice,active:true};
@@ -65,11 +71,20 @@ module.exports=async function({origin,browser,temporary,errors}){
   requestAnimationFrame(next);
   run.observer=new PerformanceObserver(l=>run.long.push(...l.getEntries().map(e=>e.duration)));
   run.observer.observe({type:'longtask'});
-  return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+  const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+  if(document.elementFromPoint(x,y)!==slider)throw Error('滑杆在长时间线中被遮住：'+document.elementFromPoint(x,y)?.outerHTML.slice(0,120));
+  return {x,y};
  })()`);
+ const profile=process.env.STAGECUT_UI_PROFILE;
+ if(profile){await send('Profiler.enable');await send('Profiler.start');}
  const seekBefore=await evaluate("document.getElementById('seek').valueAsNumber");
  const saved=await evaluate("stagecut.project.shots[0].cameras[0].roll||0");
- for(let i=0;i<20;i++)await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:i<10?-120:120,...point});
+ await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+ const roll="(stagecut.project.shots[0].cameras[0].roll||0)";
+ for(const deltaY of [-120,120]){
+  for(let i=0;i<10;i++)await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY,...point});
+  await until(roll+'==='+String(deltaY<0?saved+10:saved),'144 镜时间线滚轮确实调整机位');
+ }
  const numbers=await evaluate(`(async()=>{
   await new Promise(r=>setTimeout(r,900));
   const s=stateMotionTrial;s.active=false;s.observer.disconnect();
@@ -77,6 +92,7 @@ module.exports=async function({origin,browser,temporary,errors}){
   return {frames:a.length,medianMs:p(.5),p95Ms:p(.95),worstMs:p(1),longTasks:s.long.map(Math.round),
    ruler:s.ruler.isConnected,voice:s.voice.isConnected};
  })()`);
+ if(profile){const {profile:result}=await send('Profiler.stop');await fs.writeFile(profile,JSON.stringify(result));}
  assert(numbers.frames>=20&&numbers.ruler&&numbers.voice,JSON.stringify(numbers));
  assert.equal(await evaluate("document.getElementById('seek').valueAsNumber"),seekBefore);
  assert.equal(await evaluate("stagecut.project.shots[0].cameras[0].roll||0"),saved);
@@ -94,6 +110,14 @@ module.exports=async function({origin,browser,temporary,errors}){
   assert(fit,'页面转换不得撑出横向滚动，宽度 '+width);
   await screenshot('04-剧本-'+width);
  }
+ await click('[data-page=stage]');
+ const renderer=await evaluate(`(()=>{
+  const gl=document.querySelector('#screen canvas:not(#mapCanvas)')?.getContext('webgl2');
+  if(!gl)return '无 WebGL';
+  const debug=gl.getExtension('WEBGL_debug_renderer_info');
+  return gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL||gl.RENDERER);
+ })()`);
  assert.deepEqual(errors,[]);
+ console.log('图形后端',renderer);
  console.log('通过：项目库失败恢复、页面和菜单换向、144 镜缩略图和音轨保留、减少动态效果、三档窗口。实测帧间隔',JSON.stringify(numbers));
 };

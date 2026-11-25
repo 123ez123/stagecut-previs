@@ -496,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.removeprefix('/api/') in DRAFTS and path.startswith('/api/'):
             f=draft_file(path.split('/')[-1],self.headers.get('X-Draft-Copy',''))
             with lock:return self.reply(f.read_bytes() if f.exists() else None,headers={'X-Draft-Revision':revision(f)})
-        name={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/sample.json':'sample.json','/director.json':'director.json'}.get(path)
+        name={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/interface-motion.css':'interface-motion.css','/sample.json':'sample.json','/director.json':'director.json'}.get(path)
         if path=='/director.json':name='examples/08.json'
         if path in {f'/examples/{i:02d}.json' for i in range(1,11)}:name=path.lstrip('/')
         if name and (ROOT/name).is_file():return self.reply((ROOT/name).read_bytes(),mimetypes.guess_type(name)[0] or 'application/octet-stream')

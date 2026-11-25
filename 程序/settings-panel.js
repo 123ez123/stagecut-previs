@@ -1,3 +1,6 @@
+import {setProgress} from './task-progress.js';
+import {enterSurface,setText} from './interface-motion.js';
+
 // 设置在项目库和排镜页使用同一份服务端配置。密钥仅在本次填表时留在密码框里。
 export function createConnectionSettings(api, openVoice) {
  const dialog=document.createElement('dialog');
@@ -73,7 +76,7 @@ export function createConnectionSettings(api, openVoice) {
  }
  log.ontoggle=()=>{if(log.open)void readOperations();else logRequest++;};
  $('refreshOperationLog').onclick=()=>void readOperations();
- function message(text='',error=false){status.textContent=text;status.classList.toggle('bad',error);}
+ function message(text='',error=false){setText(status,text);status.classList.toggle('bad',error);}
  function connectionError(error){
   if(error.name==='TimeoutError')return '等待工作台回复超时，可以重新读取设置或重试连接。';
   if(error instanceof TypeError)return '连接工作台失败，请检查本机服务后再试。';
@@ -83,7 +86,11 @@ export function createConnectionSettings(api, openVoice) {
   ||(provider.value==='compatible'&&['codex','compatible'].includes(initial?.provider)?initial:null)
   ||{baseUrl:'',model:'',hasKey:false};
  const selectedPreset=()=>initial?.presets?.[provider.value];
- function lock(value){waiting=value;$('aiSettingsProgress').hidden=!value;fields.disabled=value||!initial;save.disabled=fields.disabled;test.disabled=fields.disabled;}
+ function lock(value){
+  waiting=value;
+  const progress=$('aiSettingsProgress');progress.hidden=!value;setProgress(progress);
+  fields.disabled=value||!initial;save.disabled=fields.disabled;test.disabled=fields.disabled;
+ }
  function showRunway(message,error=false){
   $('runwayStatus').textContent=message;$('runwayStatus').classList.toggle('bad',error);
  }
@@ -193,7 +200,7 @@ export function createConnectionSettings(api, openVoice) {
   finally{if(current===version){saving=false;syncRunway();lock(false);}}
  }
  for(const input of [url,model,key])input.addEventListener('input',()=>{if(key.value)removeKey=false;sync();message();$('aiLeave').hidden=true;});
- provider.addEventListener('change',()=>{selectFields();message();$('aiLeave').hidden=true;});
+ provider.addEventListener('change',()=>{selectFields();if(!$('aiApiFields').hidden)enterSurface($('aiApiFields'));message();$('aiLeave').hidden=true;});
  clear.onclick=()=>{removeKey=!removeKey;sync();message();};
  $('aiSettingsForm').onsubmit=e=>{
   e.preventDefault();

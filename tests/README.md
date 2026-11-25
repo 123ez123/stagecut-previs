@@ -45,3 +45,7 @@ python3 -m unittest discover -s 程序/tests -p 'test_*.py'
 运行 `node tests/browser_smoke.cjs --rehearsal-flow`。真实 Chrome 从空项目输入两场戏，使用本地模拟模型让第二场提前完成。在三个屏宽下检查状态文字与进度条的位置，断线后重新连接，刷新并关闭所有窗口，再打开作品检查镜序和播放。测试还覆盖模型请求失败，以及通过工作台导出 144 帧的 MP4 和剪辑 XML。导出需要 FFmpeg。设置 `STAGECUT_QA_ARTIFACTS` 可保留界面截图与验收记录。
 
 运行 `node tests/browser_smoke.cjs --partial-preview-flow` 检查一组排演中断时，用户仍能进入排镜页查看和播放另一组已完成的镜头。
+
+## 界面状态与动效
+
+运行 `node tests/browser_smoke.cjs --interface-state-flow`。用 Chrome 点项目库重试、切换制作阶段和时间线视图，在 144 镜工程中实际滚动滑杆，检查原有标尺与音轨节点、播放位置和数值。记录浏览器帧间隔、主线程长任务，并验证减少动态效果。用 `STAGECUT_QA_ARTIFACTS` 可保留三个尺寸下的截图。帧间隔受设备、浏览器图形后端和其他进程影响。
