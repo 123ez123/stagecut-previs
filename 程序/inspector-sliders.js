@@ -53,12 +53,14 @@ function enableWheelNudge(host){
   const direction=Math.sign(event.deltaY);
   if(event.timeStamp-lastTime>220||Math.sign(pending)!==direction)pending=0;
   lastTime=event.timeStamp;
-  // 普通滚轮一格只改一步；触控板的小像素增量先累计，缩放手势交还浏览器。
+  // Chrome 可能把相邻的滚轮格合在同一个事件里。保留格数，触控板的细小增量则继续累计。
+  const ordinary=event.deltaMode===0&&Math.abs(event.deltaY)>=100;
   pending+=event.deltaMode===0?event.deltaY:direction*32;
   if(Math.abs(pending)<32)return;
-  pending=0;
+  const steps=ordinary?Math.max(1,Math.round(Math.abs(pending)/120)):Math.floor(Math.abs(pending)/32);
+  pending=ordinary?0:pending-direction*steps*32;
   const previous=range.value;
-  if(direction<0)range.stepUp();else range.stepDown();
+  if(direction<0)range.stepUp(steps);else range.stepDown(steps);
   if(range.value===previous)return;
   committingWheel=range;
   try{

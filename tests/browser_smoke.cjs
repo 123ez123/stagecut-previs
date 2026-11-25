@@ -500,6 +500,8 @@ async function run(){
   assert.deepEqual(await wheelBurst([-8,-8,-8]),beforeRoll);
   assert.deepEqual(await wheelBurst([-8]),[beforeRoll[0],beforeRoll[1]+1]);
   assert.deepEqual(await wheelBurst([32]),beforeRoll);
+  assert.deepEqual(await wheelBurst([-240]),[beforeRoll[0],beforeRoll[1]+2]);
+  assert.deepEqual(await wheelBurst([240]),beforeRoll);
   const rollPoint=await evaluate(`(async()=>{const input=document.querySelector('#rollKeyRange');input.scrollIntoView({block:'center'});
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=input.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
   await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:-120,...rollPoint});
@@ -531,7 +533,8 @@ async function run(){
         await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:direction*120,...point});
       }
       if(direction<0){
-        await until(rollKeys+'[1]==='+String(beforeRoll[1]+8),'连续八格调节生效');
+        try{await until(rollKeys+'[1]==='+String(beforeRoll[1]+8),'连续八格调节生效');}
+        catch(error){throw Error(error.message+' · '+view+' · '+await evaluate(rollKeys));}
         await until("wheelFilm.img.complete&&wheelFilm.img.src!==wheelFilm.source",'停手后换成新构图');
       }else{
         await until(rollKeys+'[1]==='+String(beforeRoll[1]),'连续反向调节回原值');
