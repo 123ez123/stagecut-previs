@@ -9,6 +9,10 @@ on:
       - 程序/**
       - .github/workflows/desktop-client.yml
 
+concurrency:
+  group: stagecut-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

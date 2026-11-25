@@ -22,7 +22,6 @@ win:
   icon: icon.png
   target:
     - nsis
-  signAndEditExecutable: false
 nsis:
   oneClick: false
   perMachine: false

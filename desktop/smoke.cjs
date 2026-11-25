@@ -24,7 +24,7 @@ async function test() {
     desktop = await electron.launch({executablePath: application,
       args: ['--user-data-dir='+path.join(base, 'profile')],
       env: {...process.env, STAGECUT_DATA_DIR: workspace, STAGECUT_SETTINGS_DIR: path.join(base, 'settings'),
-        STAGECUT_PORT: address ? new URL(address).port : '0', STAGECUT_SOFTWARE_GPU: '1',
+        STAGECUT_PORT: address ? new URL(address).port : '0', STAGECUT_SOFTWARE_GPU: process.env.STAGECUT_SOFTWARE_GPU || (process.platform === 'win32' ? '1' : '0'),
         MINIMAX_API_KEY: ''}, timeout: 60000});
     const page = await desktop.firstWindow({timeout: 50000});
     page.on('pageerror', error => errors.push(error.message));
@@ -43,12 +43,15 @@ async function test() {
     await page.locator('.scriptAdvanced summary').click();
     await page.locator('#manual').click();
     await page.waitForFunction(() => window.stagecut.project.shots.length === 2);
-    await page.locator('#openPreparedShots').click();
+    await page.locator('[data-page="stage"]').click();
     await page.locator('#stagePage').waitFor();
+    assert.equal(await page.locator('#webglNotice').isVisible(), false, '安装版应能启用 WebGL');
+    console.log('客户端已建两镜并保存，进入排镜');
     await page.locator('#play').click();
     await page.waitForFunction(() => Number(document.querySelector('#seek').value) >= 12);
     await page.locator('#play').click();
     await page.locator('#export').click();
+    console.log('客户端已播放，正在导出');
     const previous = page.locator('#confirmPreviousExport');
     if (await previous.isVisible()) await previous.click();
     await page.locator('#finalPlayback').waitFor({state:'visible', timeout:240000});

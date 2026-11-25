@@ -8,6 +8,7 @@ const path = require('node:path');
 const workerIndex = process.argv.indexOf('--stagecut-render');
 const rendering = workerIndex > 0;
 if (process.env.STAGECUT_SOFTWARE_GPU === '1') {
+  app.commandLine.appendSwitch('use-gl', 'angle');
   app.commandLine.appendSwitch('use-angle', 'swiftshader');
   app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 }
