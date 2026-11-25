@@ -1,3 +1,4 @@
+from shot_contract import place_recorded_dialogue
 from timeline_preflight import preflight_inputs, check_timeline
 from project_store import LocalProjectStore, Conflict
 from outline_store import OutlineStore
@@ -270,7 +271,11 @@ def reference_voices(shots,roles,context,update=None,*,defer=False):
         offset+=count
 
 def with_voices(p,update=None):
+    planned=[shot['frames'] for shot in p['shots']]
     reference_voices(p['shots'],p['roles'],{'title':p.get('title',''),'script':p.get('script','')},update,defer=True)
+    changes=place_recorded_dialogue(p['shots'],planned)
+    if changes:
+        p['dialogueTiming']=dict(planned=sum(planned),actual=sum(shot['frames'] for shot in p['shots']),rows=changes)
     return p
 
 def voice_request(d,update):

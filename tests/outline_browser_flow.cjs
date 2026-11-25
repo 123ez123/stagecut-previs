@@ -11,6 +11,7 @@ const beat={scene:'站台',source:'@1',change:'站台亮起，阿宁抬头寻找
 const first={beats:[beat],fixtures:[],cast:[{name:'阿宁',profile:'人',colorName:'湖蓝'}]};
 const checked=['physics','camera','blocking','occlusion','rhythm','pose'];
 const card={beat:1,alsoCovers:[],framing:'MS',view:'依附人物',owner:'阿宁',seconds:3,
+  screen:{subject:'阿宁抬起的灯',change:'举灯照亮站台一角',evidence:'@1',actor:'阿宁',revealAt:.5,readFor:1.5,holdQuote:'',lines:[],allowTail:false},
   previs:{checks:Object.fromEntries(checked.map(key=>[key,'切出时人物面向空站台'])),motions:[]},source:'@1',
   purpose:'跟着阿宁寻找站台上的人',knowledge:'观众先瞧见站台',blocking:'站在灯下',entry:'抬灯',
   cut:'视线移出画框',carry:'灯保持亮起',alternative:'平视更能展示反应'};
@@ -139,7 +140,7 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await answer(3,{...directionFor([beat]),perspectiveBeats:[view]});await waitCall(4);await has('逐镜');
     await answer(4);await waitCall(5);await has('缺少 阿宁 的反应特写');
     assert.equal(await query("document.querySelector('#split').disabled"),true);
-    await answer(5,{cards:[{...card,framing:'CU'}]});await waitCall(6);await has(card.purpose);await has('近景');await has('待复核');
+    await answer(5,{cards:[{...card,framing:'CU',screen:{...card.screen,subject:'阿宁的侧脸',change:'抬灯后把目光移向站台'}}]});await waitCall(6);await has(card.purpose);await has('近景');await has('待复核');
     assert.equal(await query("document.querySelector('#split').disabled"),true);
     for(const [width,height] of [[1360,860],[1024,700],[390,844]]){
       await browser.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
@@ -161,6 +162,8 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await click('.tileOpen[aria-label="拆镜流程验收"]');await click('.episodeRow a');
     await until("document.querySelector('.directionCard') && !document.querySelector('#split').disabled");
     await until("document.querySelector('.episodeDirection')?.textContent.includes('情绪峰值')");
+    await click('.directionCard > summary');
+    await until("document.querySelector('.directionCard[open] .shotIntent')?.textContent.includes('观众看清') && document.querySelector('.directionCard[open] .shotIntent')?.textContent.includes('可读')");
     await click('.episodeDirection details > summary');
     for(const [width,height] of [[1360,860],[1024,700],[390,844]]){
       await browser.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});

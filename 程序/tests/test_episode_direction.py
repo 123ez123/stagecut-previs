@@ -81,6 +81,18 @@ class EpisodeDirectionTests(unittest.TestCase):
         apply_cards([shot],[close])
         self.assertEqual((shot['focus'],shot['scale'],shot['viewSubject']),('阿九','特写','阿九的侧脸'))
 
+    def test_current_cut_replaces_stale_setup_in_camera_instruction(self):
+        requirement=dict(beat=2,mode='反应特写',owner='阿九',target='阿九的眼睛',
+                         trigger='旧版先移动',exit='旧版继续横移')
+        close=card(2,3,owner='阿九',framing='CU',cut='停在眼睛后切出',
+                   screen=dict(actor='阿九',subject='阿九近侧脸',evidence='阿九看见备用灯亮，立即发令。'))
+        check_perspective_cards([close],[requirement],attach=True)
+        self.assertEqual(close['cameraIntent']['exit'],'停在眼睛后切出')
+        self.assertEqual(close['cameraIntent']['target'],'阿九近侧脸')
+        close['screen']['actor']='米拉'
+        with self.assertRaisesRegex(ValueError,'反应特写'):
+            check_perspective_cards([close],[requirement])
+
     def test_first_person_is_not_a_tracking_shot(self):
         requirement=dict(beat=2,mode='人物眼位',owner='阿九',target='刚亮起的备用灯',trigger='看到灯亮',exit='切回阿九抬手')
         with self.assertRaisesRegex(ValueError,'人物眼位'):

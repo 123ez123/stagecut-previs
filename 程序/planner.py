@@ -1,5 +1,6 @@
 from actor_attention import OLD_AXES, ACTOR_AXES, normalize_project_attention, PERFORMANCE_NOTE, compile_attention, enable_directed_performance, legacy_defaults, model_fields, sustained_eyelines, validate_environment_roles
-from script_structure import director_structure_prompt
+from script_structure import director_structure_prompt,scene_headers
+from shot_contract import authored_lines,speech_units
 import episode_direction
 from support_layout import platform_brief
 from directing import CAT as LAYOUT_CATALOG
@@ -16,6 +17,7 @@ from director_sheet import preview_text
 from directing import evidence_text, resolve_source, resolve_events, schemas, validate_outline, apply_outline, shot_fields, camera_stage, finish_layout
 import hashlib, json, math, os, re, shutil, subprocess, tempfile, threading
 from contextvars import copy_context
+from copy import deepcopy
 from queue import Empty, Queue
 from time import monotonic
 import ai_connection as ai
@@ -44,8 +46,10 @@ SHOT['properties']['prop']={'anyOf':[{'type':'null'},obj(dict(name=S,shape=enum(
 SHOT['required'].append('prop')
 for field in ['scale0','scale1','jumpHeight','ground0','ground1','look0','look1','pitch0','pitch1','lean0','lean1','bank0','bank1']:
     ACTION['properties'][field]=N;ACTION['required'].append(field)
-CARD_SCHEMA=sheet_schema(obj,seq,enum,S,N)
+LEGACY_CARD_SCHEMA=sheet_schema(obj,seq,enum,S,N)
+CARD_SCHEMA=sheet_schema(obj,seq,enum,S,N,with_screen=True)
 REVIEW_SCHEMA=obj(dict(knowledge=S,space=S,cut=S,edits=seq(obj(dict(id=S,**CARD_SCHEMA['properties']['cards']['items']['properties'])))))
+LEGACY_REVIEW_SCHEMA=obj(dict(knowledge=S,space=S,cut=S,edits=seq(obj(dict(id=S,**LEGACY_CARD_SCHEMA['properties']['cards']['items']['properties'])))))
 POINT=obj(dict(x=N,y=N,z=N))
 CAMERA_MARK=obj(dict(eye=POINT,aim=POINT,fov=N))
 for key in ('startCamera','endCamera'):
@@ -264,6 +268,25 @@ def target_shots(settings):
     hit=re.search(r'(\d+)\s*(?:个)?(?:分镜|镜头|镜)',settings)
     if hit:return int(hit.group(1))
     return 100 if re.search(r'(?:一百|百)个?(?:分镜|镜头|镜)',settings) else None
+
+def scene_shot_budgets(outline,script,requested):
+    """固定的是全片镜数。对白挤在一场时，多给该场可以切换拍摄主体的镜位。"""
+    ranges=episode_direction.scene_ranges(outline)
+    headers=scene_headers(script)
+    if len(ranges)<2 or len(headers)!=len(ranges) or not len(ranges)<=requested<=8*len(ranges):
+        return None
+    sources={row['beat']:row.get('sceneLine') for row in outline.get('beatSources',[])}
+    if [sources.get(first) for first,_ in ranges]!=[row['line'] for row in headers]:
+        return None
+    speech=list(authored_lines(script,[r['name'] for r in outline['cast']]))
+    weights=[last-first+1+sum(speech_units(text)/38 for line,text in speech if header['line']<=line<=header['lastLine'])
+             for (first,last),header in zip(ranges,headers)]
+    slots=[1]*len(ranges)
+    for _ in range(requested-len(ranges)):
+        index=max((i for i in range(len(ranges)) if slots[i]<8),key=lambda i:weights[i]/(slots[i]+.5))
+        slots[index]+=1
+    return [(list(range(first,last+1)),slots[i]) for i,(first,last) in enumerate(ranges)]
+
 
 def shoot_batches(outline,requested):
     beats=outline['beats'];n=len(beats)
@@ -507,11 +530,11 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             if ref.get('image'):
                 if cached_preview:continue
                 path=Path(temp)/f'set-{i}.jpg';path.write_bytes(base64.b64decode(ref['image'].split(',',1)[1],validate=True));paths.append(path)
-        first='你是电影导演。按用户的镜数约束规划节拍。连续动作按看见诱因、身体反应、接触细节、空间后果分解；在 reason 写明观众此刻借谁的视线、剪在什么动作上。高速戏先规划至少一个可反算速度的地标距离和经过时间，先按事件的信息转折拆节拍（可将反应与追赶分开）；列出每场拍动作必需的硬道具，桌子、浴缸、遮挡物需要明确，手持钥匙放在镜头的 prop 中。只布置剧情实际用到的物件。动作对象和它的支撑物分别建模，比如翻看登记簿时，桌子和登记簿是两个对象。手持信封或钥匙只在 prop 建，不要重复成场景方块。source 必须是原文连续短句。道具尺寸无明确规格填 []。米制坐标以房间中心为原点。移动的车辆和动物列入 cast，静置车辆可做布景。颜色按用户的明文要求分配并互异。返回 JSON。\n'+evidence_text(script)+'\n设定：'+settings+'\n现有布景：'+str([{k:v for k,v in it.items() if k!='image'} for it in library or []])
+        first='你是电影导演。按用户的镜数约束规划节拍。连续动作按看见诱因、身体反应、接触细节、空间后果分解；在 reason 写明观众此刻借谁的视线、剪在什么动作上。高速戏先规划至少一个可反算速度的地标距离和经过时间，先按事件的信息转折拆节拍（可将反应与追赶分开）；列出每场拍动作和揭露线索必需的硬道具。特殊材质和狭窄遮挡可用单独简模表达，例如门缝里的袖口须有独立色块和明确位置，不能只有门框。桌子、浴缸、遮挡物需要明确，手持钥匙放在镜头的 prop 中。只布置剧情实际用到的物件。动作对象和它的支撑物分别建模，比如翻看登记簿时，桌子和登记簿是两个对象。手持信封或钥匙只在 prop 建，不要重复成场景方块。source 必须是原文连续短句。道具尺寸无明确规格填 []。米制坐标以房间中心为原点。移动的车辆和动物列入 cast，静置车辆可做布景。颜色按用户的明文要求分配并互异。返回 JSON。\n'+evidence_text(script)+'\n设定：'+settings+'\n现有布景：'+str([{k:v for k,v in it.items() if k!='image'} for it in library or []])
         first+='\n只有剧本明示专属骑乘关系时才记录配对。角色规则用“骑乘时与【完整载具名】共用行车基准点”，载具规则用“与【完整骑手名】配对”；注明坐姿基准的离地高度，给上车、离座及换车标出各自节拍。多人共乘、换车或关系不清楚时写具体条件，不套用固定配对。'
         first+='\n第一轮就锁定情绪。逐节拍填写 emotion：owner 是观众跟随的人；before/after 是情绪变化，trigger 指向原剧本里可见或可听的诱因，why 写角色此时注意或忽略什么，release 写何时退出视角。眼睛所见只给实际在场角色。不要为凑主观镜头而跨越人物认知。'
         first+=' 会谈注意把本拍的发言者、收话人和真正抬眼的人分清。刻意避视或只扫一眼的动作写明先后，切到反应镜时保留下句台词的声音来源。'
-        first+='每个节拍写 targetSeconds、timeReason，指出这段时间中台词、观察或动作的需要，所有节拍加起来满足全片目标。'
+        first+='每拍写清对白需多少秒、关键可见变化需多少秒。全片目标用来分配松紧，不用拉长停留来凑秒数。镜数是后续的取景额度，不是节拍数；同一转折需要不同观众关注点时可拆多镜。'
         first+=' '+MOVING_PROP_RULE
         first+='先写 evidence（人物确实看见或听见了什么）、decision（因此相信什么、做什么）、handoff（哪件东西、哪句话或未完成的动作带进下一个节拍）。对白写到谁听到哪一截；重要发现写明在此之前需要遮住什么。'
         first+='\n'+METHOD
@@ -525,19 +548,40 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             outline['directionPlan']=episode_direction.make_direction(
                 outline,script,settings,ask_group,DIRECTION_SCHEMA,target_shots(settings))
             step('cards','正在编制逐镜导演单')
-            groups=shoot_batches(outline,target_shots(settings)) or [(list(range(1,len(outline['beats'])+1)),target_shots(settings))]
+            requested=target_shots(settings)
+            groups=(scene_shot_budgets(outline,script,requested) if requested else None) or shoot_batches(outline,requested)
+            groups=groups or [(list(range(1,len(outline['beats'])+1)),requested)]
             outline['cards']=build_cards(outline,script,settings,groups,ask_group,CARD_SCHEMA,update,
                                         group_event=milestone if progress_event else None)
             step('review','开拍前审核 · 逐镜信息差、走位与衔接')
             outline['cardReview']=review_cards(outline,script,ask_group,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
                                               group_event=milestone if progress_event else None,enforce_views=True)
             step('review','全片节奏总审 · 情绪峰值、快慢与跨场衔接')
-            outline['episodeReview']=episode_direction.review_episode(
-                outline,script,settings,ask_group,EPISODE_REVIEW_SCHEMA)
+            outcome=episode_direction.review_episode(outline,script,settings,ask_group,EPISODE_REVIEW_SCHEMA)
+            blockers=[row for row in outcome['findings'] if row.get('level')=='需改']
+            if blockers:
+                previous=deepcopy(outline['cards'])
+                original=outline['cardReview']
+                try:
+                    step('review','总审退回 · 修正画面要点、对白安排与剪点')
+                    changes=review_cards(outline,script,ask_group,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
+                                         group_event=milestone if progress_event else None,enforce_views=True,blocking=blockers)
+                    step('review','复审修订后的全片画面与节奏')
+                    outcome=episode_direction.review_episode(outline,script,settings,ask_group,EPISODE_REVIEW_SCHEMA)
+                except (InvalidModelOutput,ModelRequestTimeout) as error:
+                    # 总审已找到明确问题。返修或复审失败时仍保存原稿和阻断项，防止错误放行或丢掉可读的镜头。
+                    outline['cards']=previous
+                    outcome['repairError']=correction_reason(error)
+                else:
+                    by_range={(row['first'],row['last']):row for row in changes}
+                    outline['cardReview']=[by_range.get((row['first'],row['last']),row) for row in original]
+            outline['episodeReview']=outcome
             counts['reviewedCards']=len(outline['cards'])
         else:
             outline=validate_outline(approved,script,requested_seconds(settings),strict_sources=False)
             cards=outline.get('cards',[])
+            if any(row.get('level')=='需改' for row in outline.get('episodeReview',{}).get('findings',[])):
+                raise ValueError('导演单仍有需要返修的画面或剪点。请先处理总审列出的镜头。')
             check_cards(cards,outline['beats'],script,[r['name'] for r in outline['cast']],range(1,len(outline['beats'])+1),target_shots(settings),settings=settings)
             counts.update(beats=len(outline['beats']),completedCards=len(cards))
             if len({c['id'] for c in cards})!=len(cards):raise ValueError('导演镜号重复')
@@ -546,14 +590,18 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                 step('review','开拍前复核 · 当前版本的运动表与剪点')
                 extra=obj(dict(items=seq(obj(dict(id=S,previs=CARD_SCHEMA['properties']['cards']['items']['properties']['previs'])))))
                 complete_legacy_cards(cards,script,settings,ask_outline,extra)
-                outline['cardReview']=review_cards(outline,script,ask_group,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
+                schema=REVIEW_SCHEMA if any('screen' in card for card in cards) else LEGACY_REVIEW_SCHEMA
+                outline['cardReview']=review_cards(outline,script,ask_group,schema,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
                                                   group_event=milestone if progress_event else None)
                 outline['reviewStale']=False
         if outline_only:
             # 只有失败或中断的工作需保留分组；明确重新生成时可以得到新的拍法。
             for path in group_files:path.unlink(missing_ok=True)
-            publish(dict(state='ready',detail='导演单已通过检查，正在交回工作台'))
+            pending=any(row.get('level')=='需改' for row in outline.get('episodeReview',{}).get('findings',[]))
+            publish(dict(state='ready',detail='导演单已生成，尚有返修项，正在交回工作台' if pending else '导演单已通过检查，正在交回工作台'))
             return outline
+        if any(row.get('level')=='需改' for row in outline.get('episodeReview',{}).get('findings',[])):
+            raise ValueError('导演单仍有需要返修的画面或剪点。请先处理总审列出的镜头。')
         prompt+=' 按各节拍 targetSeconds 总额分配镜长，上一拍未完成的问题在接下来的镜头中兑现。'
         prompt+=' 每镜 viewChoice 和 viewSubject 来自刚审核的情绪设计。眼睛所见写实际看向的对象或前路，依附人物用过肩或反应，客观交代用于观众需要知道的空间后果。'
         locked='\n锁定导演节拍、必要道具、颜色和真实尺寸：'
@@ -568,6 +616,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         for card in cards:normalize_motion_names(card.get('previs'),cast_names)
         prompt+=' 按每张卡的 blocking 给 startCamera 和 endCamera，eye 是机位，aim 是注视点，X/Z 地面坐标、Y 高度均为米，与人物及窗、墙的位置同一坐标系。固定镜首尾相同。隔窗观察时确认机位在正确一侧，目光穿过开口。拟定尺寸要尊重剧本写明的大小。'
         prompt+=' targetActor 是在场注视对象的精确角色姓名；注视道路、道具或空处填空字符串，viewSubject 可以写描述。不得用视点主体代替被看的人。每条 directorId 逐字抄对应导演卡 id，演员的米制站位、真实路程、身体和头部朝向、动作起止、机位视线均须落实 blocking；沿用给定观察者和接点。'
+        if any('screen' in c for c in cards):
+            prompt+=' screen 是本镜看点和对白排程。对准 subject，让 change 在 revealAt 前后开始可读并保留 readFor 秒；不为填满镜长匀速拖慢动作。dialogue 的 speaker 和 text 逐字使用 screen.lines，画外也填原说话者。pause 只给台词和表演需要的真正停顿。阻挡物与被揭露主体要同时搭出，关键局部只能用已列出的角色、布景或持物简模明确表达。'
         if any(c.get('cameraIntent') for c in cards):
             prompt+=' 有 cameraIntent 时，必须拍清 target，不用同框交代替代。反应特写的 focus 用 owner，机位瞄其面部，构图以头或头肩为主；另一人仍可在画外发声。用固定角度或很小的移动，让脸在反应段持续可读。细节大特写瞄准指定局部。人物眼位拍 target 的真实所见，不从目标反看观察者。'
         card_groups=shoot_groups(cards,outline['beats'])

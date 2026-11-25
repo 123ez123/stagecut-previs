@@ -37,7 +37,7 @@ def schemas(obj, seq, enum, S, N):
                          scenes=seq(scene), paceBeats=seq(beat),
                          perspectiveBeats=seq(obj(dict(beat=N,mode=enum(VIEW_MODES),owner=S,target=S,trigger=S,exit=S)))))
     review = obj(dict(peakShots=seq(S), dramaticArc=S, rhythm=S, transitions=S,
-                       findings=seq(obj(dict(shot=S, observation=S, suggestion=S)))))
+                       findings=seq(obj(dict(shot=S, level=enum(['需改','实拍核对']), observation=S, suggestion=S)))))
     return direction, review
 
 
@@ -108,7 +108,8 @@ def matching_view(card, row):
     if row['mode']=='人物眼位':
         return frame=='POV' and view=='眼睛所见'
     if row['mode']=='反应特写':
-        return frame in ('CU','ECU') and view=='依附人物'
+        return (frame in ('CU','ECU') and view=='依附人物' and
+                ('screen' not in card or card['screen']['actor']==row['owner']))
     return frame=='ECU' and view!='眼睛所见'
 
 
@@ -122,7 +123,12 @@ def check_perspective_cards(cards, rows, *, attach=False):
         used.add(match)
         if attach:
             # 同一拍可以切多镜，优先把导演要求挂到主节拍的镜头。
-            cards[match]['cameraIntent']={k:v for k,v in row.items() if k!='beat'}
+            card=cards[match]
+            intent={k:v for k,v in row.items() if k!='beat'}
+            if screen:=card.get('screen'):
+                # 拍摄认返修后的主体、触发和出镜点。全片初步判断只保留戏剧动机。
+                intent.update(target=screen['subject'],trigger=screen['evidence'],exit=card['cut'])
+            card['cameraIntent']=intent
 
 
 def validate_direction(plan, outline):
@@ -234,7 +240,7 @@ def review_episode(outline, script, settings, ask, schema):
     summary = [{k:c[k] for k in ('id','beat','alsoCovers','framing','view','owner','seconds',
                                  'source','purpose','knowledge','cut','carry')} |
                {'camera':c['previs']['checks']['camera'],'rhythm':c['previs']['checks']['rhythm'],
-                'cameraIntent':c.get('cameraIntent')} for c in cards]
+                'cameraIntent':c.get('cameraIntent'),'screen':c.get('screen')} for c in cards]
     def validate(data):
         if (not data['peakShots'] or len(set(data['peakShots']))!=len(data['peakShots']) or
             not set(data['peakShots'])<=peak_candidates):
@@ -251,7 +257,9 @@ def review_episode(outline, script, settings, ask, schema):
         '每条 shot 只填一个现有镜号，涉及剪点时在 observation 中写出相邻镜号。'
         '优先查提前泄露、不在场的眼位、重复交代、镜长超预算和高潮后突然收掉。'
         '若特写仍主要交代站位，或该拍听者反应却把画面一直留在说话者身上，指出漏掉的可见内容及镜号。'
-        '需要调整时指出理由，不直接改用户镜头。没有具体问题可填空列表。\n'
+        'level 填需改仅限卡面已经明确存在未覆盖的动作或观众信息、矛盾、关键画面出现后马上切掉、用一张持久的脸覆盖多个已区分的情节动作；'
+        '仅需试读、实际画面、演员或音量确认的填实拍核对。对需改写具体应如何重排镜长、改取景或在两镜之间衔接，系统会退回本组。'
+        '已经在 screen 分配好观众看点和台词，可用画外对白接画面，不需要每次发言就给嘴部。没有具体问题可填空列表。\n'
     )
     data = ask(prompt+evidence_text(script)+'\n全片资料：'+json.dumps(
         dict(direction=outline['directionPlan'],timing=timing,cards=summary,settings=settings,

@@ -19,6 +19,7 @@ class OutlineProgressTests(unittest.TestCase):
                   timeReason='静置收尾',evidence='灯灭',decision='停下',handoff='黑场')
         outline=dict(beats=[beat,dict(beat,scene='屋外')],fixtures=[],cast=[])
         card=dict(beat=1,alsoCovers=[],framing='WS',view='客观交代',owner='观众',seconds=.5,
+                  screen=dict(subject='灯的边缘',change='灯光熄灭',evidence='灯灭了。',actor='',revealAt=0,readFor=.5,holdQuote='',lines=[],allowTail=False),
                   previs=dict(checks={k:'画面保持' for k in planner.DIMENSIONS},motions=[]),
                   **{k:script for k in planner.NOTES})
         card_groups=[dict(cards=[card]*7),dict(cards=[dict(card,beat=2)]*6)]
@@ -71,6 +72,45 @@ class OutlineProgressTests(unittest.TestCase):
         self.assertFalse(any('previewBeats' in e or 'previewCards' in e for e in events
                              if e['state'] in ('waiting','retrying','validating')))
         self.assertNotIn('仅用于模型的细节',str(events))
+
+    def test_whole_review_repairs_then_rechecks_before_return(self):
+        script='灯亮起，阿宁转过脸。'
+        beat=dict(scene='站台',source='@1',change='转过脸',tempo='平稳',reason='光线变化',targetSeconds=3,
+                  emotion=dict(owner='阿宁',before='疑惑',after='明白',trigger='灯亮',view='依附人物',why='注意灯',release='转头'),
+                  timeReason='先亮后看',evidence='灯亮',decision='转身',handoff='目光')
+        outline=dict(beats=[beat],fixtures=[],cast=[dict(name='阿宁',profile='人',colorName='湖蓝')])
+        screen=dict(subject='阿宁的脸',change='阿宁转过脸',evidence='@1',actor='阿宁',revealAt=.2,readFor=.8,
+                    holdQuote='',lines=[],allowTail=False)
+        card=dict(beat=1,alsoCovers=[],framing='CU',view='依附人物',owner='阿宁',seconds=3,screen=screen,
+                  previs=dict(checks={k:'看清阿宁的脸' for k in planner.DIMENSIONS},motions=[]),
+                  **{k:script for k in planner.NOTES})
+        direction=dict(throughline='关注灯光',peakBeat=1,peakReason='转向灯光',ending='停在脸上',perspectiveBeats=[],
+                       scenes=[dict(startBeat=1,endBeat=1,goal='看灯',entryEmotion='等待',exitEmotion='明确',carry='目光')],
+                       paceBeats=[dict(beat=1,pace='推进',intensity=2,reason='亮起',information='灯光',performance='转脸')])
+        checks=dict(edits=[],knowledge='见到灯',space='站在原地',cut='转脸后切')
+        finding=dict(shot='D001',level='需改',observation='看不够清楚',suggestion='留够时间给面部')
+        red=dict(peakShots=['D001'],dramaticArc='由暗转亮',rhythm='先亮再转脸',transitions='停在眼神',
+                 findings=[finding])
+        repair={**checks,'edits':[dict(card,id='D001',screen={**screen,'readFor':1.7})]}
+        green={**red,'findings':[]}
+        messages=[]
+        for final in (green,red,planner.ModelRequestTimeout('复审超时')):
+            replies=iter([outline,direction,dict(cards=[card]),checks,red,repair,final])
+            def ask(prompt,schema,check,images,**options):
+                messages.append(prompt)
+                reply=next(replies)
+                if isinstance(reply,Exception):raise reply
+                return check(json.loads(json.dumps(reply)))
+            with patch.object(planner,'ask_codex',side_effect=ask):
+                result=planner.split_ai(script,'',outline_only=True)
+            failed=isinstance(final,Exception)
+            self.assertEqual(result['cards'][0]['screen']['readFor'],.8 if failed else 1.7)
+            self.assertEqual(result['episodeReview']['findings'],(red if failed else final)['findings'])
+            if failed:self.assertIn('复审超时',result['episodeReview']['repairError'])
+            if final is red or failed:
+                with self.assertRaisesRegex(ValueError,'仍有需要返修'):
+                    planner.split_ai(script,'',approved=result)
+        self.assertTrue(any('mustFix' in msg and '看不够清楚' in msg for msg in messages))
 
     def test_cli_status_only_emits_allowlisted_activity(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -565,6 +565,13 @@ function currentPlan(){
   (!projectMeta.style||projectMeta.style===d.settings) && local===d.settings;
  return d.script===$('scriptInput').value.trim()&&(d.settings===projectSettings(local)||imported)?d.outline:null;
 }
+function screenContract(c){
+ if(!c.screen)return '';
+ const view=c.screen;
+ return '<section class="shotIntent"><p><b>观众看清</b>　'+esc(view.subject)+' · '+esc(view.change)+'</p>'+
+  '<p><small>'+esc(view.revealAt)+' 秒起 · 可读 '+esc(view.readFor)+' 秒'+(view.allowTail?' · 末句接下镜':'')+'</small></p>'+
+  (view.lines.length?'<details><summary>本镜对白 · '+view.lines.length+' 段</summary>'+view.lines.map(line=>'<p>'+esc(line.speaker)+'　'+esc(line.text)+'</p>').join('')+'</details>':'')+'</section>';
+}
 function planEvidence(c,index){
  const plan=c.previs;if(!plan)return '<p class="hint">旧版导演单 · 尚无逐项运动预计</p>';
  return '<details><summary>拍摄、运动与剪点依据</summary>'+Object.entries(dimensions).map(([k,title])=>'<p><b>'+title+'</b>　'+esc(plan.checks[k])+'</p>').join('')+
@@ -575,6 +582,8 @@ function planEvidence(c,index){
 function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.outline){
  const input=inputForOutline(),monitoring=!!activeOutline&&sameOutline(activeOutline.input,input),rehearsing=$('rehearsalDock').dataset.running==='true';
  $('split').disabled=!active||monitoring||busy;$('manual').disabled=monitoring||busy;$('split').title=active?'使用当前导演单生成镜头':'先生成与当前剧本一致的导演单';
+ const blockers=active?.episodeReview?.findings?.filter(row=>row.level==='需改')||[];
+ if(blockers.length){$('split').disabled=true;$('split').title='先处理总审列出的镜头。';}
  const ready=Boolean(active?.cards?.length),hasScript=Boolean($('scriptInput').value.trim());
  const lookup=outlineLookup&&sameOutline(input,outlineLookup.input)?outlineLookup:null;
  const freshShots=hasScript&&!awaitingRehearsal()&&p.script?.trim()===input.script&&
@@ -582,7 +591,7 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  updateExportVersion();
  $('planShots').disabled=lookup?.state==='checking'||(busy&&!monitoring)||!hasScript;
  $('planShots').textContent=lookup?(lookup.state==='checking'?'正在查询原任务…':'重新查询原任务'):monitoring||pendingOutline&&sameOutline(inputForOutline(),pendingOutline.input)?'查看拆镜进度':'生成导演单';
- const flow=scriptWorkflow({hasScript,hasPlan:ready,hasFreshShots:freshShots,monitoring,rehearsing,
+ const flow=scriptWorkflow({hasScript,hasPlan:ready&&!blockers.length,hasFreshShots:freshShots,monitoring,rehearsing,
    lookupBusy:lookup?.state==='checking',pendingLookup:!!lookup||!!(pendingOutline&&sameOutline(input,pendingOutline.input)),busy});
  for(const marker of $('scriptPage').querySelectorAll('[data-flow]')){
   if(marker.dataset.flow===flow.step)marker.setAttribute('aria-current','step');else marker.removeAttribute('aria-current');
@@ -603,6 +612,7 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  $('scriptNext').textContent=lookup?(lookup.state==='checking'?'正在核对本作品的拆镜记录。':'请先重新查询原任务。'):monitoring?'正在拆镜，可在导演镜头表查看进度与阶段稿。':rehearsing?'正在排演这版导演单。可继续阅读；修改草稿不会被本次结果覆盖。':freshShots?'当前剧本的镜头已保存，可以进入排镜。':ready?'核对逐镜方案后，点「按导演单排演」。':
   plan?'剧本或设定已有更新，重新生成导演单后即可排演。':
   hasScript?(p.script?.trim()===$('scriptInput').value.trim()&&!awaitingRehearsal()?'点已排演镜头进入拍摄，也可从剧本生成导演单。':'剧本已就绪，可生成导演单。'):'粘贴场次、动作和对白后生成导演单。';
+ if(blockers.length&&!monitoring&&!rehearsing)$('scriptNext').textContent='总审还有 '+blockers.length+' 项需要修改。展开下方全片总审查看镜号。';
  if(retry&&!monitoring&&!lookup&&!rehearsing)$('scriptNext').textContent=rehearsalIssue.summary;
 }
 async function recoverJobs(){
@@ -624,8 +634,9 @@ function episodeDirection(plan){
    '<span aria-label="情绪强度 '+row.intensity+' / 5">'+esc('●'.repeat(row.intensity)+'○'.repeat(5-row.intensity))+'</span><p>'+esc(row.reason)+'</p><small>'+esc(row.information+' · '+row.performance)+'</small></li>';
  }).join('');
  const timing=report?.timing.filter(row=>row.drift).map(row=>'<li>'+esc(row.scene+' · 节拍预算 '+row.budget+' 秒，分镜 '+row.shots+' 秒')+'</li>').join('')||'';
- const findings=report?.findings.map(row=>'<li><button type="button" data-direction-shot="'+esc(row.shot)+'">'+esc(row.shot)+'</button> '+esc(row.observation+' '+row.suggestion)+'</li>').join('')||'';
- const review=report?'<details class="checkNotes"><summary>'+(plan.reviewStale?'修改前复核':'开拍前复核')+' · 全片 · '+esc(report.plannedSeconds)+' / '+esc(report.targetSeconds)+' 秒'+(report.findings.length?' · '+report.findings.length+' 镜待复看':'')+'</summary>'+
+ const findings=report?.findings.map(row=>'<li><button type="button" data-direction-shot="'+esc(row.shot)+'">'+esc(row.shot)+'</button> '+(row.level==='需改'?'<strong class="warn">需改</strong> ':'')+esc(row.observation+' '+row.suggestion)+'</li>').join('')||'';
+ const review=report?'<details class="checkNotes"'+(report.findings.some(row=>row.level==='需改')?' open':'')+'><summary>'+(plan.reviewStale?'修改前复核':'开拍前复核')+' · 全片 · '+esc(report.plannedSeconds)+' / '+esc(report.targetSeconds)+' 秒'+(report.findings.length?' · '+report.findings.length+' 镜待复看':'')+'</summary>'+
+  (report.repairError?'<p class="warn">自动返修未完成。已保留原稿和待改镜头。'+esc(report.repairError)+'</p>':'')+
   '<p>'+esc(report.dramaticArc)+'</p><p>'+esc(report.rhythm)+'</p><p>'+esc(report.transitions)+'</p>'+
   '<p>峰值镜头 '+report.peakShots.map(id=>'<button type="button" data-direction-shot="'+esc(id)+'">'+esc(id)+'</button>').join(' ')+'</p>'+((timing||findings)?'<ul>'+(timing+findings)+'</ul>':'')+'</details>':'';
  return '<section class="episodeDirection" aria-label="全片导演判断"><h3>全片导演判断</h3><p>'+esc(direction.throughline)+'</p>'+
@@ -655,7 +666,7 @@ function directorSheet(){
  const sceneSources=sourceRows.length?'<details class="checkNotes sceneSources"><summary>节拍与剧本行号</summary><ol>'+
   sourceRows.map(v=>'<li>'+esc(v.heading? v.heading+' · ':'')+esc(v.ambiguous?'原文重复或无法唯一定位，请与剧本复核。':'原文第 '+v.firstLine+(v.lastLine===v.firstLine?'':'–'+v.lastLine)+' 行')+': '+esc(plan.beats[v.beat-1]?.source||'')+'</li>').join('')+
   '</ol><p class="hint">行号按左侧非空剧本行计算；它们定位证据，不决定剪在哪一帧。</p></details>':'';
- host.innerHTML=episodeDirection(plan)+reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard'+(plan.cards.length>50&&i>=24?' uiDeferred':'')+'" name="director-cards"><summary><span class="frameArt" aria-hidden="true">'+composition(c.framing)+'</span><span><small>'+esc([c.id,framingNames[c.framing],c.owner,c.cameraIntent?.mode].filter(Boolean).join(' · '))+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody">'+shotJump(c)+cameraIntent(c)+'<p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ host.innerHTML=episodeDirection(plan)+reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard'+(plan.cards.length>50&&i>=24?' uiDeferred':'')+'" name="director-cards"><summary><span class="frameArt" aria-hidden="true">'+composition(c.framing)+'</span><span><small>'+esc([c.id,framingNames[c.framing],c.owner,c.cameraIntent?.mode,c.seconds+' 秒'].filter(Boolean).join(' · '))+'</small><b>'+esc(c.screen?.change||c.purpose)+'</b></span></summary><div class="sheetBody">'+shotJump(c)+screenContract(c)+cameraIntent(c)+'<p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
  for(const link of host.querySelectorAll('[data-direction-shot],[data-direction-beat]'))link.onclick=()=>{
   const beat=Number(link.dataset.directionBeat);
   const index=plan.cards.findIndex(c=>link.dataset.directionShot?c.id===link.dataset.directionShot:[c.beat,...c.alsoCovers].includes(beat));
@@ -689,7 +700,7 @@ function directorSheet(){
    if(c.view==='眼睛所见'&&!plan.cast.some(r=>r.name===c.owner))c.owner=plan.cast[0]?.name||c.owner;
    directorSheet();host.querySelectorAll('.directionCard')[+input.dataset.card].open=true;
   }
-  rev++;saveSoon();if(k==='purpose')input.closest('details').querySelector('summary b').textContent=val;});
+  rev++;saveSoon();if(k==='purpose'&&!c.screen)input.closest('details').querySelector('summary b').textContent=val;});
 }
 let showHandoffs=false;
 function performedShotCard(s,i){
@@ -706,10 +717,11 @@ function breakdown(){
  if(awaitingRehearsal()){$('breakdown').replaceChildren();return;}
  const beats=(p.beats||[]).filter(b=>b.evidence&&b.decision);
  const overview=beats.length?'<details class="beatOverview"><summary>场次节拍 · '+beats.length+' 段</summary>'+beats.map((b,i)=>'<p><b>'+esc((i+1)+' · '+(b.emotion?.owner||'全场')+' · '+b.change)+'</b>　'+esc(Math.round(b.targetSeconds||0)+' 秒')+'<br>'+esc(b.evidence+' → '+b.decision)+'<br><small>接到下段　'+esc(b.handoff)+'</small></p>').join('')+'</details>':'';
- const timing=p.initialTiming,seconds=frames=>Number((frames/24).toFixed(2));
+ const timing=p.initialTiming,voiceTiming=p.dialogueTiming,seconds=frames=>Number((frames/24).toFixed(2));
  const timingInfo=timing?.rows?.length?'<details class="beatOverview"><summary>初排时长 · '+seconds(timing.planned)+' → '+seconds(timing.actual)+' 秒</summary><p>走位、转向和对白需要的实际时间超过了导演单预留时间。</p>'+timing.rows.map(r=>'<p>'+esc(r.id)+'　'+seconds(r.from)+' → '+seconds(r.to)+' 秒</p>').join('')+'</details>':'';
  const list=$('breakdown');
- list.innerHTML=timingInfo+overview+'<details class="performedList" '+(p.planDraft?.outline?.cards?.length?'':'open')+'><summary>已排演镜头 · '+p.shots.length+'</summary><label class="handoffToggle"><input type="checkbox" id="showHandoffs" '+(showHandoffs?'checked':'')+'>显示衔接细节</label>'+p.shots.map(performedShotCard).join('')+'</details>';
+ const voiceInfo=voiceTiming?.rows?.length?'<details class="beatOverview"><summary>配音后剪点 · '+seconds(voiceTiming.planned)+' → '+seconds(voiceTiming.actual)+' 秒</summary>'+voiceTiming.rows.map(row=>'<p>'+esc(row.id)+'　'+(row.kind==='对白跨镜'?'已保留原剪点，末句继续 '+seconds(row.tailFrames)+' 秒':esc(row.kind)+' · '+seconds(row.fromFrames)+' → '+seconds(row.toFrames)+' 秒')+'</p>').join('')+'</details>':'';
+ list.innerHTML=voiceInfo+timingInfo+overview+'<details class="performedList" '+(p.planDraft?.outline?.cards?.length?'':'open')+'><summary>已排演镜头 · '+p.shots.length+'</summary><label class="handoffToggle"><input type="checkbox" id="showHandoffs" '+(showHandoffs?'checked':'')+'>显示衔接细节</label>'+p.shots.map(performedShotCard).join('')+'</details>';
  list.classList.toggle('withHandoffs',showHandoffs);
  $('showHandoffs').onchange=e=>{showHandoffs=e.target.checked;list.classList.toggle('withHandoffs',showHandoffs);};
  list.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>choose(+b.dataset.goto,true));
@@ -1781,7 +1793,9 @@ async function runOutline(input,mode='watch'){
   view.update({phase:'save',text:result.saved?'正在同步已保存的导演单…':'正在保存导演单…',completedCards:result.value?.cards?.length});
   await applySavedOutline(result,input,record,active.baselinePlan);
   if(controller.signal.aborted)return;
-  rememberOutline(null);pane.hidden=true;breakdown();if(page==='script')enterSurface($('planSheet'));status('导演单已保存，可逐镜修改或开始排演。');
+  rememberOutline(null);pane.hidden=true;breakdown();if(page==='script')enterSurface($('planSheet'));status(result.value?.episodeReview?.findings?.some(row=>row.level==='需改')
+   ?'导演单已保存。总审还有待修改的画面或剪点，已标在对应镜号。'
+   :'导演单已保存，可逐镜修改或开始排演。');
  }catch(e){
   if(controller.signal.aborted)return;
   const resume=record&&!e.alreadySaved&&(e.reconnect||received||e.canRetrySave||!record.job)&&sameOutline(input,inputForOutline());

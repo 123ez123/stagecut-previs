@@ -8,7 +8,7 @@ const {gatedProvider,examples}=require('./outline_browser_flow.cjs');
 const scenes=['站台','值班室'];
 const lines=['站台，阿宁抬头看表。','值班室，阿宁转向窗外。'];
 const beats=scenes.map((scene,i)=>({...examples.beat,scene,source:'@'+(i+1),change:lines[i]}));
-const cards=scenes.map((_,i)=>({...examples.card,beat:i+1,source:'@'+(i+1),purpose:lines[i]}));
+const cards=scenes.map((_,i)=>({...examples.card,beat:i+1,source:'@'+(i+1),purpose:lines[i],screen:{...examples.card.screen,evidence:'@'+(i+1),subject:'阿宁的眼睛',change:lines[i]}}));
 const script=lines.join('\n');
 
 function performed(index){
