@@ -1278,7 +1278,7 @@ function inspector(){
    const editor=document.createElement('section');host.prepend(editor);poseEditor(editor,a);
    for(const [k,lo,hi] of [['reactionDelay',0,5],['turnSeconds',.15,6],['jumpHeight',0,10]])bind(k,v=>edit(()=>a[k]=Math.max(lo,Math.min(hi,+v||0))));
    bind('scaleKey',v=>edit(()=>{a.scaleKeys??=[1,1];a.scaleKeys[key]=Math.max(.01,Math.min(200,+v||1));}));bind('groundLevel',v=>edit(()=>{a.groundLevels??=[0,0];a.groundLevels[key]=Math.max(0,Math.min(50,+v||0));}));
-   for(const [k,limit] of [['look',180],['lookUp',85],['lean',60],['bank',60]])bind(k,v=>edit(()=>{if(a.takeKeys&&['look','lookUp'].includes(k))a.editTakeGaze=true;a[k]=poseKeys(a,k).slice();a[k][key]=Math.max(-limit,Math.min(limit,Number(v)||0));frame=key?s.frames-1:0;}));
+   for(const [k,limit] of [['look',180],['lookUp',85],['lean',60],['bank',60]])bind(k,v=>edit(()=>{if(k==='lean'&&a.directedPerformance)a.manualLean=true;if(['look','lookUp'].includes(k)){if(a.directedPerformance)a.manualAttention=true;if(a.takeKeys)a.editTakeGaze=true;}a[k]=poseKeys(a,k).slice();a[k][key]=Math.max(-limit,Math.min(limit,Number(v)||0));frame=key?s.frames-1:0;}));
    bind('viaMode',v=>edit(()=>{
     if(v==='straight')delete a.via;
     else a.via=[(a.start[0]+a.end[0])/2-(a.end[1]-a.start[1])*.12,(a.start[1]+a.end[1])/2+(a.end[0]-a.start[0])*.12];
@@ -1307,7 +1307,7 @@ function inspector(){
    if($('removeSignal'))$('removeSignal').onclick=()=>edit(()=>{s.prop=null;});
    bind('flagMotion',v=>edit(()=>{s.prop.flagMotion=v;},{retime:false}));bind('propShape',v=>edit(()=>{s.prop=v==='无'?null:{...(s.prop||{fromActor:a.actor,toActor:a.actor,at:.5,name:'道具'}),shape:v};}));bind('propName',v=>edit(()=>{s.prop.name=v.trim()||'道具';delete s.prop.id;}));for(const k of ['fromActor','toActor'])bind(k,v=>edit(()=>{s.prop[k]=v;s.prop.offscreen=false;}));bind('propAt',v=>edit(()=>{const signal=isSignalTransfer(p,s);s.prop.at=Math.min(signal?1:.85,Math.max(signal?0:.15,+v/100));}));
    bind('vehicleDirection',v=>edit(()=>{if(v==='auto')delete a.directionMode;else a.directionMode=v;}));
-   [0,1,2].forEach(i=>bind('coord'+i,v=>edit(()=>{a[e][i]=Number(v)||0;if(i===2&&vehicle)a.directionMode='manual';frame=key?s.frames-1:0;})));
+   [0,1,2].forEach(i=>bind('coord'+i,v=>edit(()=>{a[e][i]=Number(v)||0;if(i===2){if(vehicle)a.directionMode='manual';else if(a.directedPerformance)a.manualBodyFacing=true;}frame=key?s.frames-1:0;})));
    $('dragActor').onclick=()=>{pause();setMap(false);frame=key?s.frames-1:0;setMode(mode==='actor'?'navigate':'actor');draw();inspector();};
    $('dragActor').setAttribute('aria-pressed',String(mode==='actor'));$('dragActor').classList.toggle('on',mode==='actor');
    $('align').onclick=()=>{const prev=p.shots[idx-1],v=prev?.actions.find(v=>v.actor===a.actor);if(!v||s.scene!==prev.scene)return status('上一镜没有同场的这个角色。');edit(()=>a.start=v.end.slice());};
@@ -1892,7 +1892,10 @@ function insertContinuation(i){
   const template=ctx.prev||ctx.next,s=clone(template);s.id='S-'+crypto.randomUUID().slice(0,8);s.name='承接镜';delete s.directorCard;delete s.takeWindows;delete s.colorTag;s.frames=36;s.intent='';s.source='';s.entry=ctx.prev?.exit||'';s.exit=ctx.next?.entry||'';s.move='固定';delete s.cameraPath;delete s.cameraBend;s.cameras=[clone(template.cameras[ctx.prev?1:0]),clone(template.cameras[ctx.prev?1:0])];delete s.aiContext;s.dialogue=[];s.events=[];s.soundCues=[];delete s.trackingId;delete s.settleSeconds;delete s.camHoldOut;
   clearCloseupFocus(s);
   delete s.closeupProps;
-  for(const a of s.actions){delete a.directorMotion;delete a.takeWindow;delete a.poseCues;delete a.takeTiming;delete a.teleport;delete a.elastic;const start=ctx.prev?a.end:a.start,end=ctx.next?.scene===s.scene?ctx.next.actions.find(v=>v.actor===a.actor)?.start:null;// 承接镜只取两个剪点的真实姿态，避免把上一镜整段冲刺或后仰重演一次。
+  for(const a of s.actions){
+   // 手动插入的承接镜只延续剪点当下的注视，不重演原镜的回头、抬头等节拍。
+   if(a.attention?.length){const attention=ctx.prev?a.attention.at(-1):a.attention.find(b=>b.at===0);a.attention=attention?[{...attention,at:0}]:[];}
+   delete a.locomotionIntent;delete a.directorMotion;delete a.takeWindow;delete a.poseCues;delete a.takeTiming;delete a.teleport;delete a.elastic;const start=ctx.prev?a.end:a.start,end=ctx.next?.scene===s.scene?ctx.next.actions.find(v=>v.actor===a.actor)?.start:null;// 承接镜只取两个剪点的真实姿态，避免把上一镜整段冲刺或后仰重演一次。
    if(a.takeKeys?.length){const left=keySample(a,ctx.prev?1:0),following=ctx.next?.scene===s.scene&&ctx.next.actions.find(v=>v.actor===a.actor),right=following?.takeKeys?.length?keySample(following,0):left.slice();
     right[1]=(end||start)[0];right[2]=(end||start)[1];right[4]=(end||start)[2];a.takeKeys=[[0,...left.slice(1)],[1,...right.slice(1)]];
    }

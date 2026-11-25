@@ -1,5 +1,6 @@
 // 帧窗口保留源表演的真实相位；两个镜头分别拥有自己的曲线和参数，手调其中一镜不影响另一镜。
 import {motion} from './motion.js';
+import {continuesAttention} from './human-facing.js';
 import {perform} from './performance.js';
 import {takeFrameSample} from './keytrack.js';
 import {Vector3} from 'three';
@@ -27,7 +28,7 @@ function originalActor(p,shot,actor){
  const {takeWindow,...source}=actor;
  // 地面动作原本向相邻镜查询出入速度，分切前冻结该边界条件。
  const speeds=motion(p,shot,actor);
- return {start:0,end:shot.frames-1,frames:shot.frames,source:{...source,entryMps:speeds.entry,exitMps:speeds.exit}};
+ return {start:0,end:shot.frames-1,frames:shot.frames,source:{...source,...(source.attention?.length?{attentionCarry:continuesAttention(p,shot,actor)}:{}),entryMps:speeds.entry,exitMps:speeds.exit}};
 }
 export function stageSection(p,shot,t,part){
  if(!shot.takeWindows?.[part])return {p,shot,t};

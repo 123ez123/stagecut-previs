@@ -1,3 +1,4 @@
+import {directedHuman,humanPath,pivotTime,shoulderOrders} from './human-facing.js';
 import {stepOffTime} from './support-step.js';
 import {prescribedSlide} from './fixture-motion.js';
 import {span} from './audio-timeline.js';
@@ -262,9 +263,10 @@ export function motion(p,s,a){
  const [u,w]=motor?vehicleBoundary(p,s,a,role):[edgeSpeed(p,s,a,role,path,true),edgeSpeed(p,s,a,role,path,false)];
  // 连续运动的出镜点正好属于下一镜首帧。上一镜提前一帧采样，避免剪点重复同一位置而突然停顿。
  const seconds=Math.max(0,(s.frames-1+(w>0?1:0))/fps);
- const start=seconds*(a.holdIn||0),available=Math.max(0,seconds*(1-(a.holdIn||0)-(a.holdOut||0)));
+ const walkFacing=humanPath(a,role,s),pivot=walkFacing?pivotTime(a,u):0;
+ const start=Math.max(seconds*(a.holdIn||0),pivot),available=Math.max(0,seconds*(1-(a.holdOut||0))-start);
  let profile=travel(d,acc,u,w,v);
- const minFrames=(w>0?0:1)+Math.ceil((profile.time/Math.max(.1,1-(a.holdIn||0)-(a.holdOut||0)))*fps-1e-8);
+ const minFrames=(w>0?0:1)+Math.ceil(Math.max(profile.time/Math.max(.1,1-(a.holdIn||0)-(a.holdOut||0)),(profile.time+pivot)/Math.max(.1,1-(a.holdOut||0)))*fps-1e-8);
  // 两个剪点都在移动时将多余时间分给巡航；只有停止端允许留白。
 
  const window=a.directorMotion;
@@ -273,13 +275,13 @@ export function motion(p,s,a){
  // 建议窗口不能突破加速度和剪点连续性，也不能把明显不合距离的长时段硬填成爬行。
  // 四倍自然行程时间是预演的保守兜底，遇到这种情况仍交给逐镜复核判断是否刻意缓慢。
  const canFit=window&&window.setup===motionSetup(s,a,role)&&Number.isFinite(span)&&Number.isFinite(from)&&
-   from>=0&&span>=profile.time-1e-8&&span<=profile.time*4&&from+span<=seconds+.5/fps&&
+   from>=pivot&&span>=profile.time-1e-8&&span<=profile.time*4&&from+span<=seconds+.5/fps&&
    (!u||from<.5/fps)&&(!w||Math.abs(from+span-seconds)<.5/fps)&&
    (!Number.isFinite(a.entryMps)||Math.abs(a.entryMps-u)<1e-6)&&(!Number.isFinite(a.exitMps)||Math.abs(a.exitMps-w)<1e-6)&&
    cruisingDistance(span,u,w,Math.max(0,(u+w-acc*span)/2),acc)<=d+1e-8;
  // 有效的制动指令短于物理刹停时间时，用刚好能完成的行程，余下镜长用于停车。
  // 这样不会因为车子入镜时在动，就把不足一秒的刹车摊满整条长镜。
- const nearWindow=boundWindow(s,a,role)&&from>=0&&span>0&&span<profile.time&&
+ const nearWindow=boundWindow(s,a,role)&&from>=pivot&&span>0&&span<profile.time&&
    from+profile.time<=seconds+1e-8&&(!u||from<.5/fps)&&w===0;
  if(canFit){
    profile=fitCruise(span,d,u,w,v,acc);
@@ -307,7 +309,8 @@ export function motion(p,s,a){
  }
  const label=d<.005?'原地':role.float?'悬浮移动':a.action==='跑'&&peak<2?'短距起动':a.action==='跑'?'快速移动':'移动';
  const frameAt=t=>at(w>0?t*(s.frames-1)/s.frames:t);
- return {at,frameAt,distance:d,seconds,peak,time,begin,acc,minFrames,entry:u,exit:w,label,cap:v,stepOff:stepOffTime(p,s,a,role,frameAt)};
+ const shoulders=a.attention?.length&&directedHuman(a,role)?shoulderOrders(s.source,role.name,p.roles):null;
+ return {at,frameAt,distance:d,seconds,peak,time,begin,walkFacing,pivot,shoulderOrders:shoulders,acc,minFrames,entry:u,exit:w,label,cap:v,stepOff:stepOffTime(p,s,a,role,frameAt)};
 }
 const axleOrigins=new WeakMap();
 function wheelTurn(a,role,distance,scale){

@@ -1,3 +1,4 @@
+import {walkingYaw} from './human-facing.js';
 import {directionIntent} from './direction-intent.js';
 import catalog from './catalog.json';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -89,7 +90,7 @@ export function perform(a,r,s,t,plan){
    altitude=Math.max(flight.end,flight.start-.5*9.81*Math.max(0,sec-plan.stepOff)**2);
  }else altitude=flight.start+(flight.end-flight.start)*pos.fraction;
  const keys=a.scaleKeys||[1,1],growth=phase(a.scaleDelay??turn.delay,a.scaleSeconds??Math.min(1.25,Math.max(.15,(s.frames-1)/24-turn.delay)));
- return {pos,altitude,yaw:vehiclePathYaw(a,r,s,pos.pathU??pos.fraction)??(a.start[2]+(((a.end[2]-a.start[2]+540)%360)-180)*body),head,scale:keys[0]+(keys[1]-keys[0])*growth};
+ return {pos,altitude,yaw:walkingYaw(a,sec,plan,pos)??vehiclePathYaw(a,r,s,pos.pathU??pos.fraction)??(a.start[2]+(((a.end[2]-a.start[2]+540)%360)-180)*body),head,scale:keys[0]+(keys[1]-keys[0])*growth};
 }
 export function minimumFrames(a,r,s){
  if(a.teleport||a.takeKeys?.length>1)return 1; // 已采样的实拍轨迹在剪点截取，保留原帧长。

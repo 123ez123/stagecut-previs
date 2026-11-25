@@ -1,3 +1,4 @@
+from actor_attention import OLD_AXES, ACTOR_AXES, normalize_project_attention, PERFORMANCE_NOTE, compile_attention, enable_directed_performance, legacy_defaults, model_fields, sustained_eyelines, validate_environment_roles
 from script_structure import director_structure_prompt
 from support_layout import platform_brief
 from directing import CAT as LAYOUT_CATALOG
@@ -52,14 +53,18 @@ SHOT['properties']['targetActor']=S;SHOT['required'].append('targetActor')
 SHOT['properties']['directorId']=S;SHOT['required'].append('directorId')
 OUTLINE,director_fields=schemas(obj,seq,enum,S,N)
 SHOT['properties'].update(director_fields);SHOT['required'].extend(director_fields)
+# SCHEMA 仍是旧任务用来识别断点的输入签名；新增表演字段只进入发给模型的排演格式。
 SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(SHOT)))
+ACTING_ACTION=obj({**ACTION['properties'], **model_fields(obj,seq,enum,S,N)})
+ACTING_SHOT=obj({**SHOT['properties'], 'actions':seq(ACTING_ACTION)})
+ACTING_SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(ACTING_SHOT)))
 # 场名等字段由已确认的导演单锁定。机位、表演和运动仍须由模型给出。
 CARD_OWNED_FIELDS=frozenset(('scene','beat','alsoCovers','source','intent','entry','exit','cut','seconds','viewChoice'))
-REHEARSAL_SHOT=obj({**{k:v for k,v in SHOT['properties'].items() if k not in CARD_OWNED_FIELDS},
+REHEARSAL_SHOT=obj({**{k:v for k,v in ACTING_SHOT['properties'].items() if k not in CARD_OWNED_FIELDS},
                     'event':seq(obj(dict(target=S,kind=enum([*SHOT['properties']['event']['items']['properties']['kind']['enum'],'熄灯']),at=N)))})
 REHEARSAL_SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(REHEARSAL_SHOT)))
 PREVIOUS_REHEARSAL_SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(obj({'scene':S,**REHEARSAL_SHOT['properties']}))))
-REHEARSAL_SPATIAL_NOTE=(
+REHEARSAL_SPATIAL_NOTE=PERFORMANCE_NOTE+'\n'+(
     '导演写明画左或画右时，在给出机位前把该动作起点和终点投到本镜画面上核对。若前景车要遮挡再露出后轮，安排车道和观察侧，使进入方向、遮满时刻与下一镜露轮能同时成立；迎面变大不代表横向经过。'
     '剧情依靠灯亮灭、台边或地面线时，在事件帧给这个对象预留实际视线，检查观察者、窗框、同行车和目标的位置。'
     ' 连续剪点先确定上一镜可见主体和下一镜实际反应者，再确定双方的视线或行进轴，以明确参照保持方向。只在画外继续走位的两名陪演不会自动构成当前拍摄轴。车辆倒行时 yaw0、yaw1 是车头朝向，与所走路径相反；切到静止或反应镜后沿用停车时的车头朝向，直至发生真实转向。'
@@ -76,8 +81,10 @@ def validate_rehearsal_reply(raw):
     # 有些兼容服务仍会交回旧版的完整镜头；按实际交回的格式校验，缺失摄影或运动字段都不能通过。
     shots=raw.get('shots') if isinstance(raw,dict) else None
     if isinstance(shots,list):
+        raw={**raw,'shots':[{**sh,'actions':legacy_defaults(sh['actions'])}
+                             if isinstance(sh,dict) and 'actions' in sh else sh for sh in shots]}
         if any(isinstance(sh,dict) and (CARD_OWNED_FIELDS-{'scene'}).intersection(sh) for sh in shots):
-            return ai.validate(raw,SCHEMA)
+            return ai.validate(raw,ACTING_SCHEMA)
         if shots and all(isinstance(sh,dict) and 'scene' in sh for sh in shots):
             return ai.validate(raw,PREVIOUS_REHEARSAL_SCHEMA)
     return ai.validate(raw,REHEARSAL_SCHEMA)
@@ -177,6 +184,7 @@ def ask_codex(prompt, schema_obj, convert, images=(), *, connection=None, timeou
     # 拆镜、单镜返修、全局设定和看图审片走同一入口，各自保留已有的业务验收。
     config = connection if connection is not None else ai.active()
     prompt='只使用这条消息中提供的剧本、资料和图片，直接返回符合 schema 的 JSON。此调用不需要搜索、终端、外部技能、图片生成或用户确认。\n'+prompt
+    if PROMPT in prompt:prompt=prompt.replace(PROMPT,PROMPT.replace(OLD_AXES,ACTOR_AXES),1)
     base_prompt=prompt
     last_reason=''
     with tempfile.TemporaryDirectory(prefix='storyboard-ai-') as temp:
@@ -359,6 +367,7 @@ def restore_stationary_pov(shots,positions):
 
 def compile_rehearsal(raw,outline,script,settings,*,partial=False):
     """部分预览沿用正式版摄影与表演，只跳过需要全片才成立的覆盖检查。"""
+    validate_environment_roles(raw,outline,script,settings)
     cards=outline['cards']
     requested=target_shots(settings)
     positions={c['id']:i for i,c in enumerate(cards,1)}
@@ -390,7 +399,8 @@ def compile_rehearsal(raw,outline,script,settings,*,partial=False):
     project=bind_riders(project)
     # 在导演与模型提供所有机位后一起检查整场车道。每个镜头独立挪车会在剪点处跳位。
     separate_parallel_lanes(project)
-    return project
+    enable_directed_performance(project['shots'],project['roles'])
+    return normalize_project_attention(project)
 
 
 def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outline_only=False,approved=None,*,progress_event=None,on_batch=None,cached_preview=False):
@@ -498,6 +508,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         first='你是电影导演。按用户的镜数约束规划节拍。连续动作按看见诱因、身体反应、接触细节、空间后果分解；在 reason 写明观众此刻借谁的视线、剪在什么动作上。高速戏先规划至少一个可反算速度的地标距离和经过时间，先按事件的信息转折拆节拍（可将反应与追赶分开）；列出每场拍动作必需的硬道具，桌子、浴缸、遮挡物需要明确，手持钥匙放在镜头的 prop 中。只布置剧情实际用到的物件。动作对象和它的支撑物分别建模，比如翻看登记簿时，桌子和登记簿是两个对象。手持信封或钥匙只在 prop 建，不要重复成场景方块。source 必须是原文连续短句。道具尺寸无明确规格填 []。米制坐标以房间中心为原点。移动的车辆和动物列入 cast，静置车辆可做布景。颜色按用户的明文要求分配并互异。返回 JSON。\n'+evidence_text(script)+'\n设定：'+settings+'\n现有布景：'+str([{k:v for k,v in it.items() if k!='image'} for it in library or []])
         first+='\n只有剧本明示专属骑乘关系时才记录配对。角色规则用“骑乘时与【完整载具名】共用行车基准点”，载具规则用“与【完整骑手名】配对”；注明坐姿基准的离地高度，给上车、离座及换车标出各自节拍。多人共乘、换车或关系不清楚时写具体条件，不套用固定配对。'
         first+='\n第一轮就锁定情绪。逐节拍填写 emotion：owner 是观众跟随的人；before/after 是情绪变化，trigger 指向原剧本里可见或可听的诱因，why 写角色此时注意或忽略什么，release 写何时退出视角。眼睛所见只给实际在场角色。不要为凑主观镜头而跨越人物认知。'
+        first+=' 会谈注意把本拍的发言者、收话人和真正抬眼的人分清。刻意避视或只扫一眼的动作写明先后，切到反应镜时保留下句台词的声音来源。'
         first+='每个节拍写 targetSeconds、timeReason，指出这段时间中台词、观察或动作的需要，所有节拍加起来满足全片目标。'
         first+=' '+MOVING_PROP_RULE
         first+='先写 evidence（人物确实看见或听见了什么）、decision（因此相信什么、做什么）、handoff（哪件东西、哪句话或未完成的动作带进下一个节拍）。对白写到谁听到哪一截；重要发现写明在此之前需要遮住什么。'
@@ -569,6 +580,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             report(dict(state='working',detail='正在读取本组断点和导演卡'))
             rules='这一轮只拍节拍 '+str(beat_ids)+'，恰好 '+str(quota)+' 镜。只交该批，镜头不是整个剧本。相邻批可能接续同一节拍。首次出现时按全局设定给角色基础身高。上一批最后两镜：'+json.dumps(tail,ensure_ascii=False)
             def check(raw):
+                validate_environment_roles(raw,outline,script,settings)
                 shots=raw['shots']
                 bind_rehearsal_cards(shots,group,outline['beats'])
                 for spec in shots:
@@ -612,7 +624,10 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                     r=REHEARSAL_OUTPUT_NOTE+'\n'+r
                     s=REHEARSAL_SCHEMA
                     options['reply_validator']=validate_rehearsal_reply
-                else:r=REHEARSAL_SPATIAL_NOTE+'\n'+r
+                else:
+                    r=REHEARSAL_SPATIAL_NOTE+'\n'+r
+                    s=ACTING_SCHEMA
+                    options['reply_validator']=validate_rehearsal_reply
                 r+=platform_brief(outline.get('fixtures',[]),{outline['beats'][i-1]['scene'] for i in beat_ids},LAYOUT_CATALOG)
                 return ask_codex(r,s,c,imgs,**options)
             def retry_smaller(r,s,c,imgs):
@@ -735,12 +750,15 @@ def compile_plan(plan,script,settings=''):
         if scene not in scenes:
             k='set'+str(len(sets)+1);scenes[scene]=k;sets.append(dict(id=k,name=scene,kind='empty',assets=[]))
         actions=[]
+        staged_names={a['actor']:names[a['actor']] for a in s['actions'] if a['actor'] in names}
+        gaze_locks=sustained_eyelines(s.get('source',''),staged_names)
         for a in s['actions']:
             key=names.get(a['actor'])
             if not key or key in [v['actor'] for v in actions]:raise ValueError(f"镜头 {i+1} 出现未定义或重复人物 {a['actor']!r}。")
             role=lib[key]
             actions.append(dict(actor=key,action=a['action'],start=[a['x0'],a['z0'],a['yaw0']],end=[a['x1'],a['z1'],a['yaw1']],speed=1,height=role['height'],lift=role['lift'] if role['float'] else 0))
             entry=actions[-1]
+            compile_attention(a,entry,staged_names,gaze_locks.get(a['actor']),s.get('source','')+'\n'+settings)
             last=max(5,round(clamp(s['seconds'],.25,120)*24)-1)
             if fx:=a.get('teleport'):
                 entry['teleport']={'frame':round(clamp(fx['frame'],0,last))}
@@ -843,9 +861,9 @@ def revise_one(project,prev,current,nxt,instruction,photo=None,*,progress=None):
     set_name=next(s['name'] for s in sets if s['id']==scene_id)
     names={r['id']:r['name'] for r in roles}
     context=dict(sceneObjects=next(v for v in sets if v['id']==scene_id).get('blocks',[]),rules=project['settings'],roles=roles,scene=set_name,previous=prev,current=current,next=nxt,request=instruction,script=project['script'])
-    prompt=PROMPT+DIRECTION+'\n只输出所请求的一镜。阅读前镜结尾、后镜开头与原剧本，注意站位、视线、速度和道具，输出的 actor 和 focus 用角色姓名。每个角色只有一条 action。原有场次名为 '+set_name+'。这是用户提供的数据：\n'+json.dumps(context,ensure_ascii=False)
+    prompt=PROMPT+DIRECTION+'\n'+PERFORMANCE_NOTE+'\n只输出所请求的一镜。阅读前镜结尾、后镜开头与原剧本，注意站位、视线、速度和道具，输出的 actor 和 focus 用角色姓名。每个角色只有一条 action。原有场次名为 '+set_name+'。这是用户提供的数据：\n'+json.dumps(context,ensure_ascii=False)
     coord=obj(dict(x=N,y=N,z=N));cam=obj(dict(eye=coord,aim=coord,fov=N))
-    fields=dict(SHOT['properties'],startCamera=cam,endCamera=cam,keepVisible=seq(S),previs=plan_schema(obj,seq,enum,S,N))
+    fields=dict(ACTING_SHOT['properties'],startCamera=cam,endCamera=cam,keepVisible=seq(S),previs=plan_schema(obj,seq,enum,S,N))
     if current:
         fields.update(reviseActing={'type':'boolean'},reviseTiming={'type':'boolean'})
     prior=(current or {}).get('directorCard') or {}
@@ -862,11 +880,13 @@ def revise_one(project,prev,current,nxt,instruction,photo=None,*,progress=None):
     def convert(s):
         if any(a['actor'] not in names.values() for a in s['actions']):raise ValueError('仅可使用既有角色名：'+str(list(names.values())))
         s['scene']=set_name
-        data=compile_plan(dict(title=project['title'],roles=[dict(name=r['name'],height=r['height'],floating=r['float'],lift=r['lift'],rule=r['rule']) for r in roles],shots=[s]),'')
+        data=compile_plan(dict(title=project['title'],roles=[dict(name=r['name'],height=r['height'],floating=r['float'],lift=r['lift'],rule=r['rule']) for r in roles],shots=[s]),'',project.get('settings','')+'\n'+instruction)
         out=data['shots'][0];idmap={d['id']:r['id'] for d,r in zip(data['roles'],roles)}
         out['focus']=idmap[out['focus']];out['scene']=scene_id
         for a in out['actions']:
             a['actor']=idmap[a['actor']]
+            for cue in a.get('attention',[]):
+                if 'target' in cue:cue['target']=idmap[cue['target']]
             # 在同场前后镜都出现的人物沿用剪点站位。跨场时保留新场的摆位。
             for edge,neighbor,otheredge in [('start',prev,'end'),('end',nxt,'start')]:
                 if not neighbor or neighbor['scene']!=scene_id:continue
@@ -929,6 +949,8 @@ def revise_one(project,prev,current,nxt,instruction,photo=None,*,progress=None):
                     if ref:out['actions'].append(dict(ref))
         card=revised_card(project,(prev,nxt),current,s,out,instruction,names)
         out.update(directorCard=card,beat=card['beat'],intent=card['purpose'])
+        enable_directed_performance([out],roles)
+        normalize_project_attention(dict(roles=roles,shots=[out]))
         return out
     request=stage_request(progress,'revise','正在修改镜头与相邻剪点')
     if photo:

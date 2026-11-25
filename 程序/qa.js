@@ -1,3 +1,4 @@
+import {attentionChecks,readAttention,attentionIssues,cutFaces,cutFaceIssues} from './acting-audit.js';
 import {screenTravelIssues} from './screen-travel.js';
 import {signalVisibilityIssues} from './signal-visibility.js';
 import {specifiedWheel,readWheel,checkWheel} from './wheel-visibility.js';
@@ -52,22 +53,27 @@ export function crossesAxis(prev,s,p){return !!cutAxis(prev,s,p);}
 export function inspect(p,stage){
  const out=[],add=(s,msg,level='提示')=>out.push({id:s.id,msg,level});
  const actor=(s,r)=>s.actions.find(a=>a.actor===r);
- let previousSamples=[];
+ let previousSamples=[],previousFaces;
  for(let i=0;i<p.shots.length;i++){
    const s=p.shots[i],prev=p.shots[i-1],fixture=detailFixture(p,s),handDetail=inspectHandProp(s,p);let off=0,propEdge=0,propHidden=0,fixtureMiss=0,occlusion=0,positions=[];const required=new Map();
    for(const warning of groundOverlaps(p,s))add(s,warning,'地面重叠');
    const wheel=specifiedWheel(p,s),wheelSamples=[],povWithoutActor=s.viewRig?.eyes&&!s.viewRig?.gazeActor;
    const last=s.frames-1,quarterFrames=new Set([0,.25,.5,.75,1].map(q=>Math.round(q*last))),samples=[];
+   const attention=attentionChecks(p,s);
    const frames=new Set(continuityFrames(s,p.fps));
    if(wheel)for(const sec of [.25,.45,.65,.85,1.05,1.25,1.5])frames.add(Math.min(last,Math.round(sec*p.fps)));
-   for(const f of [...frames].sort((a,b)=>a-b)){
+   for(const f of [...new Set([...frames,...attention.keys()])].sort((a,b)=>a-b)){
      stage.at(p,s,f/Math.max(1,last),false);
+     readAttention(stage,attention.get(f));
+     if(f===0)out.push(...cutFaceIssues(p,prev,s,previousFaces,cutFaces(stage,s)));
+     if(f===last)previousFaces=cutFaces(stage,s);
+     if(!frames.has(f))continue;
      samples.push(readBlockingFrame(stage,s,f));
      if(wheel)wheelSamples.push({frame:f,...readWheel(stage,wheel)});
      if(!quarterFrames.has(f))continue;
      if(fixture){const v=fixtureReading(stage,fixture);if(!v.inFrame||v.blocked)fixtureMiss++;}const subject=s.viewRig?.gazeActor||s.focus,c=stage.project(subject,.72);if(!povWithoutActor&&!wheel){if(!c.visible)off++;else if(stage.occluded(subject))occlusion++;}positions.push(c);for(const id of s.requiredOnScreen||[]){if(id!==s.focus&&s.actions.some(a=>a.actor===id)&&!stage.project(id,.7).visible)required.set(id,(required.get(id)||0)+1);}if(handDetail&&stage.prop.visible){if(stage.detailVisibility().hidden)propHidden++;const key=stage.prop.position.clone().project(stage.cam);if(Math.abs(key.y)>.88||Math.abs(key.x)>.9)propEdge++;}
    }
-   out.push(...blockingIssues(p,s,samples),...cutTimingIssues(p,prev,s,previousSamples.at(-1)),...stageCutIssues(p,prev,s,previousSamples,samples));
+   out.push(...attentionIssues(p,s,attention),...blockingIssues(p,s,samples),...cutTimingIssues(p,prev,s,previousSamples.at(-1)),...stageCutIssues(p,prev,s,previousSamples,samples));
    const axis=cutAxis(prev,s,p,previousSamples.at(-1),samples[0]);
    previousSamples=samples;
    out.push(...screenTravelIssues(p,s,stage),...signalVisibilityIssues(p,s,stage));

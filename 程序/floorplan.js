@@ -1,5 +1,6 @@
 import {Vector3} from 'three';
 import {cameraEye,cameraPathMode,pathMiddle,initialBend} from './camera-path.js';
+import {blockingFacing} from './blocking-facing.js';
 import {sceneBlocks} from './closeup-props.js';
 // 顶视图只存在于编辑器。全片视频始终使用导演摄影机。
 export function floorplan(canvas,{get,commit,select}){
@@ -39,11 +40,12 @@ export function floorplan(canvas,{get,commit,select}){
      return Math.abs(c*dx-s*dy)<=hw&&Math.abs(s*dx+c*dy)<=Math.max(hd,6);
     });
   }
+  const facing=blockingFacing(p,s,key?1:0);
   for(const a of s.actions){
     const r=p.roles.find(v=>v.id===a.actor),start=xy(...a.start.slice(0,2)),end=xy(...a.end.slice(0,2));
     g.strokeStyle=r.color;g.lineWidth=2;g.setLineDash([6,5]);g.beginPath();g.moveTo(...start);
     if(a.via)g.quadraticCurveTo(...xy(...a.via),...end);else g.lineTo(...end);g.stroke();g.setLineDash([]);
-    const pt=key?end:start,ang=a[edge][2]*Math.PI/180;g.beginPath();g.moveTo(...pt);g.lineTo(pt[0]+19*Math.sin(ang),pt[1]+19*Math.cos(ang));g.stroke();
+    const pt=key?end:start,ang=(facing.get(a.actor)??a[edge][2])*Math.PI/180;g.beginPath();g.moveTo(...pt);g.lineTo(pt[0]+19*Math.sin(ang),pt[1]+19*Math.cos(ang));g.stroke();
     handle('actor',r.id,pt,r.color,r.name);
   }
   g.strokeStyle='#a5c4ff';g.lineWidth=3;g.beginPath();

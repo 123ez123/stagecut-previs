@@ -1,3 +1,5 @@
+import {blockingFacing} from './blocking-facing.js';
+import {directedHuman} from './human-facing.js';
 import {reverseTravel} from './cut_axis.js';
 import {motion} from './motion.js';
 import {isSignalTransfer} from './signal-transfer.js';
@@ -22,6 +24,15 @@ function completeSceneCast(p,shots){
     const s=shots[j],start=clock/duration;clock+=s.frames;
     if(s.repairLocks?.acting||s.absentActors?.includes(role.id))continue;
     const act={actor:role.id,action:distance>.02?(distance/(duration/24)>2?'跑':'走'):(a.action==='坐着'?'坐着':'停留'),start:mark(start),end:mark(clock/duration),speed:1,continuityExtra:true};
+    // 同场补回背景演员也继承新排演约束。只有两端都明确为同一种倒走/横移才沿用这一例外。
+    if(directedHuman(a,role)){
+     act.directedPerformance=true;
+     act.locomotionIntent=next&&a.locomotionIntent===next.locomotionIntent?a.locomotionIntent||'forward':'forward';
+     const cue=a.attention?.at(-1);
+     if(!a.manualAttention&&cue&&(!cue.target||s.actions.some(other=>other.actor===cue.target))){
+      act.attention=[{...cue,at:0}];
+     }
+    }
     for(const k of ['scaleKeys','groundLevels','look','lookUp','lean','bank','liftKeys'])if(a[k])act[k]=[a[k][1],a[k][1]];
     s.actions.push(act);changes++;
    }
@@ -58,12 +69,16 @@ export function bridgeCuts(p,onlyScene){
  }
  for(let i=1;i<p.shots.length;i++){
   const s=p.shots[i],prev=p.shots[i-1];if(s.scene!==prev.scene||(onlyScene&&s.scene!==onlyScene)||s.jumpCut||/次日|翌日|多年后|片刻之后|转眼已|时间跳切/.test(s.entry+' '+s.source))continue;
+  const previousFacing=blockingFacing(p,prev,1);
   for(const a of s.repairLocks?.acting?[]:s.actions){
    const b=prev.actions.find(v=>v.actor===a.actor);if(!b)continue;
    const dx=b.end[0]-a.start[0],dz=b.end[1]-a.start[1],stand=!moving(a),role=p.roles.find(r=>r.id===a.actor);
-   if(Math.hypot(dx,dz)>.001||a.start[2]!==b.end[2]){
-    if(stand){a.end[0]+=dx;a.end[1]+=dz;if(a.start[2]===a.end[2])a.end[2]=b.end[2];}
-    a.start=[...b.end];changes++;
+   // 前镜沿弯路/转身后，真实出镜方向可能与导演稿里的终点角度不同。接实际姿态，
+   // 这样切到静止反应镜时不会倒回旧朝向；后镜手调的身体方向仍以用户摆位为准。
+   const carryYaw=a.manualBodyFacing?a.start[2]:a.directedPerformance?(previousFacing.get(a.actor)??b.end[2]):b.end[2];
+   if(Math.hypot(dx,dz)>.001||Math.abs(((a.start[2]-carryYaw+540)%360)-180)>.001){
+    if(stand){a.end[0]+=dx;a.end[1]+=dz;if(a.start[2]===a.end[2])a.end[2]=carryYaw;}
+    a.start=[b.end[0],b.end[1],carryYaw];changes++;
    }
    for(const [k,base] of [['scaleKeys',1],['groundLevels',0],['look',0],['lookUp',0],['lean',0],['bank',0],['liftKeys',0]]){
     const prevEnd=b[k]?.[1]??base,start=a[k]?.[0]??base;

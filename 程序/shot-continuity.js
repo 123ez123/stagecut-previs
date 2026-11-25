@@ -36,7 +36,7 @@ function facingIssue(p,s,a,samples){
  const r=p.roles.find(r=>r.id===a.actor);
  if(!r||a.teleport||a.rideOn||r.float||!['跑','走'].includes(a.action))return;
  const vehicle=['赛车','汽车'].includes(r.profile);
- if(directionIntent(a,r,s)!=='forward')return;
+ if(['backward','sideways'].includes(a.locomotionIntent)||directionIntent(a,r,s)!=='forward')return;
  let streak=0,start=0,worst=0;
  for(let i=1;i<samples.length;i++){
   const a0=samples[i-1].actors.get(a.actor),b=samples[i].actors.get(a.actor);

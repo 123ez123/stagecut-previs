@@ -2,15 +2,17 @@
 import math
 import re
 
+from actor_attention import normalize_project_attention, PERFORMANCE_NOTE, enable_directed_performance, legacy_defaults
+from ai_connection import validate as validate_schema
 from directing import CAT, color_for, fixture_kind
-from planner import (ACTION, CAMERA, CAMERA_MARK, LENSES, N, ROLE, S, SHOT, ask_codex,
+from planner import (ACTING_ACTION, CAMERA, CAMERA_MARK, LENSES, N, ROLE, S, SHOT, ask_codex,
                      camera_marks, compile_plan, enum, fit_required, obj, seq)
 from rider_binding import bind_riders
 
 
 ACTOR = obj({
     **ROLE['properties'],
-    **{key: value for key, value in ACTION['properties'].items() if key != 'actor'},
+    **{key: value for key, value in ACTING_ACTION['properties'].items() if key != 'actor'},
     'profile': enum(list(CAT['profiles'])),
     'colorName': enum(list(CAT['colors'])),
 })
@@ -102,7 +104,7 @@ def _compile(raw, brief):
     elif math.dist(cameras[0]['eye'], cameras[1]['eye']) < .01:
         raise ValueError('移动摄影机需要两个不同的机位坐标。')
     roles = [{k:a[k] for k in ROLE['properties']} for a in actors]
-    actions = [dict(actor=a['name'], **{k:a[k] for k in ACTION['properties'] if k != 'actor'}) for a in actors]
+    actions = [dict(actor=a['name'], **{k:a[k] for k in ACTING_ACTION['properties'] if k != 'actor' and k in a}) for a in actors]
     focus = raw['focus']
     if not actors:
         # 普通工程通过一个主体关联机位。空镜使用不渲染的取景参考点，避免凭空出现人偶。
@@ -155,7 +157,8 @@ def _compile(raw, brief):
             raise ValueError('对白需要说话者和台词。')
         line['voicePending'] = '可在本镜「参考对白」里补配这句话。'
     bind_riders(project)
-    return project
+    enable_directed_performance(project['shots'],project['roles'])
+    return normalize_project_attention(project)
 
 
 def build_single_shot(brief, update):
@@ -172,7 +175,11 @@ def build_single_shot(brief, update):
         project = _compile(raw,brief)
         report(2,'scene','场景与调度已就绪','已校验布景尺寸、人物站位和起止机位')
         return project
-    project = ask_codex(PROMPT+'\n镜头需求：\n'+brief, SCHEMA, convert, progress_event=activity)
+    def validate(raw):
+        if isinstance(raw,dict) and 'actors' in raw:raw={**raw,'actors':legacy_defaults(raw['actors'])}
+        validate_schema(raw,SCHEMA)
+    project = ask_codex(PROMPT+'\n'+PERFORMANCE_NOTE+'\n镜头需求：\n'+brief, SCHEMA, convert,
+                        progress_event=activity, reply_validator=validate)
     report(3,'camera','正在准备可编辑工程','摄影机与场景已转换为排镜台格式')
     if len(project['shots']) != 1 or len(project['shots'][0]['cameras']) != 2:
         raise ValueError('单镜工程缺少完整的首尾机位，请重试。')

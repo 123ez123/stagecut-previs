@@ -17,6 +17,7 @@ export function defaultCue(frame){return {name:'转向刺激',signal:frame,delay
 // 一个反应可跨同场的剪点。允许从任意一镜修改，用场次帧重算每镜相对触发帧。
 // 跳过演员未在场的镜头，同一场地在别的场次再次出现时也不会被误改。
 export function writeCue(project,shot,actor,cue,change,remove=false){
+ if(actor.directedPerformance&&('yaw' in change||'look' in change))change={...change,manualDirection:true};
  if(!cue.link){
   if(remove)actor.poseCues.splice(actor.poseCues.indexOf(cue),1);else Object.assign(cue,change);
   return;

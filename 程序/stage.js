@@ -12,6 +12,9 @@ import {cameraEye,cameraProgress} from './camera-path.js';
 import * as T from 'three';
 import {createField,fieldFrame} from './energyfield.js';
 import {elasticScale,perform,eventState,isSignalFixture,signalState} from './performance.js';
+import {directedHuman,directedAttention,continuesAttention,resolveGlanceBeat} from './human-facing.js';
+import {entryAttention} from './blocking-facing.js';
+import {aimHumanRig} from './human-rig.js';
 import {poseAt} from './posebeats.js';
 import {takeFrameSample} from './keytrack.js';
 import {buildCoast,coastFrame} from './coast.js';
@@ -53,6 +56,13 @@ function puppet(scene,role){
  ball(head,'#e8e5d9',0,0,0,.14);
  const face=mesh(head,shape('face-patch',()=>new T.SphereGeometry(.1415,28,10,0,Math.PI*2,0,.55).rotateX(Math.PI/2)),'#647671',0,0,0,1,1,1);
  face.castShadow=false;face.receiveShadow=false;
+ // 圆头从侧后方看容易失去方向。扩大正面色片，并用短窄的后脑中线区别侧脸与后脑。
+ // 两套正面几何共用一个网格，切旧镜时切回原色片，避免共面闪烁。
+ const originalFace=face.geometry;
+ const facingCap=role.profile==='人'&&!role.model&&!role.silhouette?
+  shape('acting-face',()=>new T.SphereGeometry(.1415,32,12,0,Math.PI*2,0,1.16).rotateX(Math.PI/2)):null;
+ const nape=facingCap?mesh(head,shape('acting-nape',()=>new T.SphereGeometry(.1415,5,8,1.5*Math.PI-.14,.28,1.03,.92)),'#939e98',0,0,0,1,1,1):null;
+ if(nape){nape.visible=false;nape.castShadow=false;nape.receiveShadow=false;}
  const silhouette=!role.model&&buildSilhouette(role.silhouette,role.color);
  let axles=null;
  if(silhouette){
@@ -96,6 +106,10 @@ function puppet(scene,role){
  for(const lamp of radio.children)lamp.material=signalMaterial;
  const contact=ball(body,'#d5d2bf',-.18,.49,.06,.026);
  contact.visible=false;
+ // 长方体前后轮廓相同，用一小条同色浅面标出胸口，可和脸片分别读出肩向与头向。
+ const chestMark=role.profile==='人'&&!role.trim&&!role.model&&!role.silhouette?
+  box(torso,'#'+new T.Color(role.color).lerp(new T.Color('#e3ebdf'),.48).getHexString(),0,.28,.513,.56,.054,.025):null;
+ if(chestMark)chestMark.visible=false;
  if(role.trim){
   box(torso,role.trim,0,.33,.504,.86,.065,.017);
   box(torso,'#253b56',0,-.27,.505,.88,.10,.017);
@@ -119,7 +133,7 @@ function puppet(scene,role){
  }
  const signal=role.signal&&ball(body,'#77ffb1',0,1.05,0,.095);
  if(signal){signal.material=new T.MeshBasicMaterial({color:'#77ffb1'});signal.visible=false;}
- return {p,body,torso,head,face,contact,radio,glints,helmet,grips,axles,silhouette,signal};
+ return {p,body,torso,head,face,originalFace,facingCap,nape,chestMark,contact,radio,glints,helmet,grips,axles,silhouette,signal};
 }
 // 布景按实际摆位做成独立体块；每块有稳定编号，用场次共享的倍率以底面中心为基准缩放。
 export function setPieces(kind){
@@ -476,6 +490,7 @@ export class Stage{
   // 主观镜头临时隐藏本人的头壳，切回客观机位时恢复原先的显示状态。
   if(this.hiddenForView){for(const [n,visible] of this.hiddenForView)n.visible=visible;this.hiddenForView=null;}
   for(const n of Object.values(this.cast))n.p.visible=false;
+  const attentionPass=[];
   for(const action of timeline.shot.actions){
    const {p,shot,t,a}=stageActor(timeline.p,timeline.shot,action,timeline.t);
    const role=p.roles.find(r=>r.id===a.actor),n=this.cast[a.actor];if(!n||role.framingAnchor)continue;
@@ -486,6 +501,9 @@ export class Stage{
    const authored=!a.teleport&&a.takeKeys?takeFrameSample(shot,a,t):null;
    const yaw=authored?authored[4]:pose.yaw,vehicle=['汽车','赛车'].includes(role.profile),cat=role.profile==='大型猫科';
    const [wide,tall]=elasticScale(a.elastic,t*(shot.frames-1));
+   const showFacing=directedHuman(a,role);
+   if(n.chestMark)n.chestMark.visible=showFacing;
+   if(n.facingCap){n.face.geometry=showFacing?n.facingCap:n.originalFace;n.nape.visible=showFacing;}
    if(vehicle)n.p.userData.speedKph=sample.speed*3.6;
    n.body.visible=true;n.p.visible=true;n.p.scale.setScalar(role.height*pose.scale);
    n.body.scale.set(wide,tall,wide);n.p.rotation.y=rad(yaw);n.p.position.set(x,air+pose.altitude,z);
@@ -502,6 +520,10 @@ export class Stage{
      const forward=((a.end[0]-a.start[0])*Math.sin(rad(yaw))+(a.end[1]-a.start[1])*Math.cos(rad(yaw)))/displacement;
      lean=forward*Math.min(9,2*sample.speed);
    }
+   if(plan.walkFacing&&!a.manualLean&&(!a.lean||a.lean.every(value=>Math.abs(value)<.01))){
+    // 方块人只有重心倾向。用实际速度区分刚起步、快跑与停稳，不另加无意义的抖动或迈腿。
+    lean=Math.min(11,2.8*sample.speed);
+   }
    n.body.rotation.set(vehicle&&!n.model?0:rad(lean),0,vehicle&&!n.model?0:-rad(angle('bank')));
    n.torso.scale.y=vehicle?(n.axles ? .48 : .67):cat?.55:a.action==='坐着'?.39:.72;
    n.torso.position.y=vehicle?(n.axles ? .45 : .35):cat?.43:a.action==='坐着'?.45:.36;
@@ -517,6 +539,7 @@ export class Stage{
     const u=T.MathUtils.smoothstep(t,a.dismount[0],a.dismount[1]);
     n.torso.scale.y=mix(.39,.72,u);n.torso.position.y=mix(.45,.36,u);n.head.position.y=mix(.79,.86,u);
    }
+   n.head.rotation.order='XYZ';
    const look=poseKeys(a,'look');n.head.rotation.y=rad(look[0]+(((look[1]-look[0]+540)%360)-180)*pose.head);
    n.head.rotation.x=-rad(mix(...poseKeys(a,'lookUp'),pose.head));
    if(a.gaze?.length){
@@ -546,10 +569,16 @@ export class Stage{
      wheel.getObjectByName('hub').rotation.x=phase;
     }
    }
-   const beat=poseAt(a.poseCues,t*(shot.frames-1));
+   const beat=resolveGlanceBeat(a,shot,t,plan,poseAt(a.poseCues,t*(shot.frames-1)));
    n.body.rotation.y=rad(beat.yaw);
    n.body.rotation.x+=rad(beat.lean);n.body.rotation.z-=rad(beat.bank);
    n.head.rotation.y+=rad(beat.look);n.head.rotation.x-=rad(beat.pitch);
+   if(plan.walkFacing)n.body.rotation.y=clamp(n.body.rotation.y,rad(-48),rad(48));
+   if(directedHuman(a,role)&&!a.manualAttention&&!a.gaze?.length){
+    n.head.rotation.y=clamp(n.head.rotation.y,rad(-76),rad(76));
+    n.head.rotation.x=clamp(n.head.rotation.x,rad(-65),rad(48));
+    if(a.attention?.length)attentionPass.push({p,shot,t,a,role,n,pose,plan,beat});
+   }
    // 俯身取物时脚底留在地面，压低躯干并带动头部。旧工程的腾空与摔落轨迹仍使用原坐标。
    if(a.groundedCrouch&&air<0){
     const drop=Math.min(.51,-air/role.height);
@@ -604,6 +633,23 @@ export class Stage{
     const contact=rider.p.worldToLocal(seat.body.localToWorld(localHip));
     const current=rider.p.worldToLocal(worldHip);
     rider.body.position.add(contact.sub(current));
+   }
+  }
+  // 先完成所有演员的移动、坐姿及骑乘定位，再一次读取眼睛位置。演员排列顺序不影响互望。
+  if(attentionPass.length){
+   const eyes=new Map();
+   for(const id of Object.keys(this.cast)){
+    const actor=this.cast[id];if(actor.p.visible)eyes.set(id,actor.head.getWorldPosition(V()).toArray());
+   }
+   const entryMaps=new Map();
+   for(const {p,shot,t,a,role,n,pose,plan,beat} of attentionPass){
+    let entry=null;
+    if((t-a.attention[0].at)*(shot.frames-1)<=25){
+     if(!entryMaps.has(shot))entryMaps.set(shot,entryAttention(p,shot));
+     entry=entryMaps.get(shot)?.get(a.actor);
+    }
+    const direction=directedAttention(a,role,shot,t,pose,plan,eyes.get(a.actor),id=>eyes.get(id),continuesAttention(p,shot,a),entry);
+    if(direction)aimHumanRig(n,direction,beat);
    }
   }
   // 推车和车上货物共用已排好的行动轨迹，尺寸、材质与本镜道具微调仍取自原布景。

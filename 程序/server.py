@@ -30,7 +30,7 @@ PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); ta
 # 每次核验规则或渲染方式变化，旧的通过记录都须重算。
 import hashlib
 REVIEW_BUILD=hashlib.sha256(STYLE.encode()+b''.join((ROOT/name).read_bytes() for name in
-    ('qa.js','screen-travel.js','signal-visibility.js','ground-overlap.js','shot-continuity.js','production-review.js','review-queue.js','wheel-visibility.js','framing-target.js','support_layout.py','motion-representation.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
+    ('qa.js','acting-audit.js','screen-travel.js','signal-visibility.js','ground-overlap.js','shot-continuity.js','production-review.js','review-queue.js','wheel-visibility.js','framing-target.js','support_layout.py','motion-representation.js','metric-audit.js','metric-samples.js','clearance.js','previs_rules.py','planner.py'))).hexdigest()[:16]
 store=LocalProjectStore(SAVE/'项目库')
 outline_store=OutlineStore(SAVE/'.拆镜任务',store)
 rehearsals=RehearsalStore(SAVE/'.排演任务',store)
