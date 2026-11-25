@@ -191,14 +191,20 @@ export function createPartialStage({api,projectId,episodeId,context,onScript,onR
   if(!ctx.cards.length){display(false);return;}
   return refresh(key);
  }
- function keydown(e){
-  if(!showPartial)return false;
-  if(e.code==='Space'&&!e.target.closest('button,input,summary')){e.preventDefault();void play();}
-  else if(['ArrowLeft','ArrowRight'].includes(e.key)&&e.target.tagName!=='INPUT'){
-   e.preventDefault();pause();select(current+(e.key==='ArrowLeft'?-1:1),true);
+ function keydown(action,event){
+  if(action==='play'){
+   event.preventDefault();
+   if(!event.repeat)void play();
+   return;
   }
-  return true;
+  if(!preview)return;
+  const destinations={backShot:current-1,nextShot:current+1,previous:0,next:preview.shots.length-1};
+  const steps={backFrame:-1,nextFrame:1};
+  if(action in destinations){event.preventDefault();pause();select(destinations[action],true);}
+  else if(action in steps){event.preventDefault();pause();locate(startOf(current)+frame+steps[action],true);}
  }
+ el('partialPlay').setAttribute('aria-keyshortcuts','Space');
+ el('partialPlay').title='播放 / 暂停（空格）';
  el('partialPlay').onclick=play;
  el('partialSeek').oninput=e=>{pause();locate(+e.target.value,true);};
  el('partialScript').onclick=onScript;

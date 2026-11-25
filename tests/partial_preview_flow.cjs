@@ -71,10 +71,14 @@ async function checkStage({browser,available,missing,expectedLast,comparePicture
   await click('#partialRail button[data-card-id="'+last+'"]');
   await until(`document.querySelector('#partialTitle').textContent.includes(${JSON.stringify(expectedLast||last)})`,'点最末已完成镜即可核对构图');
   if(comparePictures)assert.notEqual(await frameImage(),firstImage,'不同构图应实际显示不同画面');
-  await click('#partialPlay');
+  const space=async()=>{
+    for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,key:' ',code:'Space',windowsVirtualKeyCode:32});
+  };
+  await space();
   const before=await evaluate("document.querySelector('#partialTime').textContent");
   await until(`document.querySelector('#partialTime').textContent!==${JSON.stringify(before)}`,'预览时间码在向前走');
-  await click('#partialPlay');
+  await space();
+  assert.equal(await evaluate("document.querySelector('#partialPlay').getAttribute('aria-pressed')"),'false');
   const out=process.env.STAGECUT_QA_ARTIFACTS;
   if(out){
     const chosen=available[Math.min(3,available.length-1)];

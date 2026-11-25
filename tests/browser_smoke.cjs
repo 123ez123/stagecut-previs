@@ -342,6 +342,80 @@ async function run(){
   await click('#dropClip');await click('#confirmDrop');assert.equal(await evaluate('stagecut.project.shots.length'),6);
   await click('#undo');assert.equal(await evaluate('stagecut.project.shots.length'),7);
   console.log('通过：主题切换、内置样片、50 毫米焦距、删除确认与撤销。');
+  async function pressShortcut(key,code,windowsVirtualKeyCode,modifiers=0){
+    for(const type of ['keyDown','keyUp'])
+      await send('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode,modifiers});
+  }
+  await click('[data-tab="quick"]');
+  await pressShortcut(' ','Space',32);
+  await until("document.getElementById('play').textContent==='Ⅱ'",'鼠标点过属性页后空格开始播放');
+  const playingAt=await evaluate("Number(document.getElementById('seek').value)");
+  await until("Number(document.getElementById('seek').value)>"+playingAt,'播放头实际前进');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32,autoRepeat:true});
+  assert.equal(await evaluate("document.getElementById('play').textContent"),'Ⅱ','长按空格时继续播放');
+  await pressShortcut(' ','Space',32);
+  await until("document.getElementById('play').textContent==='▶'",'再次按空格暂停');
+  const pausedAt=await evaluate("Number(document.getElementById('seek').value)");
+  await pressShortcut('.','Period',190);
+  assert.equal(await evaluate("Number(document.getElementById('seek').value)"),pausedAt+1);
+  await pressShortcut(',','Comma',188);
+  assert.equal(await evaluate("Number(document.getElementById('seek').value)"),pausedAt);
+  await pressShortcut('ArrowRight','ArrowRight',39,8);
+  assert.equal(await evaluate("stagecut.current"),6);
+  await pressShortcut('ArrowLeft','ArrowLeft',37);
+  assert.equal(await evaluate("stagecut.current"),5);
+  await pressShortcut('ArrowLeft','ArrowLeft',37,8);
+  assert.equal(await evaluate("stagecut.current"),0);
+  for(const [key,id] of [['l','loopShot'],['m','mute']]){
+    const pressed=await evaluate(`document.getElementById('${id}').getAttribute('aria-pressed')`);
+    await pressShortcut(key,'Key'+key.toUpperCase(),key.toUpperCase().charCodeAt(0));
+    assert.notEqual(await evaluate(`document.getElementById('${id}').getAttribute('aria-pressed')`),pressed);
+    await pressShortcut(key,'Key'+key.toUpperCase(),key.toUpperCase().charCodeAt(0));
+  }
+  await pressShortcut('d','KeyD',68,2);
+  assert.equal(await evaluate("stagecut.project.shots.length"),8);
+  const cloneIndex=await evaluate("stagecut.current");
+  await pressShortcut('ArrowRight','ArrowRight',39,1);
+  assert.equal(await evaluate("stagecut.current"),cloneIndex+1);
+  await pressShortcut('z','KeyZ',90,2);
+  assert.equal(await evaluate("stagecut.current"),cloneIndex);
+  await pressShortcut('z','KeyZ',90,10);
+  assert.equal(await evaluate("stagecut.current"),cloneIndex+1);
+  await pressShortcut('z','KeyZ',90,2);await pressShortcut('z','KeyZ',90,2);
+  assert.equal(await evaluate("stagecut.project.shots.length"),7);
+  await pressShortcut('Backspace','Backspace',8);
+  await until("document.getElementById('dialog').open && document.activeElement.id==='cancelDrop'",'删除快捷键先确认');
+  await click('#cancelDrop');
+  assert.equal(await evaluate("stagecut.project.shots.length"),7);
+  await pressShortcut('?','Slash',191,8);
+  await until("document.querySelector('#dlgBody kbd')?.textContent==='空格'",'问号打开快捷键表');
+  await pressShortcut('Escape','Escape',27);
+  await until("!document.getElementById('dialog').open");
+  await click('#shortcutHelp');
+  await until("document.getElementById('dialog').open",'键盘图标也能打开快捷键');
+  await click('#dismiss');
+  // 把编辑焦点留给剧本和面板本身，空格输入与键盘激活仍可用。
+  await click('[data-page="script"]');await click('#scriptInput');
+  const draft=await evaluate("document.getElementById('scriptInput').value");
+  await evaluate("document.getElementById('scriptInput').setSelectionRange(0,0)");
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',text:' ',windowsVirtualKeyCode:32});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
+  assert.equal(await evaluate("document.getElementById('scriptInput').value"),' '+draft);
+  await evaluate(`const input=document.getElementById('scriptInput');input.value=${JSON.stringify(draft)};input.dispatchEvent(new Event('input'));delete input.dataset.dirty;`);
+  await click('[data-page="stage"]');
+  await evaluate("document.getElementById('cleanPreview').focus()");
+  await pressShortcut('Tab','Tab',9);
+  assert.equal(await evaluate("document.activeElement.id"),'shortcutHelp');
+  await pressShortcut(' ','Space',32);
+  await until("document.getElementById('dialog').open",'聚焦键盘按钮可用空格激活');
+  await click('#dismiss');
+  assert.equal(await evaluate("document.getElementById('play').textContent"),'▶');
+  await pressShortcut('f','KeyF',70);
+  await until("document.getElementById('stagePage').classList.contains('previewExpanded')",'F 放大预览');
+  await pressShortcut('Escape','Escape',27);
+  await until("!document.getElementById('stagePage').classList.contains('previewExpanded')",'Esc 还原预览');
+  console.log('通过：排镜快捷键、空格长按、单帧与切镜、移动和撤销重做、删除确认、键盘焦点。');
+
 
   // 右窗应在编辑首尾帧和按住原机位对照期间继续走自己的时钟。
   await click('[data-tab="shot"]');await click('#orbit');

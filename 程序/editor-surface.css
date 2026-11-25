@@ -113,3 +113,8 @@
  #inspector :is(.inspectorSlider,.rangeField,.speedRamp)>input[type=range]{grid-column:1/-1;grid-row:2}
  #inspector :is(.inspectorSlider,.rangeField,.speedRamp)>output{grid-column:2;grid-row:1}
 }
+#shortcutHelp{display:inline-grid;place-items:center;min-width:30px;min-height:30px;padding:3px 6px}
+.shortcutList{margin:0}
+.shortcutList>div{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)}
+.shortcutList dd{margin:0;text-align:right}
+.shortcutList kbd{display:inline-block;padding:1px 5px;border:1px solid var(--border);border-radius:4px;font:12px system-ui,sans-serif}

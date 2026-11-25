@@ -1,5 +1,6 @@
 // 线框图标沿用按钮已有的中文名称，鼠标悬停和屏幕阅读器均可读出用途。
 const paths={
+ shortcutHelp:'M3 6h18v12H3z M7 10h.1 M11 10h.1 M15 10h.1 M18 10h.1 M7 14h.1 M10 14h7',
  libraryBack:'M10 5 3 12l7 7 M4 12h16',
  dupClip:'M8 8h12v12H8z M4 15V4h11', dropClip:'M4 7h16 M9 7V4h6v3 M7 7l1 13h8l1-13 M10 10v7 M14 10v7',
  leftClip:'M19 12H5 M10 6l-6 6 6 6',rightClip:'M5 12h14 M14 6l6 6-6 6',
@@ -14,7 +15,7 @@ export function icon(key){
  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[key]+'"/></svg>';
 }
 export function setIcons(){
- for(const b of document.querySelectorAll('#dupClip,#dropClip,#leftClip,#rightClip,#libraryBack,#loopShot,#previous,#next,#expandPreview')){
+ for(const b of document.querySelectorAll('#shortcutHelp,#dupClip,#dropClip,#leftClip,#rightClip,#libraryBack,#loopShot,#previous,#next,#expandPreview')){
   const name=b.getAttribute('aria-label')||b.title||b.textContent;
   b.title=name;b.setAttribute('aria-label',name);b.innerHTML=icon(b.id);
  }

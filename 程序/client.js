@@ -30,6 +30,7 @@ import {createConnectionSettings,settingsButton} from './settings-panel.js';
 import {initWorkspaceLayout} from './workspace-layout.js';
 import {initBoardView,activeClipScroller} from './board-view.js';
 import {enableToolHints} from './ui-icons.js';
+import {describeShortcuts,shortcutAction,shortcutList,shortcutTitle} from './shortcuts.js';
 // 样式随应用一起加载，已启动的本机服务也能在刷新后使用新版。
 const interfaceStyle=document.createElement('style');
 interfaceStyle.textContent=[workspaceLayoutCSS,boardCSS,inspectorCSS,surfaceCSS,scriptReviewCSS,settingsCSS,partialCSS,scenePropStyles].join('\n');
@@ -243,6 +244,7 @@ function showPage(name,writeHistory=true){
  }
  page=name;if(name!=='stage')stage?.suspendPreview();pause();
  $('cleanPreview').hidden=name!=='stage';
+ $('shortcutHelp').hidden=name!=='stage';
  for(const n of editorPages)$(n+'Page').hidden=n!==name;
  document.querySelectorAll('[data-page]').forEach(b=>{
   const active=b.dataset.page===name;
@@ -2246,7 +2248,7 @@ function wirePreviewSize(){
   panel.classList.toggle('previewExpanded',on);
   button.setAttribute('aria-pressed',String(on));
   button.innerHTML=icon(on?'shrinkPreview':'expandPreview');
-  button.title=on?'返回排镜工作台（Esc）':'放大画面，保留时间线';
+  button.title=shortcutTitle(button.id,on?'还原预览 · Esc':'放大画面，保留时间线');
   button.setAttribute('aria-label',on?'还原预览':'放大预览');
  }
  async function restore(){
@@ -2270,13 +2272,14 @@ function wirePreviewSize(){
   }
  });
  document.addEventListener('keydown',event=>{
-  if(event.key==='Escape' && panel.classList.contains('previewExpanded') && !$('dialog').open){
+  if(!event.isComposing && !event.defaultPrevented && event.key==='Escape' && panel.classList.contains('previewExpanded') && !$('dialog').open){
    event.preventDefault();restore();
   }
  });
 }
 function wire(){
- setIcons();enableToolHints();
+ setIcons();describeShortcuts();enableToolHints();
+ $('shortcutHelp').onclick=()=>{if(!busy)dialog('排镜快捷键',shortcutList({singleShot:singleShotEditor,partial:partialDesk?.visible}));};
  const workButton=$('workTasks');
  workButton.hidden=!inEpisode;
  workButton.onclick=()=>{if(!busy)void savedTasks();};
@@ -2430,8 +2433,9 @@ function wire(){
  const mute=$('mute');
  function paintAudioToggle(){
   mute.innerHTML=icon(muted?'speakerOff':'speakerOn');
-  mute.title=muted?'开启声音':'静音';
-  mute.setAttribute('aria-label',mute.title);mute.setAttribute('aria-pressed',String(muted));
+  const label=muted?'开启声音':'静音';
+  mute.title=shortcutTitle(mute.id,label);
+  mute.setAttribute('aria-label',label);mute.setAttribute('aria-pressed',String(muted));
  }
  mute.onclick=()=>{muted=!muted;player.mute(muted);paintAudioToggle();};paintAudioToggle();
  $('dismiss').onclick=closeDialog;$('dialog').addEventListener('cancel',e=>{if(busy)e.preventDefault();});
@@ -2439,7 +2443,7 @@ function wire(){
  $('loopShot').onclick=()=>{
   loopSelectedShot=!loopSelectedShot;
   $('loopShot').setAttribute('aria-pressed',String(loopSelectedShot));
-  $('play').title=(loopSelectedShot?'循环选中镜头':'顺序播放')+' / 暂停（空格）';
+  $('play').title=shortcutTitle('play',(loopSelectedShot?'循环选中镜头':'顺序播放')+' / 暂停');
   if(playing&&(playingLoop||singleStop===null))startPlayback();
  };
  $('previous').onclick=()=>choose(0);$('next').onclick=()=>choose(p.shots.length-1);$('seek').oninput=e=>{pause();setMode('navigate');locate(+e.target.value);};
@@ -2692,14 +2696,40 @@ function wire(){
    arr[0]=g.base[0]+Math.cos(angle)*dx+Math.sin(angle)*dz;arr[1]=g.base[1]-Math.sin(angle)*dx+Math.cos(angle)*dz;draw();
  }
  canvas.addEventListener('pointermove',move);window.addEventListener('pointerup',e=>{if(!gesture)return;if(gesture.mode==='actor')move(e);gesture=null;modified();redraw();});
- document.addEventListener('keydown',e=>{if(e.defaultPrevented||busy||document.querySelector('dialog[open]')||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
-  if(partialDesk?.keydown(e))return;
-  if(e.code==='Space'&&e.target.closest('button,summary,[role=button]'))return;
-  if(e.key==='Escape'&&mode!=='navigate'){setMode('navigate');inspector();return;}
-  if(page==='stage'&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='d'){e.preventDefault();copyClip();return;}
-  if(page==='stage'&&e.altKey&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();moveClip(idx,idx+(e.key==='ArrowLeft'?-1:1));return;}
-  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();restore(e.shiftKey?future:history,e.shiftKey?history:future);}
-  if(page==='stage'&&['Comma','Period'].includes(e.code)){e.preventDefault();pause();locate(before(idx)+frame+(e.code==='Comma'?-1:1));}if(page==='stage'&&e.code==='Space'){e.preventDefault();play();}if(page==='stage'&&e.key==='ArrowRight')choose(idx+1);if(page==='stage'&&e.key==='ArrowLeft')choose(idx-1);
+ const frameSteps={backFrame:-1,nextFrame:1};
+ let pointerControl=null;
+ // Chrome 在按空格时会切回键盘焦点样式。单独记住刚被鼠标点过的按钮，
+ // 鼠标选完工具仍可用空格看片，Tab 聚焦的按钮则可以用空格激活。
+ document.addEventListener('pointerdown',event=>{pointerControl=event.target.closest?.('button,summary,[role="button"]')||null;},true);
+ document.addEventListener('focusin',event=>{if(!pointerControl?.contains(event.target))pointerControl=null;});
+ document.addEventListener('keydown',event=>{
+  if(event.key==='Tab')pointerControl=null;
+  if(event.defaultPrevented||$('dialog').open)return;
+  const action=shortcutAction(event,pointerControl);
+  if(!action)return;
+  if(page!=='stage'&&!['undo','redo'].includes(action))return;
+  if(partialDesk?.visible){
+   if(action==='shortcutHelp'&&!busy){event.preventDefault();if(!event.repeat)$('shortcutHelp').click();}
+   else partialDesk.keydown(action,event);
+   return;
+  }
+  if(busy||page==='stage'&&awaitingRehearsal()&&!['undo','redo','shortcutHelp'].includes(action))return;
+  if(singleShotEditor&&['dupClip','dropClip','leftClip','rightClip'].includes(action))return;
+  if(action==='exit'){
+   if(mode==='navigate')return;
+   event.preventDefault();setMode('navigate');inspector();return;
+  }
+  const navigation=['backShot','nextShot'].includes(action),step=frameSteps[action];
+  // 防止浏览器接管 Ctrl/⌘+D 或 Option/Alt+方向键。删除沿用原来的确认弹窗。
+  event.preventDefault();
+  if(event.repeat&&!navigation&&!step)return;
+  if(step){pause();locate(before(idx)+frame+step);return;}
+  if(navigation){
+   const index=idx+(action==='backShot'?-1:1);
+   if(index>=0&&index<p.shots.length)choose(index);
+   return;
+  }
+  $(action).click();
  });
 }
 function upgradeLook(data,baselineOrigin='本次调整前'){
