@@ -11,13 +11,44 @@ function bounds(id){
  return [['attack','release'].includes(cue)?1:0,14400];
 }
 
-function enableWheelNudge(range){
- let pending=0,lastTime=0;
- range.title ||= '滚轮向上增加，向下减少；方向键微调';
- range.onwheel=event=>{
-  if(range.disabled||event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||
-     event.shiftKey||!event.deltaY||Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
-  // 事件只挂在滑杆上。鼠标离开后，面板和时间线分别使用各自原有的滚动方式。
+let committingWheel=null,refreshTimer,removeLeave;
+export function refreshAfterWheel(render){
+ clearTimeout(refreshTimer);
+ removeLeave?.();removeLeave=null;
+ if(!committingWheel){render();return;}
+ // Chrome 会把连续滚轮交给同一个控件。在指针下面拆掉它，后几格可能落到面板上。
+ // 数据和预览照常逐格更新，只将依赖该数值的其余属性延后到停手时统一刷新。
+ const range=committingWheel;
+ function finish(){
+  removeLeave?.();removeLeave=null;
+  if(!range.isConnected)return;
+  const focused=document.activeElement===range,host=range.closest('#inspector');
+  const top=range.getBoundingClientRect().top;
+  render();
+  const next=document.getElementById(range.id);
+  if(host&&next)host.scrollTop+=next.getBoundingClientRect().top-top;
+  if(focused)next?.focus({preventScroll:true});
+ }
+ refreshTimer=setTimeout(()=>{
+  if(!range.isConnected)return;
+  if(!range.matches(':hover')){finish();return;}
+  // 用户会停一下看画面再接着滚。指针还在手柄上时保留该控件，移开再重建依赖项。
+  range.addEventListener('pointerleave',finish,{once:true});
+  removeLeave=()=>range.removeEventListener('pointerleave',finish);
+ },220);
+}
+
+const wheelPanels=new WeakSet();
+function enableWheelNudge(host){
+ if(wheelPanels.has(host))return;
+ wheelPanels.add(host);
+ let owner=null,pending=0,lastTime=0;
+ // 在长期保留的面板上注册非被动监听，Chrome 在重绘后仍能及时阻止滚轮滚走面板。
+ host.addEventListener('wheel',event=>{
+  const range=event.target;
+  if(!range.matches?.('input[type=range]')||range.disabled||event.defaultPrevented||event.ctrlKey||
+     event.metaKey||event.altKey||event.shiftKey||!event.deltaY||Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
+  if(owner!==range){owner=range;pending=0;}
   event.preventDefault();
   const direction=Math.sign(event.deltaY);
   if(event.timeStamp-lastTime>220||Math.sign(pending)!==direction)pending=0;
@@ -29,10 +60,13 @@ function enableWheelNudge(range){
   const previous=range.value;
   if(direction<0)range.stepUp();else range.stepDown();
   if(range.value===previous)return;
-  range.dispatchEvent(new Event('input',{bubbles:true}));
-  range.dispatchEvent(new Event('change',{bubbles:true}));
- };
- range.onpointerleave=()=>{pending=0;};
+  committingWheel=range;
+  try{
+   range.dispatchEvent(new Event('input',{bubbles:true}));
+   range.dispatchEvent(new Event('change',{bubbles:true}));
+  }finally{committingWheel=null;}
+ },{passive:false});
+ host.addEventListener('pointerout',event=>{if(event.target===owner){owner=null;pending=0;}});
 }
 
 export function upgradeNumericControls(host){
@@ -76,5 +110,6 @@ export function upgradeNumericControls(host){
   }
   refresh();
  }
- for(const range of host.querySelectorAll('input[type=range]'))enableWheelNudge(range);
+ for(const range of host.querySelectorAll('input[type=range]'))range.title ||= '滚轮向上增加，向下减少；方向键微调';
+ enableWheelNudge(host);
 }

@@ -410,6 +410,13 @@ async function run(){
   const beforeRoll=await evaluate(rollKeys);
   const railPositions="['boardScroller','cutScroller'].map(id=>document.getElementById(id).scrollLeft)";
   const priorRails=await evaluate(railPositions);
+  // 等一张真正解码完成的缩略图，随后检查连续调机位期间，时间线有没有丢掉已显示的画面。
+  await until("[...document.querySelectorAll('#rail .clip img')].some(img=>img.complete&&img.naturalWidth>0)",'可见镜头已有缩略图');
+  await evaluate(`window.filmstripProbe={
+    images:[...document.querySelectorAll('#rail .clip img')].filter(img=>img.naturalWidth),
+    ruler:document.querySelector('#editRuler').firstChild,
+    voice:document.querySelector('#voiceTrack').firstChild
+  }`);
   // 模拟高精度触控板的细小增量；同一格内的小动作不应逐事件提交。
   const wheelBurst=values=>evaluate(`(()=>{for(const deltaY of ${JSON.stringify(values)}){
     document.getElementById('rollKeyRange').dispatchEvent(new WheelEvent('wheel',{deltaY,bubbles:true,cancelable:true}));
@@ -425,6 +432,41 @@ async function run(){
   await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:120,...rollPoint});
   await until(rollKeys+'[1]==='+String(beforeRoll[1]),'反向滚轮回原值');
   assert.deepEqual(await evaluate(rollKeys),beforeRoll);
+  assert(await evaluate("filmstripProbe.images.every(img=>img.isConnected&&img.naturalWidth>0)"),'连续微调要保留每张已有的镜头画面');
+  assert(await evaluate("filmstripProbe.ruler.isConnected&&filmstripProbe.voice.isConnected"),'只调机位时保留标尺和音轨');
+  const savedView=await evaluate("document.querySelector('[data-sequence-view][aria-pressed=true]').dataset.sequenceView");
+  for(const view of ['timeline','board']){
+    await click('[data-sequence-view="'+view+'"]');
+    await until("document.querySelector('#rail .clip.active img')?.naturalWidth>0",'选中镜头缩略图已就绪');
+    const point=await evaluate(`(async()=>{
+      const slider=document.getElementById('rollKeyRange');slider.scrollIntoView({block:'center'});
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const img=document.querySelector('#rail .clip.active img'),nodes=[...document.querySelectorAll('#rail .clip img')].filter(n=>n.naturalWidth);
+      const probe=window.wheelFilm={img,source:img.src,frames:0,blanks:0,running:true};
+      function sample(){if(!probe.running)return;probe.frames++;
+        if(nodes.some(n=>!n.isConnected||!n.naturalWidth))probe.blanks++;
+        requestAnimationFrame(sample);
+      }sample();
+      const box=slider.getBoundingClientRect();return {x:box.left+box.width/2,y:box.top+box.height/2};
+    })()`);
+    await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+    for(const direction of [-1,1]){
+      for(let j=0;j<8;j++){
+        await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:direction*120,...point});
+      }
+      if(direction<0){
+        await until(rollKeys+'[1]==='+String(beforeRoll[1]+8),'连续八格调节生效');
+        await until("wheelFilm.img.complete&&wheelFilm.img.src!==wheelFilm.source",'停手后换成新构图');
+      }else{
+        await until(rollKeys+'[1]==='+String(beforeRoll[1]),'连续反向调节回原值');
+        await until("wheelFilm.img.complete&&wheelFilm.img.src===wheelFilm.source",'反向调节后缩略图恢复原构图');
+      }
+    }
+    const audit=await evaluate("wheelFilm.running=false;({frames:wheelFilm.frames,blanks:wheelFilm.blanks})");
+    assert(audit.frames>1&&audit.blanks===0,JSON.stringify({view,audit}));
+    console.log('连续滚轮缩略图检查',view,audit);
+  }
+  await click('[data-sequence-view="'+savedView+'"]');
   await adjustSlider('rollKeyRange','ArrowRight');
   assert.deepEqual(await evaluate(rollKeys),[beforeRoll[0],beforeRoll[1]+1]);
   await click('#rollZero');assert.equal((await evaluate(rollKeys))[1],0);

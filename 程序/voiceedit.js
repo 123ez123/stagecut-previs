@@ -35,7 +35,14 @@ export function clearVoiceSelection(){
  if(panel)panel.hidden=true;
  document.querySelector('#voiceTrack .mixClip.selected')?.classList.remove('selected');
 }
-export function ensembleTrack(host,project,{edit,decode,preview,stop,seek,frame,scale,snap,status,onSelect}){
+let lastTrackLayout=null;
+export function ensembleTrack(host,project,{reuse=false,edit,decode,preview,stop,seek,frame,scale,snap,status,onSelect}){
+ // 机位、站位等参数经常连续提交。仅在对白、剪点、轨道或缩放变化时重画波形和标尺。
+ const signature=JSON.stringify([scale,project.dialogueTracks,project.shots.map(s=>[s.id,s.name,s.frames,s.dialogue])]);
+ const lines=project.shots.flatMap(s=>s.dialogue||[]);
+ if(reuse&&lastProject===project&&lastTrackLayout?.signature===signature&&
+    lastTrackLayout.lines.length===lines.length&&lines.every((line,i)=>line===lastTrackLayout.lines[i]))return;
+ lastTrackLayout={signature,lines};
  const scrollTop=host.scrollTop;waveObserver?.disconnect();host.replaceChildren();
  const scroller=document.getElementById('cutScroller'),controls=document.getElementById('voiceEditPanel'),ruler=document.getElementById('editRuler');
  const total=project.shots.reduce((n,s)=>n+s.frames,0),entries=dialogueEvents(project),tracks=[...new Set([...(project.dialogueTracks||[]),...entries.map(e=>e.track)])];
