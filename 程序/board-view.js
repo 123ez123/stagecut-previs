@@ -1,3 +1,4 @@
+import {enterSurface} from './interface-motion.js';
 // 两种视图共用同一组镜头节点。切换只改变排版，不调用选镜，也不重建对白或移动播放头。
 export function activeClipScroller() {
  const board = document.getElementById('boardScroller');
@@ -31,7 +32,7 @@ function bindHorizontalBrowse(viewport,onBrowse) {
   event.preventDefault();pan(offsets[event.key]);
  });
 }
-export function initBoardView({reveal, scheduleThumbs, onBrowse, onFollow, timeX}) {
+export function initBoardView({reveal, scheduleThumbs, onBrowse, onFollow, timeX, playheadX}) {
  const switcher = document.getElementById('sequenceViews');
  const board = document.getElementById('boardScroller');
  const rail = document.getElementById('rail');
@@ -57,7 +58,6 @@ export function initBoardView({reveal, scheduleThumbs, onBrowse, onFollow, timeX
  }
  const range = document.getElementById('boardRange');
  const back = document.getElementById('returnToShot');
- const needle = document.getElementById('sequenceNeedle');
  let scheduled = false;
  function updateView() {
   scheduled = false;
@@ -81,7 +81,7 @@ export function initBoardView({reveal, scheduleThumbs, onBrowse, onFollow, timeX
    const i=Number(selected?.dataset.i);
    back.hidden=!selected || (i>=first && i<after);
   } else {
-   const pos=needle.offsetLeft-audio.scrollLeft;
+   const pos=playheadX()-audio.scrollLeft;
    back.hidden=pos>=0 && pos<=audio.clientWidth;
   }
  }
@@ -89,7 +89,7 @@ export function initBoardView({reveal, scheduleThumbs, onBrowse, onFollow, timeX
   if (!scheduled) {scheduled=true;requestAnimationFrame(updateView);}
  }
  function revealTime() {
-  const pos=needle.offsetLeft;
+  const pos=playheadX();
   if(pos<audio.scrollLeft+64 || pos>=audio.scrollLeft+audio.clientWidth)
    audio.scrollLeft=Math.max(0,pos-audio.clientWidth*.35);
  }
@@ -126,7 +126,9 @@ export function initBoardView({reveal, scheduleThumbs, onBrowse, onFollow, timeX
  switcher.addEventListener('click', event => {
   const button = event.target.closest('[data-sequence-view]');
   if (!button) return;
+  if(button.getAttribute('aria-pressed')==='true')return;
   show(button.dataset.sequenceView);
+  enterSurface(activeClipScroller());
   try { localStorage.setItem(viewKey, button.dataset.sequenceView); } catch {}
  });
  board.addEventListener('scroll', scheduleThumbs, {passive:true});

@@ -1,20 +1,34 @@
+import {setText} from './interface-motion.js';
+
+const progressViews=new WeakMap();
 // 进度只使用后台回执或本机刚完成的工作量。无法计算总量时，原生进度条显示等待状态。
 export function setProgress(bar,completed,total,unit=''){
  const measured=Number.isFinite(total)&&total>0&&Number.isFinite(completed)&&completed>=0&&completed<=total;
- if(measured){
-  bar.max=total;bar.value=completed;
-  const count=completed+' / '+total+(unit?' '+unit:'');
-  bar.setAttribute('aria-valuetext',count);
-  return count;
+ const count=measured?completed+' / '+total+(unit?' '+unit:''):'';
+ let view=progressViews.get(bar);
+ if(!view){
+  view=document.createElement('div');view.className='uiProgress';
+  bar.before(view);view.append(bar);progressViews.set(bar,view);
  }
- bar.removeAttribute('value');bar.removeAttribute('aria-valuetext');
- return '';
+ view.hidden=bar.hidden;
+ const mode=String(measured);
+ if(view.dataset.measuring!==mode)view.dataset.measuring=mode;
+ if(measured){
+  if(!bar.hasAttribute('max')||bar.max!==total)bar.max=total;
+  if(!bar.hasAttribute('value')||bar.value!==completed)bar.value=completed;
+  if(bar.getAttribute('aria-valuetext')!==count)bar.setAttribute('aria-valuetext',count);
+  const fraction=String(completed/total);
+  if(view.style.getPropertyValue('--ui-progress')!==fraction)view.style.setProperty('--ui-progress',fraction);
+ }else if(bar.hasAttribute('value')){
+  bar.removeAttribute('value');bar.removeAttribute('aria-valuetext');
+ }
+ return count;
 }
 export function taskDuration(seconds){
  const t=Math.max(0,Math.floor(seconds));
  return t<60?t+' 秒':Math.floor(t/60)+' 分 '+String(t%60).padStart(2,'0')+' 秒';
 }
-const show=(node,value)=>{if(node.textContent!==value)node.textContent=value;node.hidden=!value;};
+const show=(node,value)=>{setText(node,value);if(node.hidden===Boolean(value))node.hidden=!value;};
 
 export function renderTaskTiming(host,data,caption='耗时明细'){
  const rows=(data?.rows||[]).filter(row=>typeof row.label==='string'&&Number.isFinite(row.seconds)&&row.seconds>=0);

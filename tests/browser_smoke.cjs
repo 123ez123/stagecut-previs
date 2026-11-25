@@ -159,6 +159,8 @@ async function run(){
   const executable=findChrome();
   temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
   const origin=await startService();
+  if(process.argv.includes('--interface-state-flow'))
+    return require('./interface_state_flow.cjs')({origin,browser:await startBrowser(executable),temporary,errors});
   if(process.argv.includes('--single-shot-flow'))
     return require('./single_shot_browser_flow.cjs')({origin,program,browser:await startBrowser(executable),errors});
   if(process.argv.includes('--scene-props-flow'))

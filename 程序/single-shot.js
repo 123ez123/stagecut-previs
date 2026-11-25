@@ -1,3 +1,4 @@
+import {enterSurface,setText} from './interface-motion.js';
 import sheet from './single-shot.css';
 import {setProgress,taskDuration} from './task-progress.js';
 import {handleFlowShortcut} from './script-workflow.js';
@@ -61,22 +62,22 @@ export function createSingleShot({host,generate,onReady}){
   mic.title=recording?'结束语音并生成':voiceAvailable?'语音输入，说完自动开始':unavailable;
  }
  function message(text){
-  errorBox.textContent=text;errorBox.hidden=!text;
+  const reveal=errorBox.hidden&&text;setText(errorBox,text);errorBox.hidden=!text;if(reveal)enterSurface(errorBox);
  }
  function report(update={}){
   const {text,completed,total,unit,detail:note,startedAt}=update;
   if(Number.isFinite(startedAt))began=Math.min(began,startedAt*1000);
   if(text&&text!==phase.textContent)phase.textContent=text;
   const count=setProgress(progress,completed,total,unit);
-  percent.textContent=count?Math.floor(completed/total*100)+'%':'';
-  detail.textContent=note||'';detail.hidden=!note;
+  setText(percent,count?Math.floor(completed/total*100)+'%':'');
+  setText(detail,note||'');if(detail.hidden===Boolean(note))detail.hidden=!note;
  }
  async function submit(resuming=false){
   if(disposed||pending||recognition)return;
   const text=brief.value.trim();
   if(!text){brief.setCustomValidity('请先描述想拍的镜头。');brief.reportValidity();brief.focus();return;}
   const thisRun=++version;pending=true;
-  controls();message('');micNote.textContent='';work.hidden=false;
+  controls();message('');micNote.textContent='';if(work.hidden){work.hidden=false;enterSurface(work);}
   const alreadyGenerated=generated?.text===text;
   robot.dataset.working=String(!alreadyGenerated);
   controller=new AbortController();

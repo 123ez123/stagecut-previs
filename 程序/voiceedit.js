@@ -1,3 +1,4 @@
+import {enterSurface} from './interface-motion.js';
 import {span,volume,sourceFrames,dialogueEvents,moveDialogue,setDialoguePinned} from './audio-timeline.js';
 export {span,volume};
 const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
@@ -35,23 +36,47 @@ export function clearVoiceSelection(){
  if(panel)panel.hidden=true;
  document.querySelector('#voiceTrack .mixClip.selected')?.classList.remove('selected');
 }
-let lastTrackLayout=null;
+let lastTrackLayout=null,lastRuler=null;
+function renderRuler(ruler,total,scale,seek){
+ const step=[1,6,12,24,48,120,240,600,1440,2880,7200].find(n=>n*scale>=58&&total/n<2000)||Math.ceil(total/1200);
+ if(lastRuler?.step===step&&lastRuler.total===total&&lastRuler.scale===scale)return;
+ lastRuler={step,total,scale};
+ const count=Math.ceil(total/step);
+ for(let i=0;i<count;i++){
+  const f=i*step,text=Math.floor(f/1440)+':'+String(Math.floor(f/24)%60).padStart(2,'0')+(step<24?'.'+String(f%24).padStart(2,'0'):'');
+  const tick=ruler.children[i]||ruler.appendChild(el('span'));
+  if(tick.textContent!==text)tick.textContent=text;
+  tick.style.left=f*scale+'px';
+ }
+ while(ruler.children.length>count)ruler.lastChild.remove();
+ ruler.onclick=ev=>seek(clamp(Math.round((ev.clientX-ruler.getBoundingClientRect().left)/scale),0,total-1));
+}
+const sameRow=(a,b)=>a?.length===b.length&&b.every((v,i)=>v===a[i]);
+
 export function ensembleTrack(host,project,{reuse=false,edit,decode,preview,stop,seek,frame,scale,snap,status,onSelect}){
- // 机位、站位等参数经常连续提交。仅在对白、剪点、轨道或缩放变化时重画波形和标尺。
- const signature=JSON.stringify([scale,project.dialogueTracks,project.shots.map(s=>[s.id,s.name,s.frames,s.dialogue])]);
- const lines=project.shots.flatMap(s=>s.dialogue||[]);
- if(reuse&&lastProject===project&&lastTrackLayout?.signature===signature&&
-    lastTrackLayout.lines.length===lines.length&&lines.every((line,i)=>line===lastTrackLayout.lines[i]))return;
- lastTrackLayout={signature,lines};
- const scrollTop=host.scrollTop;waveObserver?.disconnect();host.replaceChildren();
  const scroller=document.getElementById('cutScroller'),controls=document.getElementById('voiceEditPanel'),ruler=document.getElementById('editRuler');
- const total=project.shots.reduce((n,s)=>n+s.frames,0),entries=dialogueEvents(project),tracks=[...new Set([...(project.dialogueTracks||[]),...entries.map(e=>e.track)])];
+ const entries=dialogueEvents(project);
+ const cuts=[0];for(const s of project.shots)cuts.push(cuts.at(-1)+s.frames);
+ const total=cuts.at(-1),tracks=[...new Set([...(project.dialogueTracks||[]),...entries.map(e=>e.track)])];
+ renderRuler(ruler,total,scale,seek);
+ // 比对会影响这条轨的资料，录音只比较引用值。连续改机位时不再序列化录音或重挂波形。
+ const rows=entries.map(({line,shot,key,start,end,head,tail,track})=>[
+  line,shot.id,shot.name,key,start,end,head,tail,track,line.text,line.speaker,line.clip,line.samples,line.muted,line.gainDb,line.timelineFrame,line.audioPin
+ ]);
+ const layout=lastTrackLayout;
+ if(reuse&&lastProject===project&&layout&&sameRow(layout.tracks,tracks)&&sameRow(layout.cuts,cuts)&&
+    rows.length===layout.rows.length&&rows.every((row,i)=>sameRow(layout.rows[i],row))){
+  if(layout.scale!==scale){layout.scale=scale;layout.reposition.forEach(update=>update());}
+  return;
+ }
+ const currentLayout={rows,tracks,cuts,scale,reposition:[]};
+ lastTrackLayout=currentLayout;
+ const scrollTop=host.scrollTop;waveObserver?.disconnect();host.replaceChildren();
  // 只解码视窗附近的波形。百镜工程在初次进入时仍可立即拖动时间线。
  const pendingWave=new WeakMap();
  waveObserver=new IntersectionObserver(records=>{
   for(const r of records){if(!r.isIntersecting)continue;const task=pendingWave.get(r.target);waveObserver.unobserve(r.target);if(task)task();}
  },{root:scroller,rootMargin:'96px'});
- const cuts=[0];for(const s of project.shots)cuts.push(cuts.at(-1)+s.frames);
  if(lastProject!==project){selection=expandedTiming=null;lastProject=project;}
  const commit=fn=>edit(fn,{visual:false,retime:false});
  function editor(){
@@ -102,10 +127,6 @@ export function ensembleTrack(host,project,{reuse=false,edit,decode,preview,stop
 
 
  }
- const tickStep=[1,6,12,24,48,120,240,600,1440,2880,7200].find(n=>n*scale>=58 && total/n<2000)||Math.ceil(total/1200);
- ruler.replaceChildren();
- for(let f=0;f<total;f+=tickStep){const t=el('span',Math.floor(f/24/60)+':'+String(Math.floor(f/24)%60).padStart(2,'0')+(tickStep<24?'.'+String(f%24).padStart(2,'0'):''));t.style.left=f*scale+'px';ruler.append(t);}
- ruler.onclick=ev=>seek(clamp(Math.round((ev.clientX-ruler.getBoundingClientRect().left)/scale),0,total-1));
  const lanes=new Map();
  function rowFor(track,sub){
   const row=el('div',undefined,'mixRow'),label=el('span',track+(sub?' '+(sub+1):''),'mixLabel'),lane=el('div',undefined,'mixLane');
@@ -118,16 +139,22 @@ export function ensembleTrack(host,project,{reuse=false,edit,decode,preview,stop
   row.end=e.end;
   const {line}=e,clip=el('button',undefined,'mixClip'+(line.muted?' muted':'')+(e.line===selection?' selected':'')),wave=el('canvas'),name=el('span',(line.clip?'':'待配 · ')+line.text,'mixText');
   const head=el('i',undefined,'mixHandle head'),tail=el('i',undefined,'mixHandle tail');head.title='拖动剪句首';tail.title='拖动剪句尾';
-  clip.dataset.audio=e.key;clip.dataset.line=e.key.split('.')[1];clip.style.left=e.start*scale+'px';clip.style.width=Math.max(2,Math.min(e.frames,total-e.start)*scale)+'px';
+  clip.dataset.audio=e.key;clip.dataset.line=e.key.split('.')[1];
+  function reposition(){
+   clip.style.left=e.start*currentLayout.scale+'px';
+   clip.style.width=Math.max(2,Math.min(e.frames,total-e.start)*currentLayout.scale)+'px';
+  }
+  reposition();currentLayout.reposition.push(reposition);
   clip.setAttribute('aria-label',line.speaker+' · '+line.text);clip.title=line.speaker+' · '+line.text+'（拖中间移动，拖两端裁剪）';
   wave.width=Math.max(24,Math.min(640,Math.ceil(e.frames*scale)));wave.height=24;
   clip.append(wave,name);if(line.clip)clip.append(head,tail);row.lane.append(clip);
   pendingWave.set(clip,()=>drawWave(wave,line,decode).catch(()=>{clip.title+='（波形暂不可用）';}));waveObserver.observe(clip);
-  function select(){selection=e.line;for(const n of host.querySelectorAll('.selected'))n.classList.remove('selected');clip.classList.add('selected');editor();onSelect?.();}
+  function select(){selection=e.line;for(const n of host.querySelectorAll('.selected'))n.classList.remove('selected');clip.classList.add('selected');const revealed=controls.hidden;editor();if(revealed)enterSurface(controls);onSelect?.();}
   clip.onclick=select;
   clip.onpointerdown=down=>{
    if(down.button!==0)return;
    down.preventDefault();stop();
+   const scale=currentLayout.scale;
    const firstX=down.clientX,firstY=down.clientY,originScroll=scroller.scrollLeft,kind=down.target===head?'head':down.target===tail?'tail':'move';
    const full=sourceFrames(line);let state,drag=false,timer,ev=down;
    clip.setPointerCapture(down.pointerId);
@@ -154,7 +181,7 @@ export function ensembleTrack(host,project,{reuse=false,edit,decode,preview,stop
    const finish=cancel=>{
     clearInterval(timer);clip.onpointermove=clip.onpointercancel=clip.onpointerup=null;
     clip.style.transform='';clip.classList.remove('dragging');delete clip.dataset.position;
-    clip.style.left=e.start*scale+'px';clip.style.width=Math.max(2,e.frames*scale)+'px';
+    reposition();
     if(cancel)return;
     if(!drag){select();return;}
     selection=e.line;onSelect?.();commit(()=>{

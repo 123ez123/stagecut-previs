@@ -1,3 +1,4 @@
+import {enterSurface,setText} from './interface-motion.js';
 import {Stage} from './stage.js';
 import {settingsButton} from './settings-panel.js';
 import libraryCSS from './library.css';
@@ -84,15 +85,27 @@ export async function openLibrary(api,openSettings){
    if(!menu.contains(e.target))menu.open=false;
  });
  function saving(active){if(active)dlg.dataset.saving='1';else delete dlg.dataset.saving;dismiss.disabled=active;}
- let selected=projectId,trash=params.get('trash')==='1',query=params.get('q')||'',filter=colors.includes(params.get('color'))?params.get('color'):'',list=localStorage.getItem('stagecut-library-view')==='list',items=[],legacy=[];
+ let loadState='loading',selected=projectId,trash=params.get('trash')==='1',query=params.get('q')||'',filter=colors.includes(params.get('color'))?params.get('color'):'',list=localStorage.getItem('stagecut-library-view')==='list',items=[],legacy=[];
  const notice=element('p','','libNotice');notice.setAttribute('role','status');
  const report=e=>{notice.textContent=e.message||String(e);};
  function modal(title,build){
   document.getElementById('dlgTitle').textContent=title;body.replaceChildren();build(body);if(!dlg.open)dlg.showModal();
  }
- async function refresh(){const data=await api('library');items=data.projects;legacy=data.legacy;render();}
+ async function refresh(){
+  try{
+   const data=await api('library');items=data.projects;legacy=data.legacy;loadState='ready';notice.textContent='';render();
+  }catch(error){loadState='error';report(error);render();}
+ }
  async function mutate(op,m,extra={}){
-  const result=await api('library',{op,project:m?.id,version:m?.version,...extra});await refresh();return result;
+  try{
+   const result=await api('library',{op,project:m?.id,version:m?.version,...extra});
+   // 写入结果就是新的项目记录。无需再发一遍读请求，也不会把读取失败误报为创建失败。
+   items=[result,...items.filter(item=>item.id!==result.id)].sort((a,b)=>b.updated-a.updated);
+   render();return result;
+  }catch(error){
+   if(error.httpStatus===409)await refresh();
+   throw error;
+  }
  }
  function reflectFilter(){
   const url=new URL(location.href);
@@ -128,7 +141,7 @@ export async function openLibrary(api,openSettings){
  }
  function enter(id){
   if(selected!==id)history.pushState(null,'',id?'/?project='+id:'/');
-  selected=id;trash=false;query=filter='';notice.textContent='';render();document.getElementById('libraryHeading')?.focus();
+  selected=id;trash=false;query=filter='';notice.textContent='';render();enterSurface(home.querySelector('.libBar'));document.getElementById('libraryHeading')?.focus();
  }
  window.addEventListener('popstate',()=>{const state=new URLSearchParams(location.search);selected=state.get('project');query=state.get('q')||'';filter=state.get('color')||'';trash=state.get('trash')==='1';render();});
  function rules(m){
@@ -181,6 +194,15 @@ export async function openLibrary(api,openSettings){
   const bar=element('div',undefined,'libBar');home.append(bar);
   const heading=element('h1',m?m.name:trash?'回收站':'项目库');heading.id='libraryHeading';heading.tabIndex=-1;
   home.dataset.view=m?'folder':trash?'trash':'projects';
+  if(loadState!=='ready'){
+   bar.append(heading);
+   if(loadState==='loading')setText(notice,'正在打开项目库…');
+   else{
+    const retry=action('重新读取',()=>{loadState='loading';render();void refresh();});
+    bar.append(retry);
+   }
+   return;
+  }
   if(m){const newEpisode=()=>inputName('作品名称','',async name=>{
    // 不二次刷新列表：写入成功后的刷新失败不能被误认为“作品还没创建”。
    const result=await api('library',{op:'episode',project:m.id,version:m.version,name});
@@ -250,7 +272,7 @@ export async function openLibrary(api,openSettings){
     try{const data=await api('library',{op:'legacy',name});const project=await mutate('create',null,{name:data.title.split(' · ')[0]||data.title});await importData(project,data);dlg.close();}catch(e){report(e);}
    }));
   })));
-  home.append(grid,empty);if(items.some(m=>m.color))bar.append(palette(filter,c=>{filter=c;reflectFilter();draw();for(const [i,b] of Array.from(bar.querySelectorAll('.libPalette button')).entries())b.setAttribute('aria-pressed',String(colors[i]===c));}));draw();
+  home.append(grid,empty);if(items.some(m=>m.color))bar.append(palette(filter,c=>{filter=filter===c?'':c;reflectFilter();draw();for(const [i,b] of Array.from(bar.querySelectorAll('.libPalette button')).entries())b.setAttribute('aria-pressed',String(colors[i]===filter));}));draw();
  }
- await refresh();document.body.dataset.ready='true';
+ render();await refresh();document.body.dataset.ready='true';
 }

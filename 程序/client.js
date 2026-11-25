@@ -23,6 +23,8 @@ import workspaceLayoutCSS from './workspace-layout.css';
 import boardCSS from './board-view.css';
 import inspectorCSS from './context-inspector.css';
 import surfaceCSS from './editor-surface.css';
+import motionCSS from './interface-motion.css';
+import {enterSurface,reducedMotion,setText} from './interface-motion.js';
 import scriptReviewCSS from './script-review.css';
 import settingsCSS from './settings-panel.css';
 import partialCSS from './partial-stage.css';
@@ -34,7 +36,7 @@ import {enableToolHints} from './ui-icons.js';
 import {describeShortcuts,shortcutAction,shortcutList,shortcutTitle} from './shortcuts.js';
 // 样式随应用一起加载，已启动的本机服务也能在刷新后使用新版。
 const interfaceStyle=document.createElement('style');
-interfaceStyle.textContent=[workspaceLayoutCSS,boardCSS,inspectorCSS,surfaceCSS,scriptReviewCSS,settingsCSS,partialCSS,scenePropStyles].join('\n');
+interfaceStyle.textContent=[workspaceLayoutCSS,boardCSS,inspectorCSS,surfaceCSS,scriptReviewCSS,settingsCSS,partialCSS,scenePropStyles,motionCSS].join('\n');
 document.head.append(interfaceStyle);
 import {guardRevision,rememberRevision,restoreRevision,revisionList} from './repair-history.js';
 import {icon,setIcons} from './ui-icons.js';
@@ -62,7 +64,7 @@ import {motion,conform} from './motion.js';
 import {inspect,validate} from './qa.js';
 const $=id=>document.getElementById(id),clone=structuredClone;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const status=s=>{$('status').textContent=s;},sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const status=s=>setText($('status'),s),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 import {defaultCue,writeCue} from './posebeats.js';
 import {scanClearance} from './clearance.js';
 let p,stage,thumbStage,token,idx=0,frame=0,playing=false,tab='quick',page='stage',key=0,who,mode='navigate',busy=false,rev=0,issues=null,history=[],future=[],autoTimer,autosave=Promise.resolve(),thumbToken=0,thumbs=new WeakMap(),lastOut='',abortExport=false,gesture=null,selectedAsset=null;
@@ -242,6 +244,7 @@ let readinessRevision=0,openAISettings=null,localVoiceReady=false;
 async function refreshWorkReadiness(){
  const current=++readinessRevision,button=$('refreshReadiness'),rows=$('readinessRows');
  button.disabled=true;
+ const readiness=$('workReadiness');readiness.setAttribute('aria-busy','true');
  const browser=stage.hasWebGL?'三维：浏览器已建立 WebGL；尚未验证导出。':'三维：此浏览器无 WebGL，可查看俯视摆位，不能导出画面。';
  rows.textContent='正在读取本机配置。 '+browser;
  try{
@@ -251,12 +254,16 @@ async function refreshWorkReadiness(){
   localVoiceReady=caps.voice==='qwen-local';
   const voice=localVoiceReady?'对白：本地千问可用，默认按角色选音。':caps.voice==='configured'?'对白：已配置 MiniMax，未试音。':caps.voice==='local-possible'?'对白：检测到可能可用的本机语音，尚未验证普通话。':caps.voice==='unconfigured'?'对白：未配置配音，也未检测到可用本机语音。':'对白：无法读取配音配置，可先保留台词。';
   rows.textContent=model+' '+browser+' '+voice+' '+(caps.encoding?'本机编码工具可用，未实际导出。':'本机编码工具不完整。');
+  const hasDirector=['codex-available','compatible-configured'].includes(caps.model);
+  if(!hasDirector)readiness.open=true;
+  setText($('readinessHeading'),hasDirector?'本机工作能力':'AI 连接需要设置');
  }catch{if(current===readinessRevision)rows.textContent='暂时读不到本机配置，可刷新重查。 '+browser;}
- finally{if(current===readinessRevision)button.disabled=false;}
+ finally{if(current===readinessRevision){button.disabled=false;readiness.removeAttribute('aria-busy');}}
 }
 function showPage(name,writeHistory=true){
  if(singleShotEditor)name='stage';
  if(!editorPages.includes(name))return;
+ const changed=name!==page;
  if(name!=='stage'&&['orbit','actor'].includes(mode))setMode('navigate');
  if(writeHistory && name!==page){
   const url=new URL(location.href);
@@ -267,6 +274,7 @@ function showPage(name,writeHistory=true){
  $('cleanPreview').hidden=name!=='stage';
  $('shortcutHelp').hidden=name!=='stage';
  for(const n of editorPages)$(n+'Page').hidden=n!==name;
+ if(changed)enterSurface($(name==='stage'?'shotSettings':name+'Page'));
  document.querySelectorAll('[data-page]').forEach(b=>{
   const active=b.dataset.page===name;
   b.classList.toggle('on',active);
@@ -293,12 +301,17 @@ function draw(){
  if(partialDesk?.visible)return;
  const s=shot();const display=compareId===s.id?comparisonShot(p,s,p.cameraBaselines[s.id]):{project:p,shot:s};
  stage.at(display.project,display.shot,s.frames<=1?0:frame/(s.frames-1),page==='stage'&&!document.hidden);const total=sum();
- $('time').textContent=clock(before(idx)+frame)+' / '+clock(total);$('seek').max=total-1;$('seek').value=before(idx)+frame;$('sequenceNeedle').style.left=(64+(before(idx)+frame)*pixelsPerFrame)+'px';const card=$('rail').querySelector('.clip.active');if(card)card.style.setProperty('--playpos',(frame/Math.max(1,s.frames-1)*100)+'%');
+ const position=before(idx)+frame,seek=$('seek'),rightEdge=String(total-1);
+ setText($('time'),clock(position)+' / '+clock(total));
+ if(seek.max!==rightEdge)seek.max=rightEdge;
+ if(seek.valueAsNumber!==position)seek.value=position;
+ $('sequenceNeedle').style.transform='translateX('+(64+position*pixelsPerFrame)+'px)';
+ const card=$('rail').querySelector('.clip.active');if(card)card.style.setProperty('--playpos',(frame/Math.max(1,s.frames-1)*100)+'%');
  const meter=$('liveVehicleKph');
- if(meter){const speed=stage.cast[$('speedSubject').value]?.p.userData.speedKph;meter.textContent=Number.isFinite(speed)?speed.toFixed(1):'—';}
+ if(meter){const speed=stage.cast[$('speedSubject').value]?.p.userData.speedKph;setText(meter,Number.isFinite(speed)?speed.toFixed(1):'—');}
  if(mapOn)drawMap?.();
  const pov=s.viewRig?.eyes&&p.roles.find(r=>r.id===s.viewRig.actor);
- $('shotCode').textContent=s.id;$('shotTitle').textContent=s.name;$('shotMeta').textContent=set().name+'  ·  '+(pov?'主观 · '+pov.name:s.lens)+'  ·  '+s.move;
+ setText($('shotCode'),s.id);setText($('shotTitle'),s.name);setText($('shotMeta'),set().name+'  ·  '+(pov?'主观 · '+pov.name:s.lens)+'  ·  '+s.move);
 }
 function pause(){if(playing)scheduleThumbs();playing=playingLoop=false;playSerial++;singleStop=null;player.stop();$('soundMeter').style.setProperty('--level','0%');const play=$('play');if(play)play.textContent='▶';}
 function locate(n,refresh=true){const {index:i,frame:local}=currentTimeline().at(n);const changed=i!==idx;idx=i;frame=local;if(changed){who=shot().focus;key=0;activeCard();if(!playing||!browsingDuringPlayback)revealClip();if(refresh)inspector();}draw();}
@@ -436,15 +449,20 @@ function rail(){
   let c=r.children[i*2+1];
   if(rebuild){
    c=document.createElement('div');c.className='clip';c.tabIndex=0;c.setAttribute('role','button');c.dataset.i=i;
-   c.innerHTML='<img alt=""><span class="num"></span><span class="name"></span><span class="edge" title="拖动改时长"></span>';
+   c.innerHTML='<img alt="" width="224" height="126" decoding="async"><span class="num"></span><span class="name"></span><span class="edge" title="拖动改时长"></span>';
    addPalette(c,s);
    const cached=thumbs.get(s);if(cached)c.firstChild.src=cached.url;
    c.onclick=e=>{if(!e.target.closest('.edge'))choose(i);};c.ondblclick=e=>{if(!e.target.closest('button'))choose(i,true);};c.onkeydown=e=>{if(e.key==='Enter'&&e.target===c){e.preventDefault();choose(i,true);};};
    const edge=c.querySelector('.edge');edge.onpointerdown=e=>{
     e.preventDefault();e.stopPropagation();pause();const x=e.clientX,f=s.frames;let newF=f;
-    const move=e=>{newF=Math.max(6,Math.min(14400,f+Math.round((e.clientX-x)/pixelsPerFrame)));c.style.width=(newF*pixelsPerFrame)+'px';c.querySelector('.num').textContent=s.id+' · '+newF+'f';};
-    const up=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);if(newF!==f)edit(()=>{s.frames=newF;frame=Math.min(frame,shot().frames-1);});};
-    window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);
+    const move=event=>{if(event.pointerId!==e.pointerId)return;newF=Math.max(6,Math.min(14400,f+Math.round((event.clientX-x)/pixelsPerFrame)));c.style.width=(newF*pixelsPerFrame)+'px';c.querySelector('.num').textContent=s.id+' · '+newF+'f';};
+    const up=event=>{
+     if(event.pointerId!==e.pointerId)return;
+     window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);
+     if(event.type==='pointerup'&&newF!==f)edit(()=>{s.frames=newF;frame=Math.min(frame,shot().frames-1);});
+     else{c.style.width=(f*pixelsPerFrame)+'px';setText(c.querySelector('.num'),String(i+1).padStart(2,'0'));}
+    };
+    window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
    };
    r.append(c);
   }
@@ -455,7 +473,7 @@ function rail(){
    c.style.setProperty('--clip-color',tag?.[1]||'');
    c.querySelector('.name').innerHTML=(tag?'<i class="clipTag" title="'+tag[0]+'"></i>':'')+esc(name);
   }
-  c.querySelector('.num').textContent=String(i+1).padStart(2,'0');
+  setText(c.querySelector('.num'),String(i+1).padStart(2,'0'));
   c.title=name+' · '+(s.frames/24).toFixed(2)+' 秒';
   c.style.width=(s.frames*pixelsPerFrame)+'px';cutFrame+=s.frames;
  });gap(p.shots.length);
@@ -547,6 +565,7 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  }
  const outline=$('planShots'),split=$('split'),preview=$('openPreparedShots');
  preview.hidden=!freshShots;preview.disabled=busy;
+ split.hidden=!active&&!rehearsing;
  const tools={outline,rehearse:split,preview};
  for(const [key,b] of Object.entries(tools)){
   b.classList.toggle('lime',key===flow.primary);
@@ -611,7 +630,7 @@ function directorSheet(){
  const sceneSources=sourceRows.length?'<details class="checkNotes sceneSources"><summary>节拍与剧本行号</summary><ol>'+
   sourceRows.map(v=>'<li>'+esc(v.heading? v.heading+' · ':'')+esc(v.ambiguous?'原文重复或无法唯一定位，请与剧本复核。':'原文第 '+v.firstLine+(v.lastLine===v.firstLine?'':'–'+v.lastLine)+' 行')+': '+esc(plan.beats[v.beat-1]?.source||'')+'</li>').join('')+
   '</ol><p class="hint">行号按左侧非空剧本行计算；它们定位证据，不决定剪在哪一帧。</p></details>':'';
- host.innerHTML=episodeDirection(plan)+reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt" aria-hidden="true">'+composition(c.framing)+'</span><span><small>'+esc([c.id,framingNames[c.framing],c.owner,c.cameraIntent?.mode].filter(Boolean).join(' · '))+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody">'+shotJump(c)+cameraIntent(c)+'<p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ host.innerHTML=episodeDirection(plan)+reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard'+(plan.cards.length>50&&i>=24?' uiDeferred':'')+'" name="director-cards"><summary><span class="frameArt" aria-hidden="true">'+composition(c.framing)+'</span><span><small>'+esc([c.id,framingNames[c.framing],c.owner,c.cameraIntent?.mode].filter(Boolean).join(' · '))+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody">'+shotJump(c)+cameraIntent(c)+'<p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
  for(const link of host.querySelectorAll('[data-direction-shot],[data-direction-beat]'))link.onclick=()=>{
   const beat=Number(link.dataset.directionBeat);
   const index=plan.cards.findIndex(c=>link.dataset.directionShot?c.id===link.dataset.directionShot:[c.beat,...c.alsoCovers].includes(beat));
@@ -1737,7 +1756,7 @@ async function runOutline(input,mode='watch'){
   view.update({phase:'save',text:result.saved?'正在同步已保存的导演单…':'正在保存导演单…',completedCards:result.value?.cards?.length});
   await applySavedOutline(result,input,record,active.baselinePlan);
   if(controller.signal.aborted)return;
-  rememberOutline(null);pane.hidden=true;breakdown();status('导演单已保存，可逐镜修改或开始排演。');
+  rememberOutline(null);pane.hidden=true;breakdown();if(page==='script')enterSurface($('planSheet'));status('导演单已保存，可逐镜修改或开始排演。');
  }catch(e){
   if(controller.signal.aborted)return;
   const resume=record&&!e.alreadySaved&&(e.reconnect||received||e.canRetrySave||!record.job)&&sameOutline(input,inputForOutline());
@@ -1797,7 +1816,7 @@ function startProgress(title,msg,extra=''){
 }
 function taskDock(){
  const host=$('rehearsalDock'),body=$('rehearsalDockBody'),switcher=$('rehearsalDockToggle');
- host.hidden=false;host.dataset.running='true';body.innerHTML=taskMarkup;switcher.hidden=false;
+ host.hidden=false;enterSurface(host);host.dataset.running='true';body.innerHTML=taskMarkup;switcher.hidden=false;
  const meterBody=body.querySelector('.taskMeter'), heading=meterBody.querySelector('.taskHeading');
  function expand(open){
   host.classList.toggle('isCollapsed',!open);switcher.setAttribute('aria-expanded',String(open));
@@ -1809,7 +1828,7 @@ function taskDock(){
  return {body,
   finish(){
    // 完成消息走页内状态区，悬浮任务面板让出时间线。只在焦点还在面板内时恢复到当前工作页。
-   if(host.contains(document.activeElement))document.querySelector('#nav [aria-current=page]')?.focus();
+   if(host.contains(document.activeElement))document.querySelector('#nav [aria-current=page]')?.focus({preventScroll:true});
    delete host.dataset.running;host.hidden=true;body.replaceChildren();
   },
   error(message){
@@ -2120,6 +2139,7 @@ function review(){
   control.hidden=empty;control.disabled=empty||(needsPicture&&!canRender);
   if(needsPicture&&!canRender)control.title='当前浏览器不支持 WebGL，无法采样三维画面。';
  }
+ $('reviewAdvanced').hidden=empty;
  $('reviewWebGL').hidden=empty||canRender;
  $('reviewScript').hidden=!empty;
  filter.hidden=empty||!issues;list.replaceChildren();
@@ -2137,7 +2157,7 @@ function review(){
   btn.textContent=scope==='all'?'全部镜头 '+rows.length:scope==='coverage'?'缺画面核验 '+coverage.length:'有线索 '+pending.length;
  }
  if(!visible.length){list.innerHTML='<p class="reviewEmpty">'+(reviewScope==='coverage'?'当前没有待核验的镜头。':'当前没有具体线索，可切换到缺画面核验或全部镜头。')+'</p>';return;}
- list.innerHTML=visible.map(({s,i,items,visual,report})=>'<article tabindex="-1" data-shot-id="'+esc(s.id)+'" class="reviewcard"><div class="strip"><b>'+esc(s.id+'  '+s.name)+'</b><div class="row"><button data-cut="'+i+'">'+(i?'连看剪点':'看开场')+'</button><button data-viewshot="'+i+'">修改本镜</button></div></div>'+reviewFindings(items,report)+(s.entry&&s.exit?'<p>'+esc(s.entry)+' → '+esc(s.exit)+'</p>':'')+(visual?'<p><b>AI · '+esc(visual.result)+(oldVisual?'（修改前）':'')+'</b> '+esc(visual.evidence)+'</p><p>'+esc(visual.fix)+'</p>'+(!oldVisual&&visual.fix&&visual.result!=='通过'?'<button data-repair="'+i+'">按建议修改本镜</button>':''):'')+'<details class="reviewNote"'+(s.review?' open':'')+'><summary>审片记录</summary><input id="review-'+i+'" name="review-note" autocomplete="off" aria-label="'+esc(s.id+' 的审片记录')+'" value="'+esc(s.review||'')+'"></details></article>').join('');
+ list.innerHTML=visible.map(({s,i,items,visual,report},j)=>'<article tabindex="-1" data-shot-id="'+esc(s.id)+'" class="reviewcard'+(visible.length>50&&j>=24?' uiDeferred':'')+'"><div class="strip"><b>'+esc(s.id+'  '+s.name)+'</b><div class="row"><button data-cut="'+i+'">'+(i?'连看剪点':'看开场')+'</button><button data-viewshot="'+i+'">修改本镜</button></div></div>'+reviewFindings(items,report)+(s.entry&&s.exit?'<p>'+esc(s.entry)+' → '+esc(s.exit)+'</p>':'')+(visual?'<p><b>AI · '+esc(visual.result)+(oldVisual?'（修改前）':'')+'</b> '+esc(visual.evidence)+'</p><p>'+esc(visual.fix)+'</p>'+(!oldVisual&&visual.fix&&visual.result!=='通过'?'<button data-repair="'+i+'">按建议修改本镜</button>':''):'')+'<details class="reviewNote"'+(s.review?' open':'')+'><summary>审片记录</summary><input id="review-'+i+'" name="review-note" autocomplete="off" aria-label="'+esc(s.id+' 的审片记录')+'" value="'+esc(s.review||'')+'"></details></article>').join('');
  for(const button of list.querySelectorAll('[data-review-frame]'))button.onclick=()=>{
   const index=p.shots.findIndex(s=>s.id===button.dataset.reviewShot);if(index<0)return;
   returnShotId=p.shots[index].id;$('backToFinding').hidden=false;pause();showPage('stage');
@@ -2365,7 +2385,7 @@ function wire(){
  $('reviewScript').onclick=()=>{showPage('script');$('scriptInput').focus();};
  $('reviewFilter').onclick=e=>{const btn=e.target.closest('[data-scope]');if(btn){reviewScope=btn.dataset.scope;review();}};
  $('backToFinding').onclick=returnToReview;
- initWorkspaceLayout();queueSequenceView=initBoardView({reveal:revealClip,scheduleThumbs,timeX:(i,t)=>(before(i)+p.shots[i].frames*t)*pixelsPerFrame,onBrowse:()=>{if(playing)browsingDuringPlayback=true;},onFollow:()=>{browsingDuringPlayback=false;}});
+ initWorkspaceLayout();queueSequenceView=initBoardView({reveal:revealClip,scheduleThumbs,timeX:(i,t)=>(before(i)+p.shots[i].frames*t)*pixelsPerFrame,playheadX:()=>64+(before(idx)+frame)*pixelsPerFrame,onBrowse:()=>{if(playing)browsingDuringPlayback=true;},onFollow:()=>{browsingDuringPlayback=false;}});
  if(inEpisode){
   $('localRulesLabel').textContent='本集补充设定';
   const opener=$('scriptProjectRules');opener.hidden=false;
@@ -2405,8 +2425,20 @@ function wire(){
  $('brandHome').onclick=()=>leaveEditor('/');
  $('libraryBack').onclick=()=>leaveEditor(inEpisode?'/?project='+projectId:'/');
  $('singleShotEntry').onclick=()=>leaveEditor('/?single=1');
+ $('coverHere').hidden=!inEpisode;
  $('themeChoice').value=document.documentElement.dataset.theme;
  $('themeChoice').onchange=()=>changeTheme($('themeChoice').value);
+ const menus=[$('projectMenu'),$('reviewAdvanced')];
+ document.addEventListener('click',event=>{
+  for(const menu of menus)if(menu.open&&!menu.contains(event.target))menu.open=false;
+  if(menus.some(menu=>menu.open&&menu.querySelector('div').contains(event.target)&&event.target.closest('button')))for(const menu of menus)menu.open=false;
+ });
+ document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  const menu=menus.find(item=>item.open&&item.contains(event.target));
+  if(menu){event.preventDefault();menu.open=false;menu.querySelector('summary').focus();}
+ });
+
  $('deliveryChecklist').onclick=()=>{
   const input=inputForOutline(),hasCurrentShots=!awaitingRehearsal()&&p.script?.trim()===input.script&&
     (p.settings||'').trim()===input.settings;
@@ -2528,11 +2560,13 @@ function wire(){
   if(playing&&(playingLoop||singleStop===null))startPlayback();
  };
  $('previous').onclick=()=>choose(0);$('next').onclick=()=>choose(p.shots.length-1);$('seek').oninput=e=>{pause();setMode('navigate');locate(+e.target.value);};
- $('undo').onclick=()=>restore(history,future);$('redo').onclick=()=>restore(future,history);$('guides').onclick=()=>$('guide').hidden=!$('guide').hidden;
+ $('undo').onclick=()=>restore(history,future);$('redo').onclick=()=>restore(future,history);$('guides').onclick=()=>{const guide=$('guide');guide.hidden=!guide.hidden;$('guides').setAttribute('aria-pressed',String(!guide.hidden));};
  // Sortable 只排序镜卡；间隙按钮和改时长的右边缘保留自己的操作。
- Sortable.create($('rail'),{draggable:'.clip',filter:'.edge,.between,button,.clipPalette',preventOnFilter:false,direction:'horizontal',animation:130,delay:150,delayOnTouchOnly:true,ghostClass:'dropGhost',
+ const sortMotion=()=>reducedMotion.matches?0:145;
+ const sorter=Sortable.create($('rail'),{draggable:'.clip',filter:'.edge,.between,button,.clipPalette',preventOnFilter:false,direction:'horizontal',animation:sortMotion(),easing:'cubic-bezier(.2,.75,.25,1)',delay:150,delayOnTouchOnly:true,ghostClass:'dropGhost',
   onEnd:e=>{if(e.oldDraggableIndex!==e.newDraggableIndex)moveClip(e.oldDraggableIndex,e.newDraggableIndex);}
  });
+ reducedMotion.addEventListener('change',()=>sorter.option('animation',sortMotion()));
  $('dupClip').onclick=copyClip;$('dropClip').onclick=removeClip;$('leftClip').onclick=()=>moveClip(idx,idx-1);$('rightClip').onclick=()=>moveClip(idx,idx+1);
  $('insert').onclick=()=>oneDialog('insert',idx+1);$('save').onclick=()=>{download(p.title+'.分镜工程.json',p);status('已下载可编辑工程，含场景资产和镜头参数。');};
  $('open').onclick=()=>$('file').click();$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{const loaded=validate(JSON.parse(await f.text()));loadProject(loaded);showPage(page,false);status('已打开 '+loaded.title);}catch(e){status(e.message);}};
@@ -2545,7 +2579,9 @@ function wire(){
   $('mixTrackName').focus();$('mixTrackName').select();
  };
  $('audioSnap').onclick=()=>{const b=$('audioSnap');b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));};
- $('foldVoices').onclick=()=>{const v=$('voiceTrack');v.hidden=!v.hidden;$('foldVoices').setAttribute('aria-expanded',String(!v.hidden));};
+ $('foldVoices').onclick=()=>{const v=$('voiceTrack');v.hidden=!v.hidden;$('foldVoices').setAttribute('aria-expanded',String(!v.hidden));
+  if(!v.hidden)enterSurface(v);else if(!$('voiceEditPanel').hidden)clearVoiceSelection();
+ };
  $('audioHeight').oninput=e=>$('stagePage').style.setProperty('--audio-height',e.target.value+'px');
  $('timelineZoom').onchange=()=>{rail();draw();revealClip();};
  let knownWidth=0;
@@ -2586,7 +2622,8 @@ function wire(){
  $('check').onclick=()=>working('逐镜检查六项与穿模',async()=>{await verifyProduction(true);review();});
  document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>showPage(b.dataset.page));
  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
-  clearVoiceSelection();tab=b.dataset.tab;setMode('navigate');inspector();draw();
+  if(tab===b.dataset.tab&&$('voiceEditPanel').hidden)return;
+  clearVoiceSelection();tab=b.dataset.tab;setMode('navigate');inspector();enterSurface($('inspector'));draw();
   const url=new URL(location.href);url.searchParams.set('panel',tab);window.history.replaceState(null,'',url);
  });
  for(const id of ['scriptInput','rulesInput'])$(id).oninput=()=>applyTextBackup({script:$('scriptInput').value,settings:$('rulesInput').value});
@@ -2905,6 +2942,7 @@ async function boot(){
   $('projectMenu').before(settingsButton(openSettings));
   $('checkModelSettings').onclick=openSettings;
   $('refreshReadiness').onclick=()=>void refreshWorkReadiness();
+  $('workReadiness').addEventListener('toggle',()=>{if($('workReadiness').open&&!readinessRevision)void refreshWorkReadiness();});
   $('emptyGoScript').onclick=()=>{showPage('script');$('scriptInput').focus();};
   stage=new Stage($('screen'),{allowGeometryOnly:true,onDemand:true});
   thumbStage=new Stage(document.createElement('div'),{offscreen:true,geometryOnly:!stage.hasWebGL});thumbStage.resize(224,126);

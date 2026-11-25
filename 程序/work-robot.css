@@ -9,8 +9,8 @@
 .workRobot b::before,.workRobot b::after{content:"";width:5px;height:7px;border-radius:50%;background:currentColor}
 .outlineTop .workRobot{width:37px;height:27px}
 .outlineTop strong{flex:1;align-self:center}
-.workRobot[data-working=true]{animation:stagecutRobotNod 1.35s ease-in-out infinite}
-.workRobot[data-working=true] b{animation:stagecutRobotScan 1.6s ease-in-out infinite}
+.workRobot[data-working=true]{animation:stagecutRobotNod 1.35s var(--ui-ease) 3 both}
+.workRobot[data-working=true] b{animation:stagecutRobotScan 1.6s var(--ui-ease) 3 both}
 @keyframes stagecutRobotNod{
  0%,100%{transform:translateY(0) rotate(-4deg)}
  48%{transform:translateY(-5px) rotate(7deg)}
