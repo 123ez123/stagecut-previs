@@ -4,6 +4,7 @@ from itertools import groupby
 from math import hypot,isfinite
 import re
 from directing import resolve_source,evidence_text
+from episode_direction import check_card_rhythm,check_shot_choices,group_budgets
 from previs_rules import DIRECTION,plan_schema,validate_plan
 
 FRAMES=['ECU','CU','MCU','MS','WS','EWS','OTS','POV','AERIAL','TWO_SHOT']
@@ -59,6 +60,7 @@ def preview_cards(cards):
 
 def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_event=None):
     cards=[];ids=set(range(1,len(outline['beats'])+1));cast=[r['name'] for r in outline['cast']]
+    budgets=group_budgets(outline,groups) if 'directionPlan' in outline else []
     for i,(subset,count) in enumerate(groups,1):
         title=f'编制导演单 · 第 {i}/{len(groups)} 组 · 节拍 {subset[0]}–{subset[-1]}'
         if progress:progress(title)
@@ -71,7 +73,18 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_
         if any(word in script for word in ('追车','赛车','发车格','车队追','车辆追逐')):
             prompt+='对竞速段，先选观众此刻追哪辆车。切入车手主观前交代前车在画框哪边、两车距离怎样变；切出用同一个轮、标线或路桩接动作。给高速镜写出镜长内的米数、近处静止参照从何处掠过。允许整段做一个有充分变化的长镜；没有新动作、对白或信息的等候与滑行要给出保留理由。'
         if count:prompt+=f'本组共 {count} 镜。'
-        data=ask(prompt+'\n剧本：'+evidence_text(script)+'\n节拍：'+str(brief),schema,lambda data:{'cards':check_cards(data['cards'],outline['beats'],script,cast,subset,count,settings=settings,require_plan=True)},[])
+        if 'directionPlan' in outline:
+            brief['wholeDirection']=outline['directionPlan']
+            brief['nextBeat']=outline['beats'][subset[-1]] if subset[-1]<len(outline['beats']) else None
+            brief['budgetSeconds']=budgets[i-1]
+            prompt+=' 先对照全片导演判断和本组时长。让观众第一次看到或听到的线索落在指定阶段，高潮镜保留到反应读清，跟速或短切都要落在可见变化上。写清固定或运镜在何时有动机。'
+        def verify(data):
+            checked=check_cards(data['cards'],outline['beats'],script,cast,subset,count,settings=settings,require_plan=True)
+            if 'directionPlan' in outline:
+                check_card_rhythm(checked,brief['budgetSeconds'])
+                check_shot_choices(checked,outline,script)
+            return {'cards':checked}
+        data=ask(prompt+'\n剧本：'+evidence_text(script)+'\n节拍：'+str(brief),schema,verify,[])
         cards.extend(data['cards'])
         if group_event:
             group_event(**milestone,completedCards=len(cards),detail='本组镜头卡已通过校验',
@@ -144,6 +157,7 @@ def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,grou
         end=start+len(block);ids={c['id'] for c in block}
         context=dict(settings=settings,before=cards[start-1] if start else None,cards=cards[start:end],
                      after=cards[end] if end<len(cards) else None)
+        if 'directionPlan' in outline:context['wholeDirection']=outline['directionPlan']
         def verify(result):
             edits=result['edits']
             if not set(e['id'] for e in edits)<=ids or len(set(e['id'] for e in edits))!=len(edits):
@@ -153,6 +167,13 @@ def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,grou
             revised=[replacements.get(c['id'],c) for c in block]
             covered={n for c in block for n in [c['beat'],*c['alsoCovers']]}
             check_cards(revised,beats,script,cast,covered,len(block),settings=settings,require_plan=True)
+            # 局部复核可能拆开同一节拍，使用原组已分配的时长，不重复计算整个节拍预算。
+            if 'directionPlan' in outline:
+                check_shot_choices(revised,outline,script)
+                prior=sum(c['seconds'] for c in block)
+                length=sum(c['seconds'] for c in revised)
+                if abs(length-prior)>max(1,prior*.15):
+                    raise ValueError('逐镜复核明显改变了本组时长，请保留原组节奏预算。')
             return dict(cards=revised,checks={k:result[k] for k in ('knowledge','space','cut')},changed=list(replacements))
         result=ask(DIRECTION+DIRECTOR_NOTE+'审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。追车戏请核对入主观前后的前车方位、两车距离和近景参照，写清弯中可感知的速度变化。cut 核对每个切点能否从上镜的动作或声音找到下镜的对象，以及是否连续几秒都在重复已知信息。引用镜号和可观察证据，任何未由原文交代的剧情信息都不准写成既定事实。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
         cards[start:end]=result['cards'];notes.append(dict(first=block[0]['id'],last=block[-1]['id'],**result['checks'],changed=result['changed']))

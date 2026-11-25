@@ -16,6 +16,13 @@ const card={beat:1,alsoCovers:[],framing:'MS',view:'依附人物',owner:'阿宁'
   cut:'视线移出画框',carry:'灯保持亮起',alternative:'平视更能展示反应'};
 const audit={knowledge:'视点无提前披露',space:'站位朝向一致',cut:'目光交给下一镜',edits:[]};
 
+const directionFor=beats=>({
+  throughline:'目光从低处回到远处，开始认真寻找',peakBeat:beats.length,peakReason:'目光停住时警觉达到最高点',ending:'保留停住的视线',
+  scenes:beats.map((b,i)=>({startBeat:i+1,endBeat:i+1,goal:b.change,entryEmotion:'等待',exitEmotion:'警觉',carry:'视线'})),
+  paceBeats:beats.map((b,i)=>({beat:i+1,pace:i?'加速':'留白',intensity:i?4:2,reason:'抬头后留时间看清站台',information:b.evidence,performance:'视线停在画外'}))
+});
+const finalReview=(peak='D001')=>({peakShots:[peak],dramaticArc:'人物由等待进入警觉',rhythm:'在抬头时留一拍',transitions:'目光承接',findings:[]});
+
 async function gatedProvider(){
   // 测试端只决定每次回复何时到达。模型重试次数和阶段转换由正式拆镜服务产生。
   const requests=[];
@@ -28,7 +35,7 @@ async function gatedProvider(){
     const code=await new Promise(resolve=>item.finish=resolve);
     if(res.destroyed)return;
     if(code===503){res.writeHead(503);res.end();return;}
-    const reply=typeof code==='object'?code:code==='invalid'?{}:fields.beats?first:fields.cards?{cards:[card]}:audit;
+    const reply=typeof code==='object'?code:code==='invalid'?{}:fields.beats?first:fields.paceBeats?directionFor([beat]):fields.peakShots?finalReview():fields.cards?{cards:[card]}:audit;
     res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(reply)},finish_reason:'stop'}]}));
   });
@@ -126,18 +133,19 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     assert(await query("document.querySelector('#scriptInput').offsetHeight>0 && !document.querySelector('#dialog').open"));
     assert.equal(await query("document.querySelector('#split').disabled"),true);
     await shot('02-节拍就地可读');passed('校验不合格会提示自动重试；首批节拍返回即在前端可读，排演入口尚未开放。');
-    await answer(3);await waitCall(4);await has('视点');
-    await answer(4);await waitCall(5);await has('逐镜');
-    await answer(5);await waitCall(6);await has(card.purpose);await has('中景');await has('待复核');
+    await has('全片导演判断');
+    await answer(3);await waitCall(4);await has('逐镜');
+    await answer(4);await waitCall(5);await has(card.purpose);await has('中景');await has('待复核');
     assert.equal(await query("document.querySelector('#split').disabled"),true);
     for(const [width,height] of [[1360,860],[1024,700],[390,844]]){
       await browser.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
       const dim=await query("(()=>{const e=document.querySelector('#outlineStatus'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,window:innerWidth,overflow:e.scrollWidth-e.clientWidth};})()");
       assert(dim.left>=-1 && dim.right<=width+1 && dim.overflow<=1,JSON.stringify(dim));
-      if(width===390){await click('#planShots');await until("(()=>{const b=document.querySelector('#outlineStatus .outlineDraft').getBoundingClientRect();return b.top>=0 && b.bottom<=innerHeight;})()");assert.equal(provider.requests.length,6);}
+      if(width===390){await click('#planShots');await until("(()=>{const b=document.querySelector('#outlineStatus .outlineDraft').getBoundingClientRect();return b.top>=0 && b.bottom<=innerHeight;})()");assert.equal(provider.requests.length,5);}
       if(width!==1024)await shot('03-剪点复核-'+width);
     }
     passed('1360、1024、390 宽度已实测；镜头卡复核中可读，待审卡仍不能按成品排演。');
+    await answer(5);await waitCall(6);await has('全片节奏总审');
     await browser.close();browser=null;
     await answer(6);
     await waitFor(async()=> (await savedData()).planDraft?.outline?.cards?.length===1,'没有浏览器时导演单也应写入作品',15000);
@@ -148,7 +156,19 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await browser.send('Page.navigate',{url:origin});await until("document.querySelector('.projectTile')");
     await click('.tileOpen[aria-label="拆镜流程验收"]');await click('.episodeRow a');
     await until("document.querySelector('.directionCard') && !document.querySelector('#split').disabled");
-    await click('.directionCard summary');await until("document.querySelector('.directionCard').open");
+    await until("document.querySelector('.episodeDirection')?.textContent.includes('情绪峰值')");
+    await click('.episodeDirection details > summary');
+    for(const [width,height] of [[1360,860],[1024,700],[390,844]]){
+      await browser.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+      const dim=await query("(()=>{const e=document.querySelector('.episodeDirection'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,overflow:e.scrollWidth-e.clientWidth};})()");
+      assert(dim.left>=-1 && dim.right<=width+1 && dim.overflow<=1,JSON.stringify(dim));
+    }
+    await query("document.querySelector('[data-direction-beat=\"1\"]').focus()");
+    assert(await query("document.activeElement.matches('[data-direction-beat=\"1\"]')"));
+    await browser.send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',text:' ',windowsVirtualKeyCode:32});
+    await browser.send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
+    await until("document.querySelector('.directionCard').open && document.activeElement.matches('.directionCard > summary')");
+    await browser.send('Emulation.setDeviceMetricsOverride',{width:1360,height:860,deviceScaleFactor:1,mobile:false});
     assert.equal(await query("document.querySelector('#scriptInput').value"),source);
     assert.equal(provider.requests.length,6);await shot('04-重开已保存导演单');
     passed('工作台服务也重启后，全新浏览器从项目库重开，导演卡可点开，「按导演单排演」已启用，未额外调用模型。');
@@ -174,4 +194,4 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
 };
 
 module.exports.gatedProvider=gatedProvider;
-module.exports.examples={beat,card,first,audit};
+module.exports.examples={beat,card,first,audit,directionFor,finalReview};

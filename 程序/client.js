@@ -566,6 +566,28 @@ async function recoverJobs(){
  if(durableRehearsal&&inEpisode&&recoverRehearsal&&await recoverRehearsal())return;
  if(page==='script')await findOutline();
 }
+function episodeDirection(plan){
+ const direction=plan.directionPlan;
+ if(!direction)return '';
+ const report=plan.episodeReview,peak=plan.beats[direction.peakBeat-1];
+ const sceneRows=direction.scenes.map(row=>{
+  const name=plan.beats[row.startBeat-1]?.scene||'';
+  return '<li><b>'+esc(name)+'</b><p>'+esc(row.entryEmotion+' → '+row.exitEmotion)+'</p><p>'+esc(row.goal)+'</p><small>'+esc(row.carry)+'</small></li>';
+ }).join('');
+ const beats=direction.paceBeats.map(row=>{
+  const beat=plan.beats[row.beat-1];
+  return '<li><button type="button" data-direction-beat="'+row.beat+'">第 '+row.beat+' 拍 · '+esc(row.pace)+' · '+esc(beat.targetSeconds)+' 秒'+(row.beat===direction.peakBeat?' · 情绪峰值':'')+'</button>'+
+   '<span aria-label="情绪强度 '+row.intensity+' / 5">'+esc('●'.repeat(row.intensity)+'○'.repeat(5-row.intensity))+'</span><p>'+esc(row.reason)+'</p><small>'+esc(row.information+' · '+row.performance)+'</small></li>';
+ }).join('');
+ const timing=report?.timing.filter(row=>row.drift).map(row=>'<li>'+esc(row.scene+' · 节拍预算 '+row.budget+' 秒，分镜 '+row.shots+' 秒')+'</li>').join('')||'';
+ const findings=report?.findings.map(row=>'<li><button type="button" data-direction-shot="'+esc(row.shot)+'">'+esc(row.shot)+'</button> '+esc(row.observation+' '+row.suggestion)+'</li>').join('')||'';
+ const review=report?'<details class="checkNotes"><summary>'+(plan.reviewStale?'修改前复核':'开拍前复核')+' · 全片 · '+esc(report.plannedSeconds)+' / '+esc(report.targetSeconds)+' 秒'+(report.findings.length?' · '+report.findings.length+' 镜待复看':'')+'</summary>'+
+  '<p>'+esc(report.dramaticArc)+'</p><p>'+esc(report.rhythm)+'</p><p>'+esc(report.transitions)+'</p>'+
+  '<p>峰值镜头 '+report.peakShots.map(id=>'<button type="button" data-direction-shot="'+esc(id)+'">'+esc(id)+'</button>').join(' ')+'</p>'+((timing||findings)?'<ul>'+(timing+findings)+'</ul>':'')+'</details>':'';
+ return '<section class="episodeDirection" aria-label="全片导演判断"><h3>全片导演判断</h3><p>'+esc(direction.throughline)+'</p>'+
+  '<p><b>情绪峰值 · 第 '+direction.peakBeat+' 拍</b> '+esc(peak?.scene||'')+' · '+esc(direction.peakReason)+'</p>'+
+  '<details><summary>各场情绪与逐拍快慢</summary><ol>'+sceneRows+'</ol><ol class="episodeBeats">'+beats+'</ol><p>收尾 · '+esc(direction.ending)+'</p></details>'+review+'</section>';
+}
 function directorSheet(){
  const active=currentPlan(),plan=active||p.planDraft?.outline,host=$('planSheet');
  updateDirectorActions(active,plan);
@@ -587,7 +609,13 @@ function directorSheet(){
  const sceneSources=sourceRows.length?'<details class="checkNotes sceneSources"><summary>节拍与剧本行号</summary><ol>'+
   sourceRows.map(v=>'<li>'+esc(v.heading? v.heading+' · ':'')+esc(v.ambiguous?'原文重复或无法唯一定位，请与剧本复核。':'原文第 '+v.firstLine+(v.lastLine===v.firstLine?'':'–'+v.lastLine)+' 行')+': '+esc(plan.beats[v.beat-1]?.source||'')+'</li>').join('')+
   '</ol><p class="hint">行号按左侧非空剧本行计算；它们定位证据，不决定剪在哪一帧。</p></details>':'';
- host.innerHTML=reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt">'+composition(c.framing)+'</span><span><small>'+esc(c.id+' · '+framingNames[c.framing]+' · '+c.owner)+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody">'+shotJump(c)+'<p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ host.innerHTML=episodeDirection(plan)+reports+sceneSources+'<div class="sheetHeading">'+plan.beats.length+' 个节拍 · '+plan.cards.length+' 镜</div>'+plan.cards.map((c,i)=>'<details class="directionCard" name="director-cards"><summary><span class="frameArt">'+composition(c.framing)+'</span><span><small>'+esc(c.id+' · '+framingNames[c.framing]+' · '+c.owner)+'</small><b>'+esc(c.purpose)+'</b></span></summary><div class="sheetBody">'+shotJump(c)+'<p class="hint">原文证据 · 以下引文来自剧本</p><blockquote title="对应剧本原句">'+esc(c.source)+'</blockquote><p class="hint">导演判断 · 以下是拟定拍法，不是新增剧情</p>'+planEvidence(c,i)+'<div class="duo"><label>画面构图<select data-field="framing" data-card="'+i+'">'+Object.entries(framingNames).map(([k,n])=>opt(k,n,c.framing)).join('')+'</select></label><label>跟随谁<select data-field="owner" data-card="'+i+'">'+[...new Set([c.owner,...plan.cast.map(r=>r.name),'全场'])].map(v=>opt(v,v,c.owner)).join('')+'</select></label></div><label>视点<select data-field="view" data-card="'+i+'">'+['眼睛所见','依附人物','客观交代'].map(v=>opt(v,v,c.view)).join('')+'</select></label>'+Object.entries(cardFields).map(([k,label])=>'<label>'+label+'<textarea rows="2" data-card="'+i+'" data-field="'+k+'">'+esc(c[k])+'</textarea></label>').join('')+'<label>预计秒数<input type="number" step=".25" min=".25" max="120" data-card="'+i+'" data-field="seconds" value="'+esc(c.seconds)+'"></label></div></details>').join('');
+ for(const link of host.querySelectorAll('[data-direction-shot],[data-direction-beat]'))link.onclick=()=>{
+  const beat=Number(link.dataset.directionBeat);
+  const index=plan.cards.findIndex(c=>link.dataset.directionShot?c.id===link.dataset.directionShot:[c.beat,...c.alsoCovers].includes(beat));
+  const card=host.querySelectorAll('.directionCard')[index];
+  if(card){card.open=true;card.querySelector('summary').focus({preventScroll:true});card.scrollIntoView({block:'center'});}
+ };
  for(const link of host.querySelectorAll('[data-shot-link]'))link.onclick=()=>{
   const i=p.shots.findIndex(s=>s.id===link.dataset.shotLink);
   if(i>=0)choose(i,true);

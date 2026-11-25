@@ -18,14 +18,17 @@ class OutlineProgressTests(unittest.TestCase):
                   emotion=dict(owner='观众',before='平静',after='警觉',trigger='灯灭',view='客观交代',why='停顿',release='黑场'),
                   timeReason='静置收尾',evidence='灯灭',decision='停下',handoff='黑场')
         outline=dict(beats=[beat,dict(beat,scene='屋外')],fixtures=[],cast=[])
-        revised_outline=dict(outline,beats=[dict(beat,change='从亮转暗'),outline['beats'][1]])
-        card=dict(beat=1,alsoCovers=[],framing='WS',view='客观交代',owner='观众',seconds=3,
+        card=dict(beat=1,alsoCovers=[],framing='WS',view='客观交代',owner='观众',seconds=.5,
                   previs=dict(checks={k:'画面保持' for k in planner.DIMENSIONS},motions=[]),
                   **{k:script for k in planner.NOTES})
         card_groups=[dict(cards=[card]*7),dict(cards=[dict(card,beat=2)]*6)]
         review=dict(edits=[],knowledge='可见',space='可见',cut='落在黑场')
         changed_review=dict(review,edits=[dict(card,id='D001',framing='CU',purpose='看清停顿')])
-        replies=[{},outline,revised_outline,revised_outline,*card_groups,changed_review,review]
+        direction=dict(throughline='从明到暗',peakBeat=2,peakReason='屋外灯灭时确认断电',ending='黑场',
+                       scenes=[dict(startBeat=n,endBeat=n,goal='找灯',entryEmotion='等待',exitEmotion='警觉',carry='灯变暗') for n in (1,2)],
+                       paceBeats=[dict(beat=n,pace='留白',intensity=n,reason='等灯变化',information='只看光源',performance='光灭后保持') for n in (1,2)])
+        episode=dict(peakShots=['D008'],dramaticArc='灯灭成为峰值',rhythm='停在黑场',transitions='光线跨场衔接',findings=[])
+        replies=[{},outline,direction,*card_groups,changed_review,review,episode]
         events=[];legacy=[]
         with tempfile.TemporaryDirectory() as checkpoint, \
              patch.object(planner.ai,'active',return_value=dict(provider='compatible',baseUrl='http://local.invalid',model='test')), \
@@ -33,29 +36,30 @@ class OutlineProgressTests(unittest.TestCase):
             result=planner.split_ai(script,'全片13镜',progress=legacy.append,checkpoint=checkpoint,
                                     outline_only=True,progress_event=events.append)
             self.assertEqual(chat.call_count,8)
-            # 输入完全相同，三个已通过校验的节拍步骤可复用真实断点。
+            # 输入完全相同，已通过校验的节拍初稿可复用真实断点。
             cached=[]
             # 第二组连接失败；重新进入时取回已验的第一组，继续第二组和两组剪点复核。
-            chat.side_effect=[json.dumps(card_groups[0]),RuntimeError('连接中断')]
+            chat.side_effect=[json.dumps(direction),json.dumps(card_groups[0]),RuntimeError('连接中断')]
             with self.assertRaisesRegex(RuntimeError,'连接中断'):
                 planner.split_ai(script,'全片13镜',checkpoint=checkpoint,outline_only=True,progress_event=cached.append)
             cached.clear()
-            chat.side_effect=[json.dumps(r) for r in [card_groups[1],review,review]]
+            chat.side_effect=[json.dumps(r) for r in [card_groups[1],review,review,episode]]
             planner.split_ai(script,'全片13镜',checkpoint=checkpoint,outline_only=True,progress_event=cached.append)
-            self.assertEqual(len([e for e in cached if e['state']=='cached']),4)
+            self.assertEqual(len([e for e in cached if e['state']=='cached']),3)
+        self.assertEqual(result['episodeReview']['peakShots'],['D008'])
         self.assertEqual(result['cards'][0]['id'],'D001')
         self.assertEqual(result['cards'][-1]['id'],'D013')
         self.assertTrue(any(e['state']=='retrying' and e['attempt']==1 for e in events))
         self.assertTrue(any(e['state']=='waiting' and e['attempt']==2 for e in events))
         self.assertEqual(list(dict.fromkeys(e['phase'] for e in events)),['beats','cards','review'])
-        self.assertIn('开拍前审核 · 节奏',legacy)
-        self.assertIn('开拍前审核 · 视点',legacy)
+        self.assertIn('全片导演判断 · 快慢、情绪峰值与收尾',legacy)
+        self.assertIn('全片节奏总审 · 情绪峰值、快慢与跨场衔接',legacy)
         self.assertTrue(any(e['phase']=='cards' and e.get('group')==2 and e['groups']==2
                             and e['completedCards']==7 and e['beats']==2 for e in events))
         self.assertTrue(any(e['phase']=='review' and e.get('group')==2 and e['reviewedCards']==7 for e in events))
         self.assertEqual((events[-1]['state'],events[-1]['reviewedCards']),('ready',13))
         beat_previews=[e['previewBeats'] for e in events if 'previewBeats' in e]
-        self.assertEqual([rows[0]['change'] for rows in beat_previews],['暗下','从亮转暗'])
+        self.assertEqual([rows[0]['change'] for rows in beat_previews],['暗下'])
         self.assertEqual(set(beat_previews[0][0]),{'scene','change','source'})
         self.assertEqual(beat_previews[0][0]['source'],script[:63]+'…')
         card_previews=[e['previewCards'] for e in events if 'previewCards' in e]

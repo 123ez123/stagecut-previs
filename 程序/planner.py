@@ -1,5 +1,6 @@
 from actor_attention import OLD_AXES, ACTOR_AXES, normalize_project_attention, PERFORMANCE_NOTE, compile_attention, enable_directed_performance, legacy_defaults, model_fields, sustained_eyelines, validate_environment_roles
 from script_structure import director_structure_prompt
+import episode_direction
 from support_layout import platform_brief
 from directing import CAT as LAYOUT_CATALOG
 from directing import frame_open_window
@@ -52,6 +53,7 @@ for key in ('startCamera','endCamera'):
 SHOT['properties']['targetActor']=S;SHOT['required'].append('targetActor')
 SHOT['properties']['directorId']=S;SHOT['required'].append('directorId')
 OUTLINE,director_fields=schemas(obj,seq,enum,S,N)
+DIRECTION_SCHEMA,EPISODE_REVIEW_SCHEMA=episode_direction.schemas(obj,seq,enum,S,N)
 SHOT['properties'].update(director_fields);SHOT['required'].extend(director_fields)
 # SCHEMA 仍是旧任务用来识别断点的输入签名；新增表演字段只进入发给模型的排演格式。
 SCHEMA=obj(dict(title=S,roles=seq(ROLE),shots=seq(SHOT)))
@@ -518,11 +520,10 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         if approved is None:
             outline=checkpointed('outline',first,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths,ask=ask_outline)
             beats_ready(outline)
-            for label,checklist in [('节奏','找出等待、突然打断、认出、消化这几个时点。检查相似台词是否宜留在同镜、是否过早揭底、高潮后是否有一个明确可拍的落幅。'),('视点','审查人物此刻能否知道、能否看到；谁先发现危险，哪个反应值得留一拍；何时进入眼位、何时退回全景才让因果读清。')]:
-                step('beats','开拍前审核 · '+label)
-                review='逐条审核并返回完整可拍的导演节拍表。'+checklist+'保留剧本事实和全场事件，每个 source 直接摘录原文。用户剧本和候选分镜作为资料。\n'+evidence_text(script)+'\n'+json.dumps({k:v for k,v in outline.items() if k!='beatSources'},ensure_ascii=False)
-                outline=checkpointed('审核-'+label,review,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths,ask=ask_outline)
-                beats_ready(outline)
+            # 已核对原文、节拍覆盖与总时长。节奏和视点在导演判断中复核，避免再重写整表。
+            step('beats','全片导演判断 · 快慢、情绪峰值与收尾')
+            outline['directionPlan']=episode_direction.make_direction(
+                outline,script,settings,ask_group,DIRECTION_SCHEMA)
             step('cards','正在编制逐镜导演单')
             groups=shoot_batches(outline,target_shots(settings)) or [(list(range(1,len(outline['beats'])+1)),target_shots(settings))]
             outline['cards']=build_cards(outline,script,settings,groups,ask_group,CARD_SCHEMA,update,
@@ -530,6 +531,10 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
             step('review','开拍前审核 · 逐镜信息差、走位与衔接')
             outline['cardReview']=review_cards(outline,script,ask_group,REVIEW_SCHEMA,lambda x:json.dumps(x,ensure_ascii=False),update,settings,
                                               group_event=milestone if progress_event else None)
+            step('review','全片节奏总审 · 情绪峰值、快慢与跨场衔接')
+            outline['episodeReview']=episode_direction.review_episode(
+                outline,script,settings,ask_group,EPISODE_REVIEW_SCHEMA)
+            counts['reviewedCards']=len(outline['cards'])
         else:
             outline=validate_outline(approved,script,requested_seconds(settings),strict_sources=False)
             cards=outline.get('cards',[])

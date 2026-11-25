@@ -129,3 +129,12 @@ html[data-theme="云白"] #reviewPage .reviewcard .ok{color:#2b6643}
 .deliveryChecklist .checkState-blocked{color:var(--warning)}
 .scriptComposeOnly :is(.scriptWorkflow,.teamReadiness,#directorSheetPane,#scriptNext,#split){display:none!important}
 .scriptComposeOnly .scriptgrid{grid-template-columns:minmax(0,720px);justify-content:center}
+.episodeDirection{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.episodeDirection h3{margin:0 0 5px;font-size:14px;text-wrap:balance}
+.episodeDirection p{margin:4px 0;text-wrap:pretty}
+.episodeDirection summary{cursor:pointer}
+.episodeDirection ol,.episodeDirection ul{padding-inline-start:20px;margin-block:6px}
+.episodeDirection li{padding-block:3px}
+.episodeDirection small{margin:2px 0}
+.episodeDirection button{font-size:12px;padding:1px 5px;min-height:24px;max-inline-size:100%;white-space:normal;touch-action:manipulation}
+.episodeBeats span{margin-inline-start:6px;color:var(--lime);font-size:11px}

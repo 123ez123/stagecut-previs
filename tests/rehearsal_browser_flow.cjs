@@ -86,7 +86,7 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
         await until("document.querySelector('#outlineStatus')?.innerText.includes('剧情节拍')");
         outlineHasWaitingBar=await query("!!document.querySelector('#outlineStatus progress')");
       }
-      item.finish(item.fields.beats?{...examples.first,beats}:item.fields.cards?{cards}:examples.audit);
+      item.finish(item.fields.beats?{...examples.first,beats}:item.fields.paceBeats?examples.directionFor(beats):item.fields.peakShots?examples.finalReview("D002"):item.fields.cards?{cards}:examples.audit);
     }
     await until("document.querySelectorAll('.directionCard').length===2 && !document.querySelector('#split').disabled");
     assert.equal((await readProject()).planDraft.outline.cards.length,2);
