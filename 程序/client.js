@@ -1,3 +1,4 @@
+import {createTextDraft} from './text-draft.js';
 import {deliveryChecklist} from './delivery-checklist.js';
 import {timelineIndex,canApplyThumbnail} from './timeline-index.js';
 import {skipRepeatedFrame} from './preview-scheduler.js';
@@ -160,14 +161,31 @@ async function api(route,data,signal){
 }
 function snapshot(){history.push({p:clone(p),idx,frame});if(history.length>24)history.shift();future=[];}
 function restore(stack,dest){if(!stack.length||busy)return;pause();dest.push({p:clone(p),idx,frame});const prev=stack.pop();p=prev.p;idx=prev.idx;frame=prev.frame;who=shot().focus;modified(true,false);redraw();}
-let saveProblem=null;
+let saveProblem=null,textBackup=null,needsUnloadWarning=false;
+function applyTextBackup(draft){
+ p.scriptDraft=draft.script;p.settingsDraft=draft.settings;
+ if($('scriptInput').value!==draft.script)$('scriptInput').value=draft.script;
+ if($('rulesInput').value!==draft.settings)$('rulesInput').value=draft.settings;
+ $('scriptInput').dataset.dirty='yes';
+ detachChangedOutline();rev++;
+ needsUnloadWarning=!textBackup.write(p);
+ saveSoon();directorSheet();
+}
+function offerTextRecovery(recovery){
+ const local=$('recoverTextDraft');
+ local.hidden=false;$('saveRecovery').hidden=false;
+ $('saveRecoveryText').textContent='浏览器里还有一份未同步的剧本或设定，且服务器文字已有更新。可下载本机版本核对。';
+ $('verifySave').hidden=true;
+ local.onclick=()=>download((p.title||'工程')+'-未同步剧本.json',{title:p.title,script:recovery.draft.script,settings:recovery.draft.settings});
+}
 function showSaveProblem(text,recovery=true){
  $('saved').textContent='保存待确认';
  $('saveRecovery').hidden=false;$('saveRecoveryText').textContent=text;
  $('verifySave').hidden=!inEpisode||!recovery;
 }
 function clearSaveProblem(){
- saveProblem=null;$('saveRecovery').hidden=true;
+ saveProblem=null;
+ if($('recoverTextDraft').hidden)$('saveRecovery').hidden=true;
 }
 async function verifySave(){
  if(!saveProblem||!inEpisode)return;
@@ -182,7 +200,7 @@ async function verifySave(){
   draftRevision=latest.revision;
   clearSaveProblem();
   if(decision==='safe-retry'){await saveNow();}
-  else $('saved').textContent='已核对：草稿已保存';
+  else{textBackup?.saved(latest.data,p);needsUnloadWarning=false;$('saved').textContent='已核对：草稿已保存';}
  }catch(error){
   if(!saveProblem)throw error;
   showSaveProblem('仍未能确认服务器保存。当前草稿在本页，可再核对或先下载。');
@@ -196,7 +214,10 @@ function saveNow(){
   const baseRevision=draftRevision;
   if(v===rev)$('saved').textContent='正在保存…';
   try{
+   textBackup?.sending(payload);
    const result=await api('draft',payload);
+   textBackup?.saved(payload,p);
+   if(v===rev)needsUnloadWarning=false;
    if(v===rev)$('saved').textContent=result.copy?'已保存并行副本':'已自动保存';
    clearSaveProblem();return result;
   }catch(error){
@@ -469,6 +490,7 @@ function awaitingRehearsal(){
  return inEpisode&&!p.script?.trim()&&p.shots.length===1&&p.shots[0].name==='待排镜'&&p.shots[0].source==='待排镜';
 }
 function redraw(){
+ updateExportVersion();
  const exportButton=$('export'),empty=awaitingRehearsal(),stagePage=$('stagePage');
  $('emptyStage').hidden=!empty;
  stagePage.querySelector('.workspace').hidden=empty;
@@ -514,6 +536,7 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  const lookup=outlineLookup&&sameOutline(input,outlineLookup.input)?outlineLookup:null;
  const freshShots=hasScript&&!awaitingRehearsal()&&p.script?.trim()===input.script&&
     (p.settings||'').trim()===input.settings;
+ updateExportVersion();
  $('planShots').disabled=lookup?.state==='checking'||(busy&&!monitoring)||!hasScript;
  $('planShots').textContent=lookup?(lookup.state==='checking'?'正在查询原任务…':'重新查询原任务'):monitoring||pendingOutline&&sameOutline(inputForOutline(),pendingOutline.input)?'查看拆镜进度':'生成导演单';
  const flow=scriptWorkflow({hasScript,hasPlan:ready,hasFreshShots:freshShots,monitoring,rehearsing,
@@ -1037,7 +1060,7 @@ function compositionPanel(s,host){
  '<div class="row">'+button('reactionCut','切到反应')+'</div>'+
  '<details><summary>镜头信息</summary>'+field('镜头名','shotName',s.name)+field('时长 · 秒','duration',(s.frames/24).toFixed(2),'number','min=".25" step=".05"')+field('这一镜要看见什么','intent',s.intent)+field('对应原文','source',s.source)+field('入镜状态','entry',s.entry)+field('出镜状态','exit',s.exit)+'</details>'+
  '<details><summary>导演笔记</summary>'+(s.emotion?'<p>'+esc(s.emotion.owner+' · '+s.emotion.before+' → '+s.emotion.after)+'</p><p>'+esc(s.emotion.view+' · '+s.emotion.why)+'</p>':'')+field('为什么在这里切','cutNote',s.cut||'')+field('交给 Seedance 的表演','perfNote',s.performance||'')+'</details>'+
- '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句'+((s.dialogue||[]).some(l=>l.voicePending)?' · 待配':'')+'</summary>'+((s.dialogue||[]).some(l=>l.voicePending)?'<p class="hint">'+esc(pendingVoiceMessage(s.dialogue.find(l=>l.voicePending)))+'</p>':'')+'<label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','补配本镜缺失对白')+'</details>'+
+ '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句'+((s.dialogue||[]).some(l=>l.voicePending)?' · 待配':'')+'</summary>'+((s.dialogue||[]).some(l=>l.voicePending)?'<ul class="hint">'+s.dialogue.filter(l=>l.voicePending).map(l=>'<li>'+esc(l.speaker+' · '+pendingVoiceMessage(l))+'</li>').join('')+'</ul>':'')+'<label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','补配本镜缺失对白')+'</details>'+
  '<div class="sep"></div><div class="row">'+button('quickAI','AI 改这一镜')+button('quickOut','导出本镜')+'</div>';
  const primary=host.querySelector('.quickSection');
  host.querySelector('h3').insertAdjacentHTML('afterend','<div class="quickPlayback">'+button('playShot','单镜回放')+'</div>');
@@ -1075,7 +1098,9 @@ function compositionPanel(s,host){
  }
  $('draftVoice').onclick=()=>{const lines=readLines();if(!lines)return;edit(()=>{let at=0;for(const l of lines){l.frame??=at;at=l.frame+Math.max(6,Math.round(l.text.length*4));}s.dialogue=lines;},{visual:false,retime:false});};
  $('makeVoice').onclick=()=>{const lines=readLines();if(!lines)return;
- working('合成参考对白',async()=>{const {job}=await api('voice',{shot:{...s,dialogue:lines},roles:referenceCast(),title:p.title,script:p.script});const result=await poll(job,'合成参考对白');snapshot();s.dialogue=result.dialogue;s.frames=result.frames;modified();redraw();await saveTaskEdits(job);status('参考对白已保存。');});};
+ working('合成参考对白',async()=>{const {job}=await api('voice',{shot:{...s,dialogue:lines},roles:referenceCast(),title:p.title,script:p.script});const result=await poll(job,'合成参考对白');snapshot();s.dialogue=result.dialogue;s.frames=result.frames;modified();redraw();await saveTaskEdits(job);
+ const pending=s.dialogue.filter(line=>line.voicePending);
+ status(pending.length?'已保存台词，'+pending.length+' 句待重新配音。'+pending[0].voicePending:'参考对白已保存。');});};
 }
 function interactionPanel(s,host){
  const blocks=set().blocks||[],actors=s.actions.map(a=>p.roles.find(r=>r.id===a.actor)).filter(Boolean);
@@ -2161,6 +2186,24 @@ async function repairReviewedShots(){
    }
    status(p.visualReview.rows.some(r=>r.result==='返修')?'三轮复查仍有返修项，已保留工程与证据，可继续返修。':'返修完成，复查没有高优先返修项。');
 }
+function exportUsesPreviousDraft(){
+ if(singleShotEditor||awaitingRehearsal())return false;
+ const input=inputForOutline();
+ return input.script!==(p.script||'').trim()||
+  (p.settingsDraft!==undefined&&input.settings!==(p.settings||'').trim());
+}
+function updateExportVersion(){
+ $('previousDraftNotice').hidden=!exportUsesPreviousDraft();
+}
+function confirmExportVersion(onConfirm){
+ if(!exportUsesPreviousDraft())return false;
+ pause();
+ dialog('新稿尚未排演','<p>当前镜头来自上一版剧本或设定。可先按新稿排演，也可明确导出当前保存的镜头。</p>'+
+  '<div class="row">'+button('goRehearseDraft','前往拆剧本')+button('confirmPreviousExport','导出上一版')+'</div>');
+ $('goRehearseDraft').onclick=()=>{closeDialog();showPage('script');$('scriptInput').focus();};
+ $('confirmPreviousExport').onclick=()=>{closeDialog();void onConfirm();};
+ return true;
+}
 function showExportResult(res){
  lastOut=res.path;
  dialog('参考包已导出',(res.preview?'<video id="finalPlayback" controls playsinline preload="metadata" style="width:100%;max-height:54vh;background:#111" src="'+esc(res.preview)+'"></video>':'')+
@@ -2185,14 +2228,15 @@ async function runExportWorker(job){
   await api('export-worker-finish',{job,value});
  }catch(error){await api('export-worker-finish',{job,error:error.message}).catch(()=>{});}
 }
-async function exportFilm(single=false,overlapAccepted=false){
+async function exportFilm(single=false,{overlapAccepted=false,previousAccepted=false}={}){
  if(!stage.hasWebGL)return status('浏览器不支持 WebGL，无法导出视频。');
  if(busy)return;
+ if(!previousAccepted&&confirmExportVersion(()=>exportFilm(single,{previousAccepted:true})))return;
  const selectedShots=single===true?[shot()]:p.shots;
  const surfaceWarnings=[...new Set(selectedShots.flatMap(s=>groundOverlaps(p,s)))];
  if(surfaceWarnings.length&&!overlapAccepted){
   dialog('发现地面重叠',surfaceWarnings.map(line=>'<p class="warn">'+esc(line)+'</p>').join('')+button('confirmOverlapExport','仍然导出预览'));
-  $('confirmOverlapExport').onclick=()=>{closeDialog();void exportFilm(single,true);};return;
+  $('confirmOverlapExport').onclick=()=>{closeDialog();void exportFilm(single,{overlapAccepted:true,previousAccepted});};return;
  }
  pause();busy=true;thumbToken++;abortExport=false;const project=clone(p),exportRevision=rev;
  const wholeAudio=single===true&&p.audioMode!=='dialogue-only'?clone(p):project;
@@ -2343,7 +2387,9 @@ function wire(){
   };
  };
  $('exportPreflight').onclick=()=>{
-  const check=clone(p);dialog('导出前检查','<p role="status" id="preflightText">正在核对镜头总帧、对白与剪点…</p>');
+  const check=clone(p),previous=exportUsesPreviousDraft();
+  const version=previous?'<p class="warn">新稿尚未排演，以下检查的是上一版镜头。</p>':'';
+  dialog('导出前检查',version+'<p role="status" id="preflightText">正在核对镜头总帧、对白与剪点…</p>');
   const message=$('preflightText');
   void api('export-preflight',check,AbortSignal.timeout(8000)).then(result=>{
    message.textContent='输入通过：'+result.shots+' 镜，'+result.frames+' 帧，'+result.dialogue+' 句已备对白。'+
@@ -2477,16 +2523,19 @@ function wire(){
  });
  resizeRail.observe($('cutScroller'));
  $('autoRepair').onclick=()=>working('自动返修并复查',repairReviewedShots);
- $('reviewExport').onclick=async()=>{
-   if(busy)return;let accepted=false;
+ async function reviewAndExport(previousAccepted=false){
+   if(busy)return;
+   if(!previousAccepted&&confirmExportVersion(()=>reviewAndExport(true)))return;
+   let accepted=false;
    await working('审片并导出',async()=>{
      let report=await verifyProduction(true);
      if(!report.accepted){await repairReviewedShots();report=await verifyProduction(true);}
      accepted=report.accepted;review();
      if(!accepted){$('productionChecks').open=true;status(reviewSummaryLabel(report)+'。点镜号可查看证据。');}
    });
-   if(accepted)await exportFilm();
- };
+   if(accepted)await exportFilm(false,{previousAccepted});
+ }
+ $('reviewExport').onclick=()=>reviewAndExport();
  $('visual').onclick=()=>working('AI 看画面审片',auditVisual);
  $('clearance').onclick=()=>working('正在逐帧查穿模',async()=>{
   const report=await verifyProduction(true),q=lastClearance.data;
@@ -2505,7 +2554,10 @@ function wire(){
   clearVoiceSelection();tab=b.dataset.tab;setMode('navigate');inspector();draw();
   const url=new URL(location.href);url.searchParams.set('panel',tab);window.history.replaceState(null,'',url);
  });
- for(const id of ['scriptInput','rulesInput'])$(id).oninput=()=>{$('scriptInput').dataset.dirty='yes';p.scriptDraft=$('scriptInput').value;p.settingsDraft=$('rulesInput').value;detachChangedOutline();rev++;saveSoon();directorSheet();};
+ for(const id of ['scriptInput','rulesInput'])$(id).oninput=()=>applyTextBackup({script:$('scriptInput').value,settings:$('rulesInput').value});
+ window.addEventListener('beforeunload',event=>{
+  if(needsUnloadWarning){event.preventDefault();event.returnValue='';}
+ });
  $('planShots').onclick=()=>{outlineStarted=true;updateDirectorActions();return runOutline(inputForOutline());};
  $('openPreparedShots').onclick=()=>showPage('stage');
  $('verifySave').onclick=()=>void verifySave().catch(error=>status(error.message));
@@ -2577,7 +2629,7 @@ function wire(){
     fresh.planDraft=sourcePlan;bridgeCuts(fresh);conform(fresh,{recordInitial:true,bindDirectorWindows:true});
     fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true,onProgress:(completed,total,id)=>taskStep('正在检查取景与镜头衔接',{completed,total,unit:'镜',detail:'当前镜头 '+id})});
    }
-   if(inEpisode){fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}
+   if(inEpisode){fresh.scriptDraft=$('scriptInput').value;fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}
    await preserveEdits();
    taskStep('正在保存排演后的镜头…');
    if(persistent){
@@ -2833,6 +2885,9 @@ async function boot(){
    fallback.title=projectMeta.episodes.find(e=>e.id===episodeId).name;fallback.script='';fallback.settings='';fallback.shots=fallback.shots.slice(0,1);fallback.shots[0].name='待排镜';fallback.shots[0].dialogue=[];fallback.audioMode='dialogue-only';
   }
   p=upgradeLook(validate(draft||fallback));who=shot().focus;
+  const textKey='stagecut-text-draft:'+ (inEpisode?projectId+':'+episodeId:(new URLSearchParams(location.search).get('demo')||'standalone'));
+  textBackup=createTextDraft({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)},textKey,p);
+  const textRecovery=textBackup.recover();
   singleShotEditor=projectMeta?.singleShot===true;
   if(singleShotEditor){
    p.audioMode??='dialogue-only';
@@ -2894,7 +2949,10 @@ async function boot(){
   showPage(pageFromUrl(),false);
   window.addEventListener('popstate',()=>showPage(pageFromUrl(),false));
   redraw();if(requested>=0){activeCard();revealClip();}
+  updateExportVersion();
   $('saved').textContent=draft?'已恢复工程':inEpisode?'新作品 · 待输入剧本':'示例工程';status('本机工作台已就绪');
+  if(textRecovery?.conflict)offerTextRecovery(textRecovery);
+  else if(textRecovery){applyTextBackup(textRecovery.draft);status('已恢复本机未同步的剧本与设定。');}
   if(firstLaunch&&page==='script'&&!requestedSettings)$('scriptInput').focus();
   void refreshWorkReadiness();
   document.body.dataset.ready='true';if(requestedSettings)openSettings();else void recoverJobs();stage.ready.then(draw).catch(e=>status(e.message));

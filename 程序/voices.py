@@ -2,6 +2,7 @@
 from array import array
 from voicefiles import dialogue_events,prepare_line,writewav,SPF
 import minimax_voice as mm
+from voice_duration import check_voice_duration, VoiceDurationError
 from qwen_local_voice import VOICES as QWEN_VOICES,local_available,local_speak
 import base64,hashlib,json,math,os,re,shutil,subprocess,sys,tempfile,wave
 from functools import lru_cache
@@ -101,6 +102,10 @@ def speak(text,voice,wpm,cache,ffmpeg,native=None):
                 (d/'line.mp3').replace(dest)
         raw=subprocess.check_output([ffmpeg,'-v','error','-i',str(dest),'-f','s16le','-ac','1','-ar',str(RATE),'-'],timeout=45)
         if len(raw)<1000 or not any(raw):raise ValueError('引擎没有返回可播放的参考音。')
+        try:check_voice_duration(text,len(raw)//2)
+        except VoiceDurationError:
+            dest.unlink(missing_ok=True)
+            raise
         return dict(clip=base64.b64encode(dest.read_bytes()).decode(),samples=len(raw)//2,voice=selected,voiceProvider=engine,wpm=wpm)
 
     if native and native in native_voices():
@@ -130,10 +135,14 @@ def minimax_line(text,role,line,context,cache,ffmpeg,activity=None):
     if dest.is_file():
         try:
             saved=json.loads(dest.read_text(encoding='utf8'))
-            if saved.get('clip') and saved.get('samples',0)>0:return saved
+            if saved.get('clip') and saved.get('samples',0)>0:
+                check_voice_duration(text,saved['samples'])
+                return saved
+        except VoiceDurationError:dest.unlink(missing_ok=True)
         except (ValueError,OSError,AttributeError):pass
     if activity:activity('正在等待 MiniMax 返回配音')
     made=mm.synth(request,ffmpeg)
+    check_voice_duration(text,made['samples'])
     with tempfile.NamedTemporaryFile('w',dir=cache,delete=False,encoding='utf8') as f:
         tmp=Path(f.name)
         try:
@@ -184,8 +193,9 @@ def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False,progress=None):
                     if defer and context.get('voiceError'):raise mm.ConnectionUnavailable(context['voiceError'])
                     made=minimax_line(text,role,line,context,cache,ffmpeg,
                                       (lambda detail:progress(index,len(lines),line['speaker'],detail)) if progress else None)
+                check_voice_duration(text,made['samples'])
             except (ValueError,OSError,subprocess.SubprocessError,RuntimeError) as exc:
-                if not defer:raise
+                if not defer and (replace or not isinstance(exc,VoiceDurationError)):raise
                 if not local and isinstance(exc,mm.ConnectionUnavailable):context['voiceError']=str(exc)
                 line['voicePending']=str(exc)
                 continue

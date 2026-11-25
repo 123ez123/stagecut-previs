@@ -110,6 +110,8 @@ module.exports = async function verifyWorkbench({origin, browser, errors}) {
   assert.equal(await evaluate("document.querySelector('#operationLog').open"),false);
   assert.equal(await evaluate("performance.getEntriesByType('resource').filter(e=>e.name.endsWith('/api/operation-log')).length"),0);
   await click('#operationLog > summary');
+  // Chrome 聚焦滚动中的模态框时可能移动折叠项。仍未展开时重新量位置并点一次。
+  if(!await evaluate("document.querySelector('#operationLog').open"))await click('#operationLog > summary');
   try {
     await until("document.querySelector('#operationLogEntries').textContent.includes('新建项目')",'展开后读取日志');
   } catch (error) {
@@ -126,4 +128,24 @@ module.exports = async function verifyWorkbench({origin, browser, errors}) {
   assert.equal(await evaluate("document.querySelector('#operationLog').open"),false,'重新打开时默认折叠日志');
   assert.deepEqual(errors,[]);
   console.log('通过：运行日志默认折叠，按需请求，显示成功及失败状态，省略原始输入。');
+  await click('#aiClose');
+  await click('[data-page="script"]');
+  await until("document.querySelector('#saved').textContent==='已自动保存'");
+  // 同一浏览器事件里录入最后一句并刷新，确保服务端 550ms 的自动保存来不及掩盖回归。
+  await evaluate(`(()=>{const area=document.querySelector('#scriptInput');area.value+=' 地上有水。';
+    area.dispatchEvent(new Event('input',{bubbles:true}));location.reload();})()`);
+  await until("document.body.dataset.ready==='true'&&document.querySelector('#scriptInput').value.endsWith('地上有水。')",'立即刷新后恢复新输入');
+  await click('[data-page="script"]');
+  await until("!document.querySelector('#previousDraftNotice').hidden");
+  await click('#export');
+  await until("!!document.querySelector('#confirmPreviousExport')",'新稿未排演时先确认版本');
+  await click('#goRehearseDraft');
+  assert(await evaluate("!document.querySelector('#scriptPage').hidden&&stagecut.project.shots.length===3"));
+  await click('[data-page="review"]');await click('#reviewExport');
+  await until("!!document.querySelector('#confirmPreviousExport')",'审片导出也先确认版本');
+  await click('#dismiss');await click('[data-page="script"]');
+  await field('#scriptInput','场1：门口\n蓝青站在门边。\n蓝青：先别走。');
+  await until("document.querySelector('#previousDraftNotice').hidden");
+  console.log('通过：输入后立即刷新恢复剧本，新稿无法静默导出上一版。');
+
 };

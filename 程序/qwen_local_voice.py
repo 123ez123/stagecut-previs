@@ -15,6 +15,8 @@ import tempfile
 import threading
 import wave
 
+from voice_duration import check_voice_duration, VoiceDurationError
+
 
 MODEL_REVISION = '1c6c0ff58c43afa8df571facde2efa077efd85e2'
 VOICES = {'Vivian', 'Dylan', 'Uncle_Fu'}
@@ -116,19 +118,30 @@ def local_speak(text, voice_id, emotion, wpm, cache, ffmpeg):
     key = hashlib.sha256(json.dumps([MODEL_REVISION, 1, request], sort_keys=True,
                                     ensure_ascii=False).encode()).hexdigest()
     dest = cache / ('qwen-'+key+'.mp3')
-    if not dest.is_file():
-        with tempfile.TemporaryDirectory(dir=cache) as folder:
-            wav, mp3 = Path(folder) / 'line.wav', Path(folder) / 'line.mp3'
-            _request(dict(request, path=str(wav), seed=int(key[:8], 16)))
-            subprocess.run([ffmpeg, '-v', 'error', '-i', str(wav), '-ac', '1', '-ar', '24000',
-                            '-c:a', 'libmp3lame', '-q:a', '3', str(mp3)],
-                           check=True, capture_output=True, timeout=60)
-            mp3.replace(dest)
-    pcm = subprocess.check_output([ffmpeg, '-v', 'error', '-i', str(dest), '-f', 's16le',
-                                   '-ac', '1', '-ar', '48000', '-'], timeout=60)
-    if len(pcm) < 1000 or not any(pcm):
-        raise ValueError('本地配音返回了空音频。')
-    return base64.b64encode(dest.read_bytes()).decode(), len(pcm) // 2
+    def read_audio(path):
+        pcm = subprocess.check_output([ffmpeg, '-v', 'error', '-i', str(path), '-f', 's16le',
+                                       '-ac', '1', '-ar', '48000', '-'], timeout=60)
+        if len(pcm) < 1000 or not any(pcm):
+            raise ValueError('本地配音返回了空音频。')
+        samples = len(pcm) // 2
+        check_voice_duration(text, samples)
+        return base64.b64encode(path.read_bytes()).decode(), samples
+
+    if dest.is_file():
+        try:
+            return read_audio(dest)
+        except VoiceDurationError:
+            # 旧版可能缓存过重复念词。清理这一条，下次合成改用新采样种子。
+            dest.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as folder:
+        wav, mp3 = Path(folder) / 'line.wav', Path(folder) / 'line.mp3'
+        _request(dict(request, path=str(wav), seed=int.from_bytes(os.urandom(4), 'big')))
+        subprocess.run([ffmpeg, '-v', 'error', '-i', str(wav), '-ac', '1', '-ar', '24000',
+                        '-c:a', 'libmp3lame', '-q:a', '3', str(mp3)],
+                       check=True, capture_output=True, timeout=60)
+        result = read_audio(mp3)
+        mp3.replace(dest)
+    return result
 
 
 def _worker(model_path):
