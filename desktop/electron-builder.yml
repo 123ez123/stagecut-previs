@@ -15,7 +15,6 @@ mac:
   hardenedRuntime: false
   target:
     - dmg
-    - zip
   extendInfo:
     NSMicrophoneUsageDescription: 用于单镜头制作中的语音输入。
 win:

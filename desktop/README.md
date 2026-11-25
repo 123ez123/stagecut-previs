@@ -8,7 +8,7 @@ npm run --prefix desktop prepare:runtime
 npm run --prefix desktop package -- --mac --arm64
 ```
 
-Intel Mac 使用 `--mac --x64`，Windows x64 使用 `--win --x64`。Windows 安装程序、Mac DMG 和 ZIP 位于 `desktop/dist`。构建前修改前端源文件的话，先运行 `npm ci --prefix 程序` 和 `npm run --prefix 程序 build`。
+Intel Mac 使用 `--mac --x64`，Windows x64 使用 `--win --x64`。Windows 安装程序、Mac DMG 位于 `desktop/dist`。构建前修改前端源文件的话，先运行 `npm ci --prefix 程序` 和 `npm run --prefix 程序 build`。
 
 GitHub Actions 分别在原生三种运行环境打包。Windows 先执行静默安装，再启动安装后的程序跑完整回归。每种环境都测试中文项目路径、保存重开、预览播放和 MP4/XML 导出。测试用独立本机目录，人工逐行建镜和静音工程可以在没有 AI 密钥的情况下复测。
 
