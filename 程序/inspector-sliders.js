@@ -11,6 +11,30 @@ function bounds(id){
  return [['attack','release'].includes(cue)?1:0,14400];
 }
 
+function enableWheelNudge(range){
+ let pending=0,lastTime=0;
+ range.title ||= '滚轮向上增加，向下减少；方向键微调';
+ range.onwheel=event=>{
+  if(range.disabled||event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||
+     event.shiftKey||!event.deltaY||Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
+  // 事件只挂在滑杆上。鼠标离开后，面板和时间线分别使用各自原有的滚动方式。
+  event.preventDefault();
+  const direction=Math.sign(event.deltaY);
+  if(event.timeStamp-lastTime>220||Math.sign(pending)!==direction)pending=0;
+  lastTime=event.timeStamp;
+  // 普通滚轮一格只改一步；触控板的小像素增量先累计，缩放手势交还浏览器。
+  pending+=event.deltaMode===0?event.deltaY:direction*32;
+  if(Math.abs(pending)<32)return;
+  pending=0;
+  const previous=range.value;
+  if(direction<0)range.stepUp();else range.stepDown();
+  if(range.value===previous)return;
+  range.dispatchEvent(new Event('input',{bubbles:true}));
+  range.dispatchEvent(new Event('change',{bubbles:true}));
+ };
+ range.onpointerleave=()=>{pending=0;};
+}
+
 export function upgradeNumericControls(host){
  for(const input of host.querySelectorAll('input[type=number]:not([hidden])')){
   const previous=input.closest('.rangeField')?.querySelector('input[type=range]');
@@ -52,4 +76,5 @@ export function upgradeNumericControls(host){
   }
   refresh();
  }
+ for(const range of host.querySelectorAll('input[type=range]'))enableWheelNudge(range);
 }

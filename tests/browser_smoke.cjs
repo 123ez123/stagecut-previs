@@ -314,6 +314,19 @@ async function run(){
   await checkFieldRow('#inspector .speedReading');
   assert.equal(await evaluate("document.querySelector('.speedUnit').textContent"),'km/h');
   assert(await evaluate("!!document.querySelector('#speedSubject') && !!document.querySelector('#cameraSeconds') && !!document.querySelector('#camEase')"));
+  // 数值转换的滑杆和原生机位滑杆走不同布局，两种都要在真实浏览器量尺寸。
+  async function sliderSize(selector){
+    return evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)}),r=el.getBoundingClientRect();
+      return {width:Math.round(r.width),hit:r.height,overflow:inspector.scrollWidth-inspector.clientWidth};})()`);
+  }
+  for(const width of [1440,1024]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:false});
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    const size=await sliderSize('#cameraSecondsSlider');
+    assert(size.width>=135&&size.hit>=24&&size.overflow<=1,JSON.stringify({width,size}));
+    console.log('速度滑杆实测',width,size);
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
   const originalShot=await evaluate("stagecut.project.shots[stagecut.current]");
   const newEase=originalShot.camEase==='渐快'?'渐慢':'渐快';
   await evaluate("const ease=document.getElementById('camEase');ease.value="+JSON.stringify(newEase)+";ease.dispatchEvent(new Event('change',{bubbles:true}));");
@@ -395,6 +408,23 @@ async function run(){
   await click('[data-tab="shot"]');await click('#endKey');await click('#lensOptions > summary');
   const rollKeys="stagecut.project.shots[stagecut.current].cameras.map(c=>c.roll||0)";
   const beforeRoll=await evaluate(rollKeys);
+  const railPositions="['boardScroller','cutScroller'].map(id=>document.getElementById(id).scrollLeft)";
+  const priorRails=await evaluate(railPositions);
+  // 模拟高精度触控板的细小增量；同一格内的小动作不应逐事件提交。
+  const wheelBurst=values=>evaluate(`(()=>{for(const deltaY of ${JSON.stringify(values)}){
+    document.getElementById('rollKeyRange').dispatchEvent(new WheelEvent('wheel',{deltaY,bubbles:true,cancelable:true}));
+  }return ${rollKeys};})()`);
+  assert.deepEqual(await wheelBurst([-8,-8,-8]),beforeRoll);
+  assert.deepEqual(await wheelBurst([-8]),[beforeRoll[0],beforeRoll[1]+1]);
+  assert.deepEqual(await wheelBurst([32]),beforeRoll);
+  const rollPoint=await evaluate(`(async()=>{const input=document.querySelector('#rollKeyRange');input.scrollIntoView({block:'center'});
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=input.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+  await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:-120,...rollPoint});
+  await until(rollKeys+'[1]==='+String(beforeRoll[1]+1),'鼠标滚一格只改当前机位一度');
+  assert.deepEqual(await evaluate(railPositions),priorRails);
+  await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:120,...rollPoint});
+  await until(rollKeys+'[1]==='+String(beforeRoll[1]),'反向滚轮回原值');
+  assert.deepEqual(await evaluate(rollKeys),beforeRoll);
   await adjustSlider('rollKeyRange','ArrowRight');
   assert.deepEqual(await evaluate(rollKeys),[beforeRoll[0],beforeRoll[1]+1]);
   await click('#rollZero');assert.equal((await evaluate(rollKeys))[1],0);

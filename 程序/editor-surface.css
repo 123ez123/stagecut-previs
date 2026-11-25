@@ -79,3 +79,37 @@
 #inspector :is(.duo,.trip):has(.inspectorSlider){grid-template-columns:minmax(0,1fr)}
 #inspector input[hidden]{display:none!important}
 #inspector .rangeField output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+
+/* 数值字段过去给数字框预留了 90px。标签按文字取宽，轨道使用整行剩下的空间。 */
+/* 属性重绘会主动还原滚动位置，关闭浏览器二次锚定，连续滚动时滑杆保持在指针下。 */
+#inspector{container-type:inline-size;overflow-anchor:none}
+#inspector label:has(>.inspectorSlider input[type=range]){
+ grid-template-columns:fit-content(7em) minmax(0,1fr);
+ column-gap:8px;
+}
+#inspector .rangeField{grid-template-columns:fit-content(7em) minmax(0,1fr) max-content}
+#inspector .inspectorSlider{align-self:center}
+#shotSettings #inspector input[type=range]:not([hidden]){
+ appearance:none;display:block;width:100%;min-width:0;height:26px;margin:0;padding:0;
+ background:transparent;border:0;box-shadow:none;cursor:pointer;
+ --slider-track:color-mix(in srgb,var(--ink) 42%,var(--surface));
+}
+#inspector input[type=range]::-webkit-slider-runnable-track{
+ height:3px;border-radius:3px;background:var(--slider-track);
+}
+#inspector input[type=range]::-webkit-slider-thumb{
+ appearance:none;width:11px;height:11px;margin-top:-4px;border-radius:50%;background:var(--lime);
+}
+#inspector input[type=range]::-moz-range-track{height:3px;border-radius:3px;background:var(--slider-track)}
+#inspector input[type=range]::-moz-range-thumb{width:11px;height:11px;border:0;border-radius:50%;background:var(--lime)}
+#inspector input[type=range]:is(:hover,:focus-visible){--slider-track:color-mix(in srgb,var(--ink) 64%,var(--surface))}
+#inspector input[type=range]:disabled{opacity:.45;cursor:default}
+/* 窄栏将读数放在名称右边，滑杆单独占下一行，保留微调行程。 */
+@container (max-width:300px){
+ #inspector label:has(>.inspectorSlider input[type=range]),#inspector :is(.rangeField,.speedRamp){
+  grid-template-columns:minmax(0,1fr) auto;row-gap:0;
+ }
+ #inspector .inspectorSlider{display:contents}
+ #inspector :is(.inspectorSlider,.rangeField,.speedRamp)>input[type=range]{grid-column:1/-1;grid-row:2}
+ #inspector :is(.inspectorSlider,.rangeField,.speedRamp)>output{grid-column:2;grid-row:1}
+}
