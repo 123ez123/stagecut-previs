@@ -239,7 +239,7 @@ def review_episode(outline, script, settings, ask, schema):
                            shots=round(length,2),drift=abs(length-budget)>max(1.5,budget*.15)))
     summary = [{k:c[k] for k in ('id','beat','alsoCovers','framing','view','owner','seconds',
                                  'source','purpose','knowledge','cut','carry')} |
-               {'camera':c['previs']['checks']['camera'],'rhythm':c['previs']['checks']['rhythm'],
+               {'entry':c.get('entry',''),'blocking':c.get('blocking',''),'camera':c['previs']['checks']['camera'],'rhythm':c['previs']['checks']['rhythm'],
                 'cameraIntent':c.get('cameraIntent'),'screen':c.get('screen')} for c in cards]
     def validate(data):
         if (not data['peakShots'] or len(set(data['peakShots']))!=len(data['peakShots']) or
@@ -255,6 +255,9 @@ def review_episode(outline, script, settings, ask, schema):
         'transitions 检查逐场开头能否回应前场结束时的信息、动作或声音，若只有一场就查开头与落幅。'
         'peakShots 从给定候选选落地镜号。findings 只写需要核对的镜号及可见、可听的观察和建议，'
         '每条 shot 只填一个现有镜号，涉及剪点时在 observation 中写出相邻镜号。'
+        'direction 是拆镜前的全片创作意图。具体切入点、台词跨切、反应停留和出镜点以复核后的 cards 为准。'
+        '如果相邻导演卡互相接得上，仅初步设想的切点与现卡不同，直接用现卡在 rhythm 和 transitions 记录实际做法，不列为需改。不要要求返修改回早期切点。'
+        '只把逐镜方案仍违背剧本、设定、主视点或明示的全片节奏约束列为需改。'
         '优先查提前泄露、不在场的眼位、重复交代、镜长超预算和高潮后突然收掉。'
         '若特写仍主要交代站位，或该拍听者反应却把画面一直留在说话者身上，指出漏掉的可见内容及镜号。'
         'level 填需改仅限卡面已经明确存在未覆盖的动作或观众信息、矛盾、关键画面出现后马上切掉、用一张持久的脸覆盖多个已区分的情节动作；'

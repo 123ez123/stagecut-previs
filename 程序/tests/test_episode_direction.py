@@ -113,12 +113,14 @@ class EpisodeDirectionTests(unittest.TestCase):
         validate_perspective(direction,book,'')
 
     def test_review_checks_all_groups_and_peaks_on_the_correct_shot(self):
-        book=outline();book['cards']=[card(1,6),card(2,3)]
+        book=outline();book['cards']=[card(1,6),card(2,3,entry='从抬手动作接进来')]
         review=dict(peakShots=['D001'],dramaticArc='确认灯亮',rhythm='等待后发令',transitions='承接灯光',findings=[])
         def ask(prompt,schema,validate,images):
             self.assertIn('D001',prompt)
             self.assertIn('D002',prompt)
             self.assertIn('留白',prompt)
+            self.assertIn('以复核后的 cards 为准',prompt)
+            self.assertIn('从抬手动作接进来',prompt)
             self.assertEqual(schema['properties']['peakShots']['items']['enum'],['D002'])
             self.assertEqual(schema['properties']['findings']['items']['properties']['shot']['enum'],['D001','D002'])
             with self.assertRaisesRegex(ValueError,'真正覆盖'):
