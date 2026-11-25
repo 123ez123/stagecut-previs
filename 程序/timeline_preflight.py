@@ -1,6 +1,7 @@
 """在昂贵渲染前检查剪辑输入；公开交付目录前，逐项核对 XML 与实际文件。"""
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 from xml.etree import ElementTree as ET
 import json
 import subprocess
@@ -19,7 +20,8 @@ def resolve_file(url,final,temp):
     if u.scheme!='file' or u.netloc or u.query or u.fragment:
         raise ValueError('时间线包含无效的本机素材路径。')
     try:
-        relative=Path(unquote(u.path)).resolve().relative_to(final.resolve())
+        # Windows 的 file:///C:/... 需要还原盘符，不能直接把 URL 中的斜线当本机路径。
+        relative=Path(url2pathname(u.path)).resolve().relative_to(final.resolve())
         actual=(temp/relative).resolve()
         actual.relative_to(temp.resolve())
     except ValueError:

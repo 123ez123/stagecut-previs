@@ -231,9 +231,11 @@ def audio_tracks(p,folder,names,ffmpeg):
         subprocess.run([ffmpeg,'-v','error','-y','-i',str(video),'-i',str(audio),'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a',codec,*(['-b:a','160k'] if codec=='aac' else []),'-movflags','+faststart',str(dest)],check=True,timeout=180)
     events=dialogue_events(p)
     for e in events:
-        with tempfile.NamedTemporaryFile(suffix='.audio') as src:
-            src.write(base64.b64decode(e['line']['clip'],validate=True));src.flush()
-            voice=array('h');voice.frombytes(wav_pcm(['-i',src.name]))
+        with tempfile.TemporaryDirectory(prefix='stagecut-audio-') as directory:
+            # 关闭写入句柄后再让外部编码器读取，兼容 Windows 文件锁。
+            src=Path(directory)/'line.audio'
+            src.write_bytes(base64.b64decode(e['line']['clip'],validate=True))
+            voice=array('h');voice.frombytes(wav_pcm(['-i',str(src)]))
         prepare_line(lines,e,voice)
     cursor=0
     with wave.open(str(whole),'wb') as all_audio:
