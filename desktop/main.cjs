@@ -16,6 +16,7 @@ if (process.env.STAGECUT_SOFTWARE_GPU === '1') {
 let window;
 let service;
 let serviceUrl;
+let lastPage;
 let closing = false;
 let asking = false;
 let logPath;
@@ -125,12 +126,18 @@ function createWindow() {
   allowNavigation(window.webContents, serviceUrl);
   window.once('ready-to-show', () => window?.show());
   window.on('closed', () => { window = undefined; });
+  const rememberPage = (_event, url) => { if (parsedUrl(url)?.origin === serviceUrl.origin) lastPage = url; };
+  window.webContents.on('did-navigate', rememberPage);
+  window.webContents.on('did-navigate-in-page', (event, url, isMainFrame) => {
+    if (isMainFrame) rememberPage(event, url);
+  });
   window.webContents.on('will-prevent-unload', event => {
     const button = dialog.showMessageBoxSync(window, {type: 'warning', message: '还有未保存的修改',
       buttons: ['继续编辑', '离开'], defaultId: 0, cancelId: 0});
     if (button === 1) event.preventDefault();
+    else closing = false;
   });
-  void window.loadURL(serviceUrl.href);
+  void window.loadURL(lastPage || serviceUrl.href);
 }
 
 function menuFor(runtime) {

@@ -43,7 +43,7 @@ async function test() {
     await page.locator('.scriptAdvanced summary').click();
     await page.locator('#manual').click();
     await page.waitForFunction(() => window.stagecut.project.shots.length === 2);
-    await page.locator('[data-page="stage"]').click();
+    await page.locator('#openPreparedShots').click();
     await page.locator('#stagePage').waitFor();
     assert.equal(await page.locator('#webglNotice').isVisible(), false, '安装版应能启用 WebGL');
     console.log('客户端已建两镜并保存，进入排镜');

@@ -1980,7 +1980,7 @@ async function working(title,fn,onError,{background=false}={}){
   else dialog('操作未完成','<p role="alert">'+esc(e.message)+'</p>');
   status(e.message);onError?.(e,dock?.body||$('dlgBody'));
  }
- finally{stopProgress();busy=false;if(dock)updateDirectorActions();scheduleThumbs();}
+ finally{stopProgress();busy=false;if(dock||page==='script')updateDirectorActions();scheduleThumbs();}
 }
 function connectCandidate(project,index){
  // 只回写本镜。相邻镜的站位、道具和机位作为接点证据，导演先前的编辑继续保留。
@@ -2302,7 +2302,7 @@ function showExportResult(res){
  lastOut=res.path;
  dialog('参考包已导出',(res.preview?'<video id="finalPlayback" controls playsinline preload="metadata" style="width:100%;max-height:54vh;background:#111" src="'+esc(res.preview)+'"></video>':'')+
   '<p>'+res.shots+' 段视频 · '+res.total+' 帧 · 24 fps</p><p>'+esc(res.review?.accepted?'六项复核通过':'工作预览 · '+reviewSummaryLabel(res.review))+'</p>'+
-  (res.warnings||[]).map(line=>'<p class="warn">'+esc(line)+'</p>').join('')+'<p class="hint">'+esc(res.path)+'</p><p>用「Seedance参考」里的 MP4 和同名提示词。达芬奇导入「时间线.xml」。</p><div class="row">'+button('reveal','在访达中显示')+'</div>');
+  (res.warnings||[]).map(line=>'<p class="warn">'+esc(line)+'</p>').join('')+'<p class="hint">'+esc(res.path)+'</p><p>用「Seedance参考」里的 MP4 和同名提示词。达芬奇导入「时间线.xml」。</p><div class="row">'+button('reveal','打开导出文件夹')+'</div>');
  $('reveal').onclick=()=>api('reveal',{path:res.path});status('导出完成。');
 }
 async function renderBinary(route,bytes){
