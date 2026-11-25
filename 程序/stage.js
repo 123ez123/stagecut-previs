@@ -24,6 +24,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 const V=(x,y,z)=>new T.Vector3(x,y,z);
 const clamp=T.MathUtils.clamp,mix=T.MathUtils.lerp,rad=T.MathUtils.degToRad;
 const materialCache=new Map(),geometryCache=new Map();
+const flagColors={红:'#e33b30',黄:'#fdc639',蓝:'#317ce0',绿:'#37a966',白:'#f5f5ef',黑:'#292929'};
 function mat(color){if(!materialCache.has(color))materialCache.set(color,new T.MeshStandardMaterial({color,roughness:.84}));return materialCache.get(color);}
 function shape(key,create){if(!geometryCache.has(key))geometryCache.set(key,create());return geometryCache.get(key);}
 const sphere=shape('sphere',()=>new T.SphereGeometry(1,24,16)),cube=shape('cube',()=>new T.BoxGeometry(1,1,1)),rod=shape('rod',()=>new T.CylinderGeometry(1,1,1,14));
@@ -375,7 +376,7 @@ export class Stage{
   this.propVariants['盒子']=[box(this.prop,'#c99a51',0,0,0,.16,.12,.13)];
   this.propVariants['信封']=[box(this.prop,'#eee0a7',0,0,0,.22,.14,.018)];
   const flag=group(this.prop);box(flag,'#594536',0,.36,0,.025,.76,.025);
-  box(flag,'#fdc639',.215,.565,0,.43,.31,.018);
+  this.flagCloth=box(flag,'#fdc639',.215,.565,0,.43,.31,.018);
   this.propVariants['信号旗']=[flag];
   this.propVariants['光点']=[ball(this.prop,'#ffe082',0,0,0,.08)];
   if(!opts.offscreen&&this.hasWebGL){
@@ -716,6 +717,9 @@ export class Stage{
     this.prop.rotation.x=surface?-Math.PI/2:0;this.prop.position.y+=.006;this.prop.rotation.y=.1;this.prop.rotation.z=0;this.prop.visible=true;
     if(which==='信号旗'){
      // 旗杆的局部原点在握点。举旗与落旗共享两端姿态，便于让剪点对齐。
+     // 旗色可能是观众必须读到的信号。明确写了颜色就用对应材质，未指定时沿用旧的黄旗。
+     const named=(prop.name||'').match(/(红|黄|蓝|绿|白|黑)(?:色)?(?:信号)?旗/)?.[1];
+     this.flagCloth.material=mat(flagColors[named]||flagColors.黄);
      const holder=this.cast[prop.fromActor];this.prop.rotation.y=holder?.p.rotation.y||0;
      const up=-.12,down=-1.95,mode=prop.flagMotion||'举稳',beat=prop.at??.5;
      const half=Math.min(.12,5/Math.max(1,shot.frames-1)),u=T.MathUtils.smoothstep(t,beat-half,beat+half);

@@ -40,7 +40,10 @@ def check_cards(cards,beats,script,cast,ids,quota=None,*,settings="",require_pla
         if c['beat']<previous:raise ValueError('导演单节拍次序倒置')
         previous=c['beat'];covered.update(indices)
         if len({beats[int(i)-1]['scene'] for i in indices})!=1:raise ValueError('一个镜头不能跨实际场地')
-        if any(not isinstance(c.get(k),str) or not c[k].strip() for k in NOTES+('owner',)):raise ValueError('导演镜头卡缺少观看目的、信息差、站位、接点或方案取舍')
+        missing=[k for k in (*NOTES,'owner') if not isinstance(c.get(k),str) or not c[k].strip()]
+        if missing:
+            where=c.get('id') or f'节拍 {c["beat"]}'
+            raise ValueError(f'{where} 的导演卡字段为空：{", ".join(missing)}。全场视角的 owner 填全场，开头和结尾也写入镜与切出依据。')
         c['source']=resolve_source(c['source'],script,f'导演卡 {c.get("id",len(covered))}')
         if not isfinite(c['seconds']) or not .25<=c['seconds']<=120:raise ValueError('镜长超出范围')
         if require_plan or 'previs' in c:
@@ -80,7 +83,7 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_
         fixtures=[row['name'] for row in outline.get('fixtures',[]) if row['scene'] in scenes]
         brief=dict(beats={n:outline['beats'][n-1] for n in subset},cast=cast,fixtures=fixtures,previous=cards[-2:],settings=settings)
         prompt=METHOD+DIRECTION+SCREEN_NOTE+'\n现在只做第一阶段导演拆镜。给以下节拍逐镜写导演卡。每张只用一条连续原文 source；purpose 写此镜观看目的，knowledge 写角色和观众的信息差，blocking 写站位与视线，entry 写入镜动作，cut 写看得见的切点，carry 写接往下一镜的状态，alternative 写备选及放弃原因（普通镜可写沿用的理由）。purpose 是导演的观看意图，不是新的剧情证据。可写“把注意力转向手表”，但原文只写看表时不能写成“确认了末班时间”；人物转向窗外不等于看见有人进站。任何解释如不能落实到可见原句，写“推测：”并留在导演判断，不写进原文、入镜动作或交接。framing 是构图类型；只有实际从人物眼睛看才选 POV。秒数参考台词或动作。每镜一个主 beat，alsoCovers 填其余覆盖序号。'
-        prompt+=' '+DIRECTOR_NOTE
+        prompt+=' 所有说明字段均写有效内容：客观交代的 owner 可以填全场；开场 entry 写第一帧看见什么；收尾 carry 写如何进入下一场或结束全片；无其他拍法的 alternative 写保留当前拍法的依据。 '+DIRECTOR_NOTE
         prompt+=' 运动表的 object 如果属于 cast，照抄目录中的名字以便拍摄和测速。'
         if any(word in script for word in ('追车','赛车','发车格','车队追','车辆追逐')):
             prompt+='对竞速段，先选观众此刻追哪辆车。切入车手主观前交代前车在画框哪边、两车距离怎样变；切出用同一个轮、标线或路桩接动作。给高速镜写出镜长内的米数、近处静止参照从何处掠过。允许整段做一个有充分变化的长镜；没有新动作、对白或信息的等候与滑行要给出保留理由。'

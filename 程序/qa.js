@@ -61,12 +61,24 @@ export function inspect(p,stage){
    const last=s.frames-1,quarterFrames=new Set([0,.25,.5,.75,1].map(q=>Math.round(q*last))),samples=[];
    const attention=attentionChecks(p,s);
    const frames=new Set(continuityFrames(s,p.fps));
+   const screen=s.directorCard?.screen,checkpointFrames=new Set();let checkpointMiss=0;
+   if(fixture&&screen){
+     // 只检查已经对应到实体的道具。导演指定的可读窗口可能不在首、中、尾。
+     for(const fraction of [.1,.5,.9]){
+       const f=Math.min(last,Math.round((screen.revealAt+screen.readFor*fraction)*p.fps));
+       checkpointFrames.add(f);
+     }
+   }
    if(wheel)for(const sec of [.25,.45,.65,.85,1.05,1.25,1.5])frames.add(Math.min(last,Math.round(sec*p.fps)));
-   for(const f of [...new Set([...frames,...attention.keys()])].sort((a,b)=>a-b)){
+   for(const f of [...new Set([...frames,...checkpointFrames,...attention.keys()])].sort((a,b)=>a-b)){
      stage.at(p,s,f/Math.max(1,last),false);
      readAttention(stage,attention.get(f));
      if(f===0)out.push(...cutFaceIssues(p,prev,s,previousFaces,cutFaces(stage,s)));
      if(f===last)previousFaces=cutFaces(stage,s);
+     if(checkpointFrames.has(f)){
+       const v=fixtureReading(stage,fixture);
+       if(!v.inFrame||v.blocked||v.clear<.65)checkpointMiss++;
+     }
      if(!frames.has(f))continue;
      samples.push(readBlockingFrame(stage,s,f));
      if(wheel)wheelSamples.push({frame:f,...readWheel(stage,wheel)});
@@ -79,7 +91,8 @@ export function inspect(p,stage){
    out.push(...screenTravelIssues(p,s,stage),...signalVisibilityIssues(p,s,stage));
    for(const [id,count] of required)add(s,p.roles.find(r=>r.id===id).name+' 必须留在画内，现有 '+count+'/'+quarterFrames.size+' 个采样点出画。','构图');
    if(wheel){const issue=checkWheel(s,wheel,wheelSamples,p.fps);if(issue)out.push(issue);}
-   if(fixtureMiss)add(s,'拍摄对象「'+fixture.name+'」在 '+fixtureMiss+'/'+quarterFrames.size+' 个采样点遇到画框边缘或遮挡。','道具构图');
+   if(checkpointMiss)add(s,'导演要求从 '+screen.revealAt+' 秒开始看清「'+fixture.name+'」，实际在可读时段有 '+checkpointMiss+'/'+checkpointFrames.size+' 个采样点出画或被挡。','道具构图');
+   else if(fixtureMiss&&!checkpointFrames.size)add(s,'拍摄对象「'+fixture.name+'」在 '+fixtureMiss+'/'+quarterFrames.size+' 个采样点遇到画框边缘或遮挡。','道具构图');
    if(propHidden>=3)add(s,'道具「'+s.prop.name+'」在 '+propHidden+'/'+quarterFrames.size+' 个采样点被实体遮住。','道具遮挡');
    if(propEdge)add(s,'关键道具在 '+propEdge+'/'+quarterFrames.size+' 个采样点贴近画框边缘。','道具构图');
    if(!fixture&&occlusion>=3)add(s,'主体头胸在 '+occlusion+'/'+quarterFrames.size+' 个采样点被其他人物或布景同时遮住。','遮挡');
