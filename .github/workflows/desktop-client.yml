@@ -30,13 +30,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           version: 0.10.10
       - run: npm ci --prefix desktop
@@ -60,7 +60,7 @@ jobs:
         run: |
           export STAGECUT_TEST_APP="$(find "$PWD/desktop/dist" -path '*/StageCut Previs.app/Contents/MacOS/StageCut Previs' -type f -print -quit)"
           npm run --prefix desktop test
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: StageCut-Previs-${{ matrix.name }}
           path: |

@@ -40,12 +40,11 @@ async function test() {
     await page.getByRole('button', {name:'＋ 新建作品',exact:true}).click();
     await directorName(page, '雨后试镜');
     await page.locator('#scriptInput').fill('林越走到窗边，回头看门。\n小禾停到桌前，抬头望向林越。');
-    const manual = page.locator('#manual');
-    if (!await manual.isVisible()) {
-      await manual.evaluate(el => { for (let p = el.parentElement; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true; });
-    }
-    await manual.click();
-    await page.waitForFunction(() => !document.querySelector('#stagePage').hidden && window.stagecut.project.shots.length === 2, {timeout:30000});
+    await page.locator('.scriptAdvanced summary').click();
+    await page.locator('#manual').click();
+    await page.waitForFunction(() => window.stagecut.project.shots.length === 2);
+    await page.locator('#openPreparedShots').click();
+    await page.locator('#stagePage').waitFor();
     await page.locator('#play').click();
     await page.waitForFunction(() => Number(document.querySelector('#seek').value) >= 12);
     await page.locator('#play').click();
