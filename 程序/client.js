@@ -2370,10 +2370,41 @@ function confirmExportVersion(onConfirm){
  return true;
 }
 let generationPanel=null;
+// 每次只保留当前镜的一组静帧。切镜或更改画面后重新取样，迟到的渲染不能覆盖新镜头。
+let packFrameCache=null,packFrameRequest=0;
+async function showPackFrames(project,s){
+ const ticket=++packFrameRequest,version=thumbVersion(s);
+ const current=()=>ticket===packFrameRequest&&page==='generation'&&p===project&&shot()===s;
+ const img=$('packStill'),hint=$('packFrameStatus'),buttons=[...$('packFrameButtons').children];
+ const last=Math.max(0,s.frames-1),frameNumbers=[0,Math.round(last/2),last];
+ $('packTime').textContent=(s.frames/project.fps).toFixed(2)+' 秒 · '+s.frames+' 帧';
+ $('packLens').textContent=[s.scale||s.lens,s.move].filter(Boolean).join(' · ');
+ const reusable=packFrameCache?.project===project&&packFrameCache.shot===s&&packFrameCache.version===version;
+ if(!reusable){
+  const result=(async()=>{
+   if(!stage.hasWebGL)throw Error('当前浏览器无法显示三维预演');
+   const off=new Stage(document.createElement('div'),{offscreen:true});
+   try{
+    off.resize(768,432);off.prepare(project,s);await off.ready;
+    return frameNumbers.map(f=>{off.at(project,s,last?f/last:0);return off.r.domElement.toDataURL('image/jpeg',.85);});
+   }finally{off.dispose();}
+  })();
+  packFrameCache={project,shot:s,version,result,index:1};
+  img.hidden=true;hint.textContent='正在读取预演…';buttons.forEach(b=>{b.disabled=true;b.removeAttribute('aria-pressed');});
+ }
+ const entry=packFrameCache;
+ try{
+  const frames=await entry.result;if(!current())return;
+  const display=i=>{entry.index=i;img.src=frames[i];img.alt=s.name+' · '+buttons[i].textContent;img.hidden=false;hint.textContent='';
+   buttons.forEach((b,k)=>{b.disabled=false;b.setAttribute('aria-pressed',String(i===k));});
+  };
+  buttons.forEach((b,i)=>b.onclick=()=>display(i));display(entry.index);
+ }catch(error){if(current()){packFrameCache=null;img.hidden=true;hint.textContent=error.message||'预演画面读取失败';}}
+}
 function renderGenerationPage(){
  generationPanel?.dispose();generationPanel=null;
  const s=shot(),empty=awaitingRehearsal();
- for(const id of ['generationSelector','generationBody','generationResults'])$(id).hidden=empty;
+ for(const id of ['generationSelector','generationWorkspace','generationResults'])$(id).hidden=empty;
  $('generationEmpty').hidden=!empty;
  $('generationBack').onclick=()=>showPage('script');
  if(empty)return;
@@ -2385,6 +2416,7 @@ function renderGenerationPage(){
   activeCard();inspector();renderGenerationPage();
  };
  const project=p,scope=()=>p===project&&shot().id===s.id;
+ void showPackFrames(project,s);
  const versions=p.generationVersions?.[s.id]||[];
  generationPanel=mountGenerationPack($('generationBody'),{
   project:p,shot:s,settings:p.generationPackSettings?.[s.id],
@@ -2406,16 +2438,20 @@ function renderGenerationPage(){
  const links=$('generationVersions');links.replaceChildren();
  for(const version of versions.slice().reverse()){
   if(!localPackUrl(version.url))continue;
-  const a=document.createElement('a');a.href=version.url;a.download='';a.textContent=version.label+' · 下载';links.append(a);
+  const row=document.createElement('div');row.className='packVersionRow';
+  const title=document.createElement('strong');title.textContent=version.label;row.append(title);
+  const a=document.createElement('a');a.href=version.url;a.download='';a.textContent='下载 ZIP';a.setAttribute('aria-label','下载'+version.label+'镜头包');
   if(localPackUrl(version.promptUrl)){
-   const read=document.createElement('button');read.type='button';read.textContent='查看'+version.label+'提示词';
+   const read=document.createElement('button');read.type='button';read.textContent='提示词';read.setAttribute('aria-label','查看'+version.label+'提示词');
    read.onclick=async()=>{
     try{const response=await fetch(version.promptUrl);if(!response.ok)throw Error('未找到该版本的提示词。');
      const text=await response.text();if(scope()&&page==='generation')dialog('生成提示词 · '+version.label,'<pre style="white-space:pre-wrap">'+esc(text)+'</pre>');
     }catch(e){status(e.message);}
-   };links.append(read);
+   };row.append(read);
   }
+  row.append(a);links.append(row);
  }
+ if(!links.childElementCount)links.textContent='本镜还没有导出记录。';
  $('generationTakes').onclick=async()=>{
   try{
    await openShotTakes({project:p,shotId:s.id,projectId,episodeId,versions,token:()=>token,currentSourceRevision:await reviewSignature(p),

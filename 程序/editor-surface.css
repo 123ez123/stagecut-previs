@@ -121,11 +121,40 @@
 
 #previousDraftNotice{flex:none;font-size:11px;color:var(--warning)}
 
-#generationPage{overflow:auto;min-height:0;padding:clamp(10px,2vw,26px);height:100%}
-.generationDesk{max-width:54rem;margin-inline:auto}
-.generationDesk>.strip{flex-wrap:wrap;gap:12px}
-#generationSelector{display:flex;align-items:center;gap:8px;min-width:0}
-#generationShot{width:min(52vw,28em);text-overflow:ellipsis}
-#generationResults{display:grid;gap:10px;justify-items:start;margin-block:18px}
-#generationResults[hidden],#generationSelector[hidden]{display:none}
-#generationVersions{display:flex;gap:10px;flex-wrap:wrap}
+#generationPage{overflow:auto;min-height:0;padding:clamp(10px,1.8vw,24px) 0}
+.generationDesk{max-width:1240px;margin-inline:auto;padding:0 clamp(4px,1.5vw,24px) 18px}
+.packPageHead,.packResultHead,.packMonitor figcaption,.packMonitorFoot{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.packPageHead{margin-bottom:18px;flex-wrap:wrap}
+.packPageHead h2{font-size:clamp(19px,2.1vw,27px);line-height:1.18;letter-spacing:-.035em;margin:0}
+#generationSelector{display:flex;align-items:center;gap:10px;min-width:0;margin:0;color:var(--muted)}
+#generationShot{width:min(42vw,21rem);margin:0;min-width:0;text-overflow:ellipsis}
+.packWorkspace{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(305px,1fr);gap:16px;align-items:stretch}
+.packMonitor,#generationBody,#generationResults{background:var(--surface);border:1px solid var(--border);border-radius:12px;min-width:0}
+.packMonitor{align-self:start;margin:0;overflow:hidden}
+.packMonitor figcaption,.packMonitorFoot{padding:12px 16px}
+.packMonitor figcaption strong,.packResultHead h3{font-size:15px;font-weight:650;margin:0;line-height:1.4}
+#packTime,#packLens{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.packPicture{aspect-ratio:16/9;width:100%;position:relative;display:grid;place-items:center;background:#111719;color:#d6dbd7}
+.packPicture img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:contain}
+#packFrameStatus{font-size:13px}
+#packFrameButtons{display:inline-flex;padding:2px;gap:2px;border-radius:7px;background:var(--bg)}
+#packFrameButtons button{background:transparent;color:var(--muted);border:1px solid transparent;padding:3px 10px;min-height:28px;font-size:12px}
+#packFrameButtons button[aria-pressed=true]{background:var(--surface);color:var(--ink);border-color:var(--border)}
+#generationBody{display:flex;padding:16px 18px}
+#generationBody .generationPackForm{display:flex;flex:1;flex-direction:column;gap:10px}
+#generationBody .packPromptHead label{font-size:15px;font-weight:650;margin:0}
+#generationBody #packPrompt{flex:1 1 auto;height:148px;min-height:140px;padding:11px 13px;border-radius:8px;line-height:1.7;font-size:13px;scrollbar-width:thin}
+#generationBody .packImages{border-top:0}
+#generationBody .packFooter{margin-top:1px}
+#generationBody .packSubmit{min-height:36px;padding-inline:16px}
+#generationResults{margin-top:16px;padding:14px 18px}
+.packResultHead{margin-bottom:10px}.packResultHead button{font-size:12px}
+#generationVersions{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.packVersionRow{display:flex;align-items:center;gap:10px;border-top:1px solid var(--border);padding:7px 0}
+.packVersionRow:last-child{padding-bottom:0}
+.packVersionRow strong{font-size:13px;color:var(--ink);font-weight:550;flex:1}
+.packVersionRow :is(button,a){font:inherit;line-height:1.4;padding:5px 9px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--ink);text-decoration:none}
+.packVersionRow a{border-color:var(--border)}.packVersionRow :is(button,a):hover{background:var(--bg)}
+.generationDesk :is(a,button,select,summary):focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+@media(max-width:780px){.packWorkspace{grid-template-columns:minmax(0,1fr)}.packPageHead{gap:8px}.packPageHead h2{font-size:20px}#generationShot{width:min(54vw,21rem)}#generationBody #packPrompt{flex:none;height:150px}.packMonitorFoot{padding:8px 12px}}
+@media(max-width:480px){.generationDesk{padding-inline:0}.packPageHead{align-items:flex-start}.packPageHead h2{width:100%}#generationSelector{width:100%}#generationShot{width:auto;flex:1}.packWorkspace{gap:12px}#generationBody,#generationResults{padding:12px}.packVersionRow{gap:4px}}
