@@ -25,7 +25,7 @@ from voices import voice_shot,audio_tracks
 import minimax_voice as mm
 import ai_connection as ai
 import runway_connection
-from planner import split_ai,manual,revise_one,visual_review,global_rule,reframe,test_connection
+from planner import split_ai,manual,director_note_revision,camera_revision,revise_one,visual_review,global_rule,reframe,test_connection
 ROOT=Path(__file__).resolve().parent; HOME=Path(os.environ.get('STAGECUT_DATA_DIR',ROOT.parent));HOME.mkdir(exist_ok=True,parents=True); OUT=Path(os.environ.get('STAGECUT_OUTPUT_DIR',HOME/'交付')).resolve(); SAVE=HOME/'工程'; OUT.mkdir(exist_ok=True);SAVE.mkdir(exist_ok=True)
 PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); tasks={}; renders={};lock=threading.RLock()
 # 每次核验规则或渲染方式变化，旧的通过记录都须重算。
@@ -286,6 +286,8 @@ def revise_request(d,update=None):
     # 镜头的台词文本和时间可供导演参考，压缩音频不放进模型输入。
     for key in ('prev','current','next'):
         for line in (d.get(key) or {}).get('dialogue',[]):line.pop('clip',None)
+    if d.get('scope')=='camera':
+        return camera_revision(d['project'],d.get('prev'),d.get('current'),d.get('next'),d['instruction'],d.get('photo'),update)
     out=revise_one(d['project'],d.get('prev'),d.get('current'),d.get('next'),d['instruction'],d.get('photo'),progress=update)
     out['tempo']=(d.get('current') or d.get('prev') or d.get('next') or {}).get('tempo','平稳')
     # 已配好的同角色同台词只传源索引。声音留在本机浏览器，返修时保留原文件、入点和轨道。
@@ -663,6 +665,8 @@ class Handler(BaseHTTPRequestHandler):
                     rehearsal=rehearsals.source(d) if action=='split' and d.get('episode') and not d.get('manual') else None
                     result=task(make,report=True,model_job=not d.get('manual'),outline=scope,assets=assets,source=source,rehearsal=rehearsal,
                                 measure_rehearsal=action=='split' and not d.get('manual'),operation=request_operation)
+            elif action=='revise-director-note':
+                result=task(lambda update:director_note_revision(d,update),report=True,model_job=True,operation='修改导演意见')
             elif action=='revise':result=task(lambda update:revise_request(d,update),report=True,model_job=True,operation='返修镜头',
                                             work_item=work_items.owner(d.get('workOrigin'),'revise'))
             elif action=='mm-cast':

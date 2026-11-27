@@ -913,6 +913,49 @@ def revised_card(project,neighbors,current,raw,out,instruction,names):
             if proof:a['motionException']=proof
     return card
 
+def director_note_revision(data, progress):
+    fields={'purpose':'此镜要看懂什么','knowledge':'观众与人物的信息差','blocking':'站位、遮挡与视线',
+            'entry':'如何接入','cut':'何时切出','carry':'下一镜接什么','alternative':'备选拍法与取舍'}
+    field=data.get('field')
+    if field not in fields or not str(data.get('instruction','')).strip():
+        raise ValueError('请选择一项导演意见并填写修改要求。')
+    context={key:data.get(key) for key in ('script','settings','direction','previous','current','following','instruction')}
+    prompt='只改当前导演卡中的「'+fields[field]+'」一项。结合全局情绪、此镜画面信息和前后剪点，写成一句可执行的拍摄指令。沿用原剧本事件、镜号、对白和时长。'+json.dumps(context,ensure_ascii=False)
+    def convert(result):
+        text=result['text'].strip()
+        if not 1<=len(text)<=500:raise ValueError('请将拍摄指令写在 500 字以内。')
+        return dict(text=text)
+    return stage_request(progress,'revise','正在拟定本条导演意见')(prompt,obj(dict(text=S)),convert)
+
+
+def camera_revision(project, prev, current, nxt, instruction, photo, progress):
+    """机位草稿只返回取景参数。动作底片、对白音频和导演卡由客户端原样保管。"""
+    if not current or current.get('repairLocks', {}).get('camera'):
+        raise ValueError('请先选择镜头并解除本镜机位锁定。')
+    actors=[a['actor'] for a in current['actions']]
+    schema=obj(dict(actor=enum(actors), detail=enum(['手部','其他']), eyes={'type':'boolean'}, lens=enum(LENSES+['中景']),
+                    move=enum(CAMERA), start=CAMERA_MARK, end=CAMERA_MARK))
+    context=dict(request=instruction, project=project, previous=prev, current=current, following=nxt)
+    prompt='你在调整一个已有镜头。只修改机位与构图。actor 用在场角色 ID。主观镜 eyes=true，actor 是从谁的眼睛看。其他拍法 actor 是主体。要求拍手接触时 detail 填手部，actor 是手的主人。按当前动作真实位置瞄准，给特写留清楚的手、脸或道具。前中后镜截图从左到右。坐标米，Y 向上，垂直视角 10–100 度。'+json.dumps(context,ensure_ascii=False)
+    def convert(reply):
+        cameras=[]
+        for key in ('start','end'):
+            camera=reply[key]
+            points=[[camera[name][axis] for axis in 'xyz'] for name in ('eye','aim')]
+            if any(not math.isfinite(v) or abs(v)>2500 for point in points for v in point) or math.dist(*points)<.02 or not 10<=camera['fov']<=100:
+                raise ValueError('机位坐标、焦距或注视距离无效')
+            cameras.append(dict(eye=points[0],aim=points[1],fov=camera['fov']))
+        if reply['move']=='固定':cameras[1]=deepcopy(cameras[0])
+        return dict(cameraPatch=dict(actor=reply['actor'],detail=reply['detail'],eyes=reply['eyes'],lens=reply['lens'],move=reply['move'],cameras=cameras))
+    request=stage_request(progress,'revise','正在根据前后镜调整机位')
+    if photo:
+        import base64
+        with tempfile.TemporaryDirectory(prefix='camera-draft-') as temp:
+            path=Path(temp)/'cuts.jpg';path.write_bytes(base64.b64decode(photo.split(',',1)[1],validate=True))
+            return request(prompt,schema,convert,[path])
+    return request(prompt,schema,convert)
+
+
 def revise_one(project,prev,current,nxt,instruction,photo=None,*,progress=None):
     roles=project['roles'];sets=project['sets'];scene_id=(current or prev or nxt)['scene']
     set_name=next(s['name'] for s in sets if s['id']==scene_id)

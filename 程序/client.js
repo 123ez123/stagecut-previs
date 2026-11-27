@@ -39,6 +39,8 @@ import {describeShortcuts,shortcutAction,shortcutList,shortcutTitle} from './sho
 const interfaceStyle=document.createElement('style');
 interfaceStyle.textContent=[workspaceLayoutCSS,boardCSS,inspectorCSS,surfaceCSS,scriptReviewCSS,settingsCSS,partialCSS,scenePropStyles,motionCSS].join('\n');
 document.head.append(interfaceStyle);
+import {frameHands} from './detail-camera.js';
+import {previewRevision} from './revision-preview.js';
 import {guardRevision,rememberRevision,restoreRevision,revisionList} from './repair-history.js';
 import {icon,setIcons} from './ui-icons.js';
 import {splitReaction} from './reaction.js';
@@ -563,7 +565,7 @@ function currentPlan(){
  // 旧单片工程只存原文；搬入新项目后，字段前加的“本集及场次”不代表规则有变。
  const imported=d.rulesVersion==null && projectMeta && !projectMeta.world && !projectMeta.roles &&
   (!projectMeta.style||projectMeta.style===d.settings) && local===d.settings;
- return d.script===$('scriptInput').value.trim()&&(d.settings===projectSettings(local)||imported)?d.outline:null;
+ return d.script?.trim()===$('scriptInput').value.trim()&&(d.settings===projectSettings(local)||imported)?d.outline:null;
 }
 function screenContract(c){
  if(!c.screen)return '';
@@ -643,6 +645,33 @@ function episodeDirection(plan){
   '<p><b>情绪峰值 · 第 '+direction.peakBeat+' 拍</b> '+esc(peak?.scene||'')+' · '+esc(direction.peakReason)+'</p>'+
   '<details><summary>各场情绪与逐拍快慢</summary><ol>'+sceneRows+'</ol><ol class="episodeBeats">'+beats+'</ol><p>收尾 · '+esc(direction.ending)+'</p></details>'+review+'</section>';
 }
+function reviseDirectorNote(plan,i){
+ if(busy)return;
+ const c=plan.cards[i],entryRev=rev;
+ dialog('AI 改导演意见 · '+c.id,select('改哪一项','noteField',Object.entries(cardFields).map(([k,label])=>opt(k,label,'cut')).join(''))+
+  '<label>想怎么改<textarea id="noteInstruction" rows="3" placeholder="例如，等凤凰听清换车那句话，再切窗外反应…"></textarea></label>'+button('draftNote','生成草稿'));
+ $('draftNote').onclick=()=>{
+  const instruction=$('noteInstruction').value.trim(),field=$('noteField').value;
+  if(!instruction){$('noteInstruction').focus();return;}
+  working('修改导演意见',async()=>{
+   const {job}=await api('revise-director-note',{field,instruction,script:p.planDraft.script,settings:p.planDraft.settings,
+    direction:{plan:plan.directionPlan,beats:plan.beats},previous:plan.cards[i-1],current:c,following:plan.cards[i+1]});
+   const draft=await poll(job,'正在拟定导演意见');
+   dialog(c.id+' · '+cardFields[field],'<p><b>原稿</b></p><p>'+esc(c[field])+'</p><p><b>草稿</b></p><p>'+esc(draft.text)+'</p>'+
+    button('discardNote','放弃草稿')+button('applyNote','应用本条'),true);
+   const accept=await new Promise(resolve=>{
+    const modal=$('dialog'),cancel=e=>{e.preventDefault();finish(false);};
+    function finish(value){modal.removeEventListener('cancel',cancel);resolve(value);}
+    modal.addEventListener('cancel',cancel);
+    $('discardNote').onclick=()=>finish(false);$('applyNote').onclick=()=>finish(true);
+   });
+   if(!accept)return;
+   if(plan!==currentPlan()||entryRev!==rev)throw Error('导演单已更新，请重新生成本条意见。');
+   snapshot();c[field]=draft.text;plan.reviewStale=true;rev++;directorSheet();
+   $('planSheet').querySelectorAll('.directionCard')[i].open=true;await saveNow();status('已保存本条导演意见。');
+  });
+ };
+}
 function directorSheet(){
  const active=currentPlan(),plan=active||p.planDraft?.outline,host=$('planSheet');
  updateDirectorActions(active,plan);
@@ -683,6 +712,10 @@ function directorSheet(){
  if(!active){
   const hint=document.createElement('p');hint.className='hint';hint.textContent='上次的导演单 · 剧本或设定已有更新';host.prepend(hint);
   host.querySelectorAll('[data-card],[data-motion]').forEach(input=>input.disabled=true);return;
+ }
+ for(const [i,body] of host.querySelectorAll('.directionCard .sheetBody').entries()){
+  const b=document.createElement('button');b.type='button';b.textContent='AI 改本条意见';
+  b.onclick=()=>reviseDirectorNote(plan,i);body.append(b);
  }
  host.querySelectorAll('[data-motion]').forEach(input=>input.onchange=()=>{
   const c=plan.cards[+input.dataset.motion],m=c.previs.motions[+input.dataset.row],k=input.dataset.key,value=input.valueAsNumber;
@@ -1944,11 +1977,15 @@ async function applySavedTask(job){
   throw Error('项目已编辑，结果已下载为独立文件。');
  }
  const s=p.shots.find(v=>v.id===owner.shot);
+ if(owner.kind==='revise'&&!owner.insertion){
+  const i=p.shots.indexOf(s);
+  if(i<0)throw Error('原镜头已移除。');
+  await working('试看片段',()=>reviewOneDraft(i,value,job,p,rev));return;
+ }
  if(owner.kind==='revise'){
   const test=clone(p),i=test.shots.findIndex(v=>v.id===owner.shot)+(owner.insertion==='after'?1:0);
   test.shots.splice(i,owner.insertion?0:1,value);connectCandidate(test,i);
-  if(owner.insertion){conform(test,{onlyShot:test.shots[i],bindDirectorWindows:true});validate(test);}
-  else installRevised(s,test,i,'后台镜头返修');
+  conform(test,{onlyShot:test.shots[i],bindDirectorWindows:true});validate(test);
   snapshot();p=test;idx=i;frame=0;key=0;who=shot().focus;modified(true,false);
  }else{
   snapshot();
@@ -2025,13 +2062,44 @@ function installRevised(original,test,i,note,aiBlocking=true){
  }
  validate(test);rememberRevision(test,original,note);
 }
+async function reviewOneDraft(i,value,job,source,revision){
+ const fresh=()=>{if(source!==p||revision!==rev)throw Error('工程已更新，请按当前镜头重新生成草稿。');};
+ let warning='';fresh();const test=clone(p),original=p.shots[i],s=test.shots[i],patch=value.cameraPatch;
+ if(patch){
+  if(s.repairLocks?.camera)throw Error('当前机位已锁定。');
+  if(!s.actions.some(a=>a.actor===patch.actor))throw Error('指定角色未在本镜出场。');
+  if(patch.eyes){
+   applyPOVCamera(thumbStage,test,s,patch.actor);
+  }else{
+   clearAimRigs(s);clearCloseupFocus(s);
+   for(const k of ['fixtureFocus','cameraBend','cameraParts','camHoldIn','camHoldOut'])delete s[k];
+   if(s.takeWindows)delete s.takeWindows.camera;
+   Object.assign(s,{cameras:patch.cameras,focus:patch.actor,move:patch.move,cameraPath:'直线',directorCamera:true});
+  }
+  if(patch.detail==='手部'&&!patch.eyes)warning=await frameHands(thumbStage,test,s,patch.actor);
+  s.lens=patch.lens;s.scale=patch.lens==='细节'?'特写':patch.lens;
+  validate(test);
+ }else{
+  test.shots[i]=value;connectCandidate(test,i);installRevised(original,test,i,'单镜返修草稿');
+ }
+ const accept=await previewRevision({original:p,draft:test,index:i,dialog,muted,warning});
+ if(!accept){
+  if(inEpisode&&job)await workRoute('work-item-consume',job);
+  backgroundJobs.delete(job);status('已放弃草稿，保留原镜。');return;
+ }
+ fresh();snapshot();rememberRevision(p,original,'应用单镜返修草稿');
+ p.shots[i]=test.shots[i];idx=i;frame=0;key=0;who=shot().focus;modified(true,false);redraw();
+ await saveTaskEdits(job);status('已应用 '+original.id+'，可撤销或查看本镜返修版本。');
+}
 function oneDialog(kind,i){
  if(busy)return;pause();const ctx=contextAround(kind,i),name=kind==='insert'?'插入新镜头':'AI 修改本镜';
  const label=s=>s?s.id+' '+s.name:'片段边界';
- dialog(name,'<p class="hint">前镜 · '+esc(label(ctx.prev))+'<br>后镜 · '+esc(label(ctx.next))+'</p><label>这一镜需要怎么拍？<textarea id="instruction" rows="3" placeholder="例如，插入浮光的反应近景，接住上一镜视线，再切回信使。"></textarea></label><div class="row"><button id="askOne" class="lime">用 AI '+(kind==='insert'?'插入':'修改')+'</button>'+(kind==='insert'?button('blankOne','手动插入承接镜'):'')+'</div>');
+ dialog(name,(kind==='revise'?'<label>修改范围<select id="revisionScope"><option value="camera"'+(ctx.current.repairLocks?.camera?' disabled':'')+'>只调机位与构图</option><option value="acting">按要求调整表演与机位</option></select></label>':'')+'<p class="hint">前镜 · '+esc(label(ctx.prev))+'<br>后镜 · '+esc(label(ctx.next))+'</p><label>这一镜需要怎么拍？<textarea id="instruction" rows="3" placeholder="例如，插入浮光的反应近景，接住上一镜视线，再切回信使。"></textarea></label><div class="row"><button id="askOne" class="lime">用 AI '+(kind==='insert'?'插入':'修改')+'</button>'+(kind==='insert'?button('blankOne','手动插入承接镜'):'')+'</div>');
  $('askOne').onclick=()=>{const instruction=$('instruction').value.trim();if(!instruction){$('instruction').focus();return;}
-  working(name,async()=>{const {job}=await api('revise',{project:aiProject(),...directorContext(ctx),instruction,photo:await contextImage(ctx)});const candidate=await poll(job,'正在核对前后镜与全局设定');
-   const test=clone(p);test.shots.splice(i,kind==='revise'?1:0,candidate);connectCandidate(test,i);if(kind==='revise')installRevised(p.shots[i],test,i,'单镜返修');else{conform(test,{onlyShot:test.shots[i],bindDirectorWindows:true});validate(test);}snapshot();p=test;idx=i;frame=0;key=0;who=shot().focus;modified(true,false);redraw();await saveTaskEdits(job);status('已更新 '+candidate.id+'，相邻镜头保持原有修改。');});};
+  const source=p,revision=rev,scope=$('revisionScope')?.value;
+  working(name,async()=>{const {job}=await api('revise',{scope,project:aiProject(),...directorContext(ctx),instruction,photo:await contextImage(ctx)});const candidate=await poll(job,'正在核对前后镜与全局设定');
+   if(kind==='revise'){await reviewOneDraft(i,candidate,job,source,revision);return;}
+   const test=clone(p);test.shots.splice(i,0,candidate);connectCandidate(test,i);conform(test,{onlyShot:test.shots[i],bindDirectorWindows:true});validate(test);snapshot();p=test;idx=i;frame=0;key=0;who=shot().focus;modified(true,false);redraw();await saveTaskEdits(job);status('已更新 '+candidate.id+'，相邻镜头保持原有修改。');});};
  if($('blankOne'))$('blankOne').onclick=()=>{closeDialog();insertContinuation(i);};
 }
 function insertContinuation(i){
