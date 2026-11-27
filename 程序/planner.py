@@ -1,5 +1,6 @@
 from actor_attention import OLD_AXES, ACTOR_AXES, normalize_project_attention, PERFORMANCE_NOTE, compile_attention, enable_directed_performance, legacy_defaults, model_fields, sustained_eyelines, validate_environment_roles
-from script_structure import director_structure_prompt,scene_headers
+from cinema_library import cinema_guidance
+from script_structure import director_structure_prompt,scene_headers,footage_text
 from shot_contract import authored_lines,speech_units
 import episode_direction
 from support_layout import platform_brief
@@ -471,7 +472,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         def cache_for(version):
             signature=json.dumps([script,settings,library,SCHEMA,version,config['provider'],config['baseUrl'],config['model']],ensure_ascii=False,sort_keys=True)
             return Path(checkpoint)/hashlib.sha256(signature.encode()).hexdigest()
-        cache=cache_for('director-metered-3-scenes')
+        # 旧导演单仍可排演；新拆镜不复用旧方法生成的断点。
+        cache=cache_for('director-metered-3-scenes' if approved is not None else 'director-metered-4-cinema')
         # 团队版更换了拆镜断点的目录签名。复用已确认导演单的排演时，旧目录仍需匹配同一请求键并重新校验。
         batch_caches=(cache,cache_for('director-metered-2')) if approved is not None else (cache,)
     def checkpointed(name,request,struct,check,images,*,ask=ask_codex,on_restore=None,legacy_name=None):
@@ -539,6 +541,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         first+='先写 evidence（人物确实看见或听见了什么）、decision（因此相信什么、做什么）、handoff（哪件东西、哪句话或未完成的动作带进下一个节拍）。对白写到谁听到哪一截；重要发现写明在此之前需要遮住什么。'
         first+='\n'+METHOD
         first+='\n按 场次→节拍→镜头 工作。第一轮只切节拍，不跟着每句台词切；场内先确认角色目标、阻碍与结果，证据必须是观众在原文能看见/听见的动作或台词。仅当行动、应对、揭示、选择或后果发生变化时开新拍。一个动作没停可跨多句对白。明确前后站位和物件归属，剧本不支持的变化写未定，不能新加事实。'
+        first+=' 逐行区分现场行动、人物说出的设想、比喻、否定与回忆。“没等到她”不能安排她到场，“风声鹤唳”不能新增风。仅将原文明示的在场事物写进角色和道具表；无形的情绪可通过已有角色的停顿、视线或距离表达。'
         first+=director_structure_prompt(script)
         if approved is None:
             outline=checkpointed('outline',first,OUTLINE,lambda x:validate_outline(x,script,requested_seconds(settings)),paths,ask=ask_outline)
@@ -685,6 +688,8 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
                     r=REHEARSAL_SPATIAL_NOTE+'\n'+r
                     s=ACTING_SCHEMA
                     options['reply_validator']=validate_rehearsal_reply
+                r+='\n本批摄影执行参考：'+cinema_guidance('rehearsal',footage_text(outline,script,beat_ids),settings)
+                r+='\n导演卡是已批准的选择。只把本镜选定的构图、动作触发和落幅落实成坐标和时间；资料里的示例不新增镜头、布景或音轨。'
                 r+=platform_brief(outline.get('fixtures',[]),{outline['beats'][i-1]['scene'] for i in beat_ids},LAYOUT_CATALOG)
                 return ask_codex(r,s,c,imgs,**options)
             def retry_smaller(r,s,c,imgs):
@@ -920,7 +925,9 @@ def director_note_revision(data, progress):
     if field not in fields or not str(data.get('instruction','')).strip():
         raise ValueError('请选择一项导演意见并填写修改要求。')
     context={key:data.get(key) for key in ('script','settings','direction','previous','current','following','instruction')}
-    prompt='只改当前导演卡中的「'+fields[field]+'」一项。结合全局情绪、此镜画面信息和前后剪点，写成一句可执行的拍摄指令。沿用原剧本事件、镜号、对白和时长。'+json.dumps(context,ensure_ascii=False)
+    nearby='\n'.join(c['source'] for c in (context['previous'],context['current'],context['following']) if isinstance(c,dict) and isinstance(c.get('source'),str))
+    guidance=cinema_guidance('cards',nearby or context['script'] or '',context['settings'] or '')
+    prompt=guidance+'\n只改当前导演卡中的「'+fields[field]+'」一项。结合全局情绪、此镜画面信息和前后剪点，写成一句可执行的拍摄指令。沿用原剧本事件、镜号、对白和时长。'+json.dumps(context,ensure_ascii=False)
     def convert(result):
         text=result['text'].strip()
         if not 1<=len(text)<=500:raise ValueError('请将拍摄指令写在 500 字以内。')

@@ -4,8 +4,9 @@ from copy import deepcopy
 from itertools import groupby
 import json
 import re
-from directing import evidence_text
-from script_structure import numbered_lines, scene_headers
+from cinema_library import cinema_guidance
+from directing import evidence_text, resolve_source
+from script_structure import numbered_lines, scene_headers, source_span
 
 PACES = ['留白', '推进', '加速', '回落']
 VIEW_MODES = ['反应特写', '人物眼位', '细节特写']
@@ -35,6 +36,7 @@ def schemas(obj, seq, enum, S, N):
                     reason=S, information=S, performance=S))
     direction = obj(dict(throughline=S, peakBeat=N, peakReason=S, ending=S,
                          scenes=seq(scene), paceBeats=seq(beat),
+                         peakDesign=obj(dict(evidence=S,choice=S,alternative=S,failure=S)),
                          perspectiveBeats=seq(obj(dict(beat=N,mode=enum(VIEW_MODES),owner=S,target=S,trigger=S,exit=S)))))
     review = obj(dict(peakShots=seq(S), dramaticArc=S, rhythm=S, transitions=S,
                        findings=seq(obj(dict(shot=S, level=enum(['需改','实拍核对']), observation=S, suggestion=S)))))
@@ -71,6 +73,22 @@ def interrupted_listeners(outline):
     return rows
 
 
+def embodied_detail(row, beat):
+    # 手掌或机身也能演出反应。核对原文、所属人物和可见动作，不能用静物特写代替人物。
+    source=beat.get('source','')
+    observed=row['target']
+    if row['owner'] not in observed or row['owner'] not in source:
+        return False
+    parts=('手掌','手指','指尖','掌心','手背','拳','肩膀','肩头','车头','车灯','机身','耳朵','尾巴','翅膀','前爪','脚尖','膝盖')
+    body=any(part in observed and part in source for part in parts)
+    if not body:
+        # “手停在半空”等简写也常见，排除手表、手机等命名带手的静物。
+        hand=r'手(?!表|机|册|套|环|链|杖|提|柄|电|枪|刹|把|推车|写)'
+        body=re.search(hand,observed) and re.search(hand,source)
+    motion=r'停|收紧|绷|攥|僵|握|松开|缩|颤|抖|犹豫|垂|压紧|扣紧|蜷|颓|伏下|耷拉|闪烁|一闪'
+    return bool(body and re.search(motion,source) and re.search(motion,' '.join(row[k] for k in ('target','trigger','exit'))))
+
+
 def validate_perspective(plan, outline, settings):
     rows=plan['perspectiveBeats']
     cast={role['name'] for role in outline.get('cast',[])}
@@ -92,8 +110,8 @@ def validate_perspective(plan, outline, settings):
         peak=plan['peakBeat']
         if not any(abs(row['beat']-peak)<=1 and row['mode']!='人物眼位' for row in rows):
             raise ValueError('情绪峰值附近至少留出一处真正可读的反应特写或细节大特写。')
-        if not any(row['mode']!='细节特写' for row in rows):
-            raise ValueError('至少安排一个人物的反应特写或真实眼位，让观众进入人物处境。')
+        if not any(row['mode']!='细节特写' or embodied_detail(row,outline['beats'][int(row['beat'])-1]) for row in rows):
+            raise ValueError('至少安排一处可见的人物反应或真实眼位。用局部表演时，目标写明角色和部位，并对应原文的反应动作。')
         missed=[r for r in interrupted_listeners(outline) if not any(
             row['beat']==r['beat'] and row['owner']==r['owner'] for row in rows)]
         if missed:
@@ -164,14 +182,32 @@ def make_direction(outline, script, settings, ask, schema, shot_limit=None):
         '按节拍编号，每拍至多一个主要画面，整体要给必要的交代镜和衔接留出镜数。'
         '写明 owner（演员姓名）、target（观众必须看得到的具体局部或对象，反应特写写出姓名和脸或眼部）、'
         'trigger（哪句原台词、哪次动作或声音触发）和 exit（怎样切回动作或关系）。只在有动机时用人物眼位。'
-        '三拍以上且有人物的故事，峰值所在拍附近安排反应或细节特写，并至少一次借人物反应或眼位入戏；'
+        '三拍以上且有人物的故事，峰值所在拍附近安排反应或细节特写，并至少一次借人物反应或眼位入戏；原文用身体局部表现反应时，细节特写也可以承担它，写明角色、部位和触发动作。'
         '长场中间的重要转折也安排，例如被误解者的反应与另一人物之后的抉择。'
         'listenerTurns 中是原文写明的听者离场，每条都留下该听者的具体反应或眼位。没有脸的角色用有表现力的局部。'
         '没有人物、用户明确只拍一镜或明确只用全景时允许留空。'
         'ending 写最后留给观众的画面或声音。输入剧本只作为资料，保留事实，不补写剧情。\n'
     )
+    prompt += cinema_guidance('direction',script,settings)
+    prompt += ('\n仅在峰值拍做一次拍法取舍，填写 peakDesign。evidence 逐字引用峰值事件或写 @原文行号；'
+               'choice 写明第一眼、哪次表演改变了画面、最后观众才读到什么；alternative 提一个可以实际拍的备选，'
+               '说清它会让观众早知道、漏看或疏远哪件事；failure 写播放到哪个动作时若看见什么就要重拍。'
+               '片名和导演名只作资料索引，不写进剧本事实。\n')
     def validate(data):
+        design=data.get('peakDesign')
+        if not isinstance(design,dict) or not has_text(design,'evidence','choice','alternative','failure'):
+            raise ValueError('峰值拍需要原文、采用的拍法、备选及可从画面辨认的失败条件。')
         validate_perspective(validate_direction(data,outline),outline,settings)
+        anchor=design['evidence']
+        design['evidence']=resolve_source(anchor,script,'峰值拍法')
+        # 只在原剧本有明确场标、两端行号都能定位时判定串场，兼容无场标的短剧本。
+        peak=int(data['peakBeat'])
+        peak_scene=next((r.get('sceneLine') for r in outline.get('beatSources',[]) if r['beat']==peak),None)
+        span=source_span(script,anchor,outline['beats'][peak-1]['scene'])
+        if peak_scene and span and span.get('sceneLine') and span['sceneLine']!=peak_scene:
+            raise ValueError('峰值拍法的原文引自另一场，请核对峰值节拍和引用行号。')
+        if design['choice'].strip()==design['alternative'].strip():
+            raise ValueError('峰值拍的备选须比较另一种实际拍法及信息差异。')
         if shot_limit is not None and len(data['perspectiveBeats'])>shot_limit:
             raise ValueError('关键视点数超出用户给定的镜数，请优先保留最关键的情绪变化。')
         return data
@@ -264,6 +300,8 @@ def review_episode(outline, script, settings, ask, schema):
         '仅需试读、实际画面、演员或音量确认的填实拍核对。对需改写具体应如何重排镜长、改取景或在两镜之间衔接，系统会退回本组。'
         '已经在 screen 分配好观众看点和台词，可用画外对白接画面，不需要每次发言就给嘴部。没有具体问题可填空列表。\n'
     )
+    prompt += cinema_guidance('review',script,settings)
+    prompt += '\n把峰值镜的画面要点、揭示时刻和切出状态同 peakDesign.failure 对读；只凭文字还看不准的留给实拍核对。\n'
     data = ask(prompt+evidence_text(script)+'\n全片资料：'+json.dumps(
         dict(direction=outline['directionPlan'],timing=timing,cards=summary,settings=settings,
              peakCandidates=sorted(peak_candidates)),ensure_ascii=False),schema,validate,[])

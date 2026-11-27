@@ -27,6 +27,8 @@ import motionCSS from './interface-motion.css';
 import {thumbnailImage} from './thumbnail.js';
 import {enterSurface,reducedMotion,setText} from './interface-motion.js';
 import scriptReviewCSS from './script-review.css';
+import cinemaStyles from './cinema-library.css';
+import {openCinemaLibrary} from './cinema-library.js';
 import settingsCSS from './settings-panel.css';
 import partialCSS from './partial-stage.css';
 import {createPartialStage} from './partial-stage.js';
@@ -37,7 +39,7 @@ import {enableToolHints} from './ui-icons.js';
 import {describeShortcuts,shortcutAction,shortcutList,shortcutTitle} from './shortcuts.js';
 // 样式随应用一起加载，已启动的本机服务也能在刷新后使用新版。
 const interfaceStyle=document.createElement('style');
-interfaceStyle.textContent=[workspaceLayoutCSS,boardCSS,inspectorCSS,surfaceCSS,scriptReviewCSS,settingsCSS,partialCSS,scenePropStyles,motionCSS].join('\n');
+interfaceStyle.textContent=[workspaceLayoutCSS,boardCSS,inspectorCSS,surfaceCSS,scriptReviewCSS,cinemaStyles,settingsCSS,partialCSS,scenePropStyles,motionCSS].join('\n');
 document.head.append(interfaceStyle);
 import {mountGenerationPack} from './generation-pack.js';
 import {openShotTakes} from './shot-takes.js';
@@ -638,6 +640,10 @@ function episodeDirection(plan){
   return '<li><button type="button" data-direction-beat="'+row.beat+'">第 '+row.beat+' 拍 · '+esc(row.pace)+' · '+esc(beat.targetSeconds)+' 秒'+(row.beat===direction.peakBeat?' · 情绪峰值':'')+'</button>'+
    '<span aria-label="情绪强度 '+row.intensity+' / 5">'+esc('●'.repeat(row.intensity)+'○'.repeat(5-row.intensity))+'</span><p>'+esc(row.reason)+'</p><small>'+esc(row.information+' · '+row.performance)+'</small></li>';
  }).join('');
+ const design=direction.peakDesign;
+ const designRows=[['evidence','剧本原文'],['choice','首尾动作与机位'],['alternative','放弃的拍法'],['failure','回放检查点']]
+  .filter(([key])=>typeof design?.[key]==='string'&&design[key].trim())
+  .map(([key,label])=>'<p><b>'+label+'　</b>'+esc(design[key])+'</p>').join('');
  const timing=report?.timing.filter(row=>row.drift).map(row=>'<li>'+esc(row.scene+' · 节拍预算 '+row.budget+' 秒，分镜 '+row.shots+' 秒')+'</li>').join('')||'';
  const findings=report?.findings.map(row=>'<li><button type="button" data-direction-shot="'+esc(row.shot)+'">'+esc(row.shot)+'</button> '+(row.level==='需改'?'<strong class="warn">需改</strong> ':'')+esc(row.observation+' '+row.suggestion)+'</li>').join('')||'';
  const review=report?'<details class="checkNotes"'+(report.findings.some(row=>row.level==='需改')?' open':'')+'><summary>'+(plan.reviewStale?'修改前复核':'开拍前复核')+' · 全片 · '+esc(report.plannedSeconds)+' / '+esc(report.targetSeconds)+' 秒'+(report.findings.length?' · '+report.findings.length+' 镜待复看':'')+'</summary>'+
@@ -646,6 +652,7 @@ function episodeDirection(plan){
   '<p>峰值镜头 '+report.peakShots.map(id=>'<button type="button" data-direction-shot="'+esc(id)+'">'+esc(id)+'</button>').join(' ')+'</p>'+((timing||findings)?'<ul>'+(timing+findings)+'</ul>':'')+'</details>':'';
  return '<section class="episodeDirection" aria-label="全片导演判断"><h3>全片导演判断</h3><p>'+esc(direction.throughline)+'</p>'+
   '<p><b>情绪峰值 · 第 '+direction.peakBeat+' 拍</b> '+esc(peak?.scene||'')+' · '+esc(direction.peakReason)+'</p>'+
+  (designRows?'<details><summary>峰值镜头的拍法与取舍</summary>'+designRows+'</details>':'')+
   '<details><summary>各场情绪与逐拍快慢</summary><ol>'+sceneRows+'</ol><ol class="episodeBeats">'+beats+'</ol><p>收尾 · '+esc(direction.ending)+'</p></details>'+review+'</section>';
 }
 function reviseDirectorNote(plan,i){
@@ -2604,6 +2611,7 @@ function wirePreviewSize(){
 }
 function wire(){
  setIcons();describeShortcuts();enableToolHints();
+ $('cinemaLibraryEntry').onclick=()=>openCinemaLibrary(dialog,api);
  $('shortcutHelp').onclick=()=>{if(!busy)dialog('排镜快捷键',shortcutList({singleShot:singleShotEditor,partial:partialDesk?.visible}));};
  const workButton=$('workTasks');
  workButton.hidden=!inEpisode;

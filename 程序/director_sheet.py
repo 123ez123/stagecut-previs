@@ -5,7 +5,8 @@ from math import hypot,isfinite
 import re
 from directing import resolve_source,evidence_text
 from episode_direction import VIEW_METHOD,check_card_rhythm,check_perspective_cards,check_shot_choices,group_budgets
-from script_structure import source_span
+from cinema_library import cinema_guidance
+from script_structure import source_span, footage_text
 from shot_contract import authored_lines,SCREEN_NOTE,check_screen,check_screen_scene,confirm_recorded_lines,screen_schema
 from previs_rules import DIRECTION,plan_schema,validate_plan
 
@@ -85,7 +86,10 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_
         prompt=METHOD+DIRECTION+SCREEN_NOTE+'\n现在只做第一阶段导演拆镜。给以下节拍逐镜写导演卡。每张只用一条连续原文 source；purpose 写此镜观看目的，knowledge 写角色和观众的信息差，blocking 写站位与视线，entry 写入镜动作，cut 写看得见的切点，carry 写接往下一镜的状态，alternative 写备选及放弃原因（普通镜可写沿用的理由）。purpose 是导演的观看意图，不是新的剧情证据。可写“把注意力转向手表”，但原文只写看表时不能写成“确认了末班时间”；人物转向窗外不等于看见有人进站。任何解释如不能落实到可见原句，写“推测：”并留在导演判断，不写进原文、入镜动作或交接。framing 是构图类型；只有实际从人物眼睛看才选 POV。秒数参考台词或动作。每镜一个主 beat，alsoCovers 填其余覆盖序号。'
         prompt+=' 所有说明字段均写有效内容：客观交代的 owner 可以填全场；开场 entry 写第一帧看见什么；收尾 carry 写如何进入下一场或结束全片；无其他拍法的 alternative 写保留当前拍法的依据。 '+DIRECTOR_NOTE
         prompt+=' 运动表的 object 如果属于 cast，照抄目录中的名字以便拍摄和测速。'
-        if any(word in script for word in ('追车','赛车','发车格','车队追','车辆追逐')):
+        scene_text=footage_text(outline,script,subset)
+        prompt+=cinema_guidance('cards',scene_text,settings)
+        prompt+='\n在已有 blocking 和 cut 写出开始看到谁、哪一刻注意力转向哪里；关键镜的备选写在 alternative，说明换拍法会失去什么。'
+        if any(word in scene_text for word in ('追车','赛车','发车格','车队追','车辆追逐')):
             prompt+='对竞速段，先选观众此刻追哪辆车。切入车手主观前交代前车在画框哪边、两车距离怎样变；切出用同一个轮、标线或路桩接动作。给高速镜写出镜长内的米数、近处静止参照从何处掠过。允许整段做一个有充分变化的长镜；没有新动作、对白或信息的等候与滑行要给出保留理由。'
         if count:prompt+=f'本组共 {count} 镜。一个简单动作可承接相邻节拍；把腾出的镜位留给需要换主体的对白、反应和动作。不要机械地一拍一镜。'
         planned=[row for row in remaining if row['beat'] in subset]
@@ -227,7 +231,9 @@ def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,grou
             check_perspective_cards(cards[:start]+revised+cards[end:],views)
             return dict(cards=revised,checks={k:result[k] for k in ('knowledge','space','cut')},changed=list(replacements))
         view_note=VIEW_METHOD+'保持 requiredViews 的拍摄目标和指定视点。发现大景别盖过关键反应，返修到观众可读的具体部位。' if views else ''
-        result=ask(DIRECTION+DIRECTOR_NOTE+view_note+(SCREEN_NOTE if with_screen else '')+'审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。追车戏请核对入主观前后的前车方位、两车距离和近景参照，写清弯中可感知的速度变化。cut 核对每个切点能否从上镜的动作或声音找到下镜的对象，以及是否连续几秒都在重复已知信息。引用镜号和可观察证据，任何未由原文交代的剧情信息都不准写成既定事实。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。mustFix 有内容时改对应卡及同组需要接续的镜头，写清要读到的画面、持续时间和如何在声音中接起来。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
+        covered={b for c in block for b in [c['beat'],*c['alsoCovers']]}
+        method=cinema_guidance('review',footage_text(outline,script,covered),settings)
+        result=ask(method+'\n'+DIRECTION+DIRECTOR_NOTE+view_note+(SCREEN_NOTE if with_screen else '')+'审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。追车戏请核对入主观前后的前车方位、两车距离和近景参照，写清弯中可感知的速度变化。cut 核对每个切点能否从上镜的动作或声音找到下镜的对象，以及是否连续几秒都在重复已知信息。引用镜号和可观察证据，任何未由原文交代的剧情信息都不准写成既定事实。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。mustFix 有内容时改对应卡及同组需要接续的镜头，写清要读到的画面、持续时间和如何在声音中接起来。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
         cards[start:end]=result['cards'];notes.append(dict(first=block[0]['id'],last=block[-1]['id'],**result['checks'],changed=result['changed']))
         start=end
         if group_event:

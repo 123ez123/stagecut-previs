@@ -7,13 +7,20 @@ from copy import deepcopy
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from directing import validate_outline
-from script_structure import director_structure_prompt, scene_headers, source_span
+from script_structure import director_structure_prompt, scene_headers, source_span, footage_text
 
 
 class SceneStructureTests(unittest.TestCase):
     dialogue='场1｜候车室｜夜\n\n林青把信塞进口袋。\n周可：等你拿出来再说。\n场2｜值班室｜夜\n林青交出信。\n周可：我先看看。'
     action='EXT. RIDGE - SUNSET\n车手抬眼，旗落。\n蓝车掠过十米标。\n第2场：灯塔\n车手停下，把箱子交到维修员手上。'
     quiet='等她先开口。\n唐姐放下钥匙。\n米米：我不走。\n唐姐点头。'
+
+    def test_library_search_uses_current_scene_even_when_location_repeats(self):
+        script='第1场：操场\n甲从旗杆跑向终点。\n第2场：操场\n甲坐在旗杆下等母亲。'
+        outline={'beats':[{'scene':'操场','source':'甲从旗杆跑向终点。'},{'scene':'操场','source':'甲坐在旗杆下等母亲。'}],
+                 'beatSources':[{'beat':1,'sceneLine':1},{'beat':2,'sceneLine':3}]}
+        self.assertEqual(footage_text(outline,script,[2]),'第2场：操场\n甲坐在旗杆下等母亲。')
+        self.assertEqual(footage_text(outline,script,[1,2]),script)
 
     @staticmethod
     def beat(scene,line,change,evidence,choice,carry):

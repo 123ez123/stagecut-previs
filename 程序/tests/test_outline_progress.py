@@ -25,7 +25,7 @@ class OutlineProgressTests(unittest.TestCase):
         card_groups=[dict(cards=[card]*7),dict(cards=[dict(card,beat=2)]*6)]
         review=dict(edits=[],knowledge='可见',space='可见',cut='落在黑场')
         changed_review=dict(review,edits=[dict(card,id='D001',framing='CU',purpose='看清停顿')])
-        direction=dict(throughline='从明到暗',peakBeat=2,peakReason='屋外灯灭时确认断电',ending='黑场',
+        direction=dict(peakDesign=dict(evidence='@1',choice='守住亮点等它熄灭',alternative='若切背面会漏掉光源',failure='熄灭前已经是黑场'),throughline='从明到暗',peakBeat=2,peakReason='屋外灯灭时确认断电',ending='黑场',
                        perspectiveBeats=[],
                        scenes=[dict(startBeat=n,endBeat=n,goal='找灯',entryEmotion='等待',exitEmotion='警觉',carry='灯变暗') for n in (1,2)],
                        paceBeats=[dict(beat=n,pace='留白',intensity=n,reason='等灯变化',information='只看光源',performance='光灭后保持') for n in (1,2)])
@@ -84,7 +84,7 @@ class OutlineProgressTests(unittest.TestCase):
         card=dict(beat=1,alsoCovers=[],framing='CU',view='依附人物',owner='阿宁',seconds=3,screen=screen,
                   previs=dict(checks={k:'看清阿宁的脸' for k in planner.DIMENSIONS},motions=[]),
                   **{k:script for k in planner.NOTES})
-        direction=dict(throughline='关注灯光',peakBeat=1,peakReason='转向灯光',ending='停在脸上',perspectiveBeats=[],
+        direction=dict(peakDesign=dict(evidence='@1',choice='守住亮点等它熄灭',alternative='若切背面会漏掉光源',failure='熄灭前已经是黑场'),throughline='关注灯光',peakBeat=1,peakReason='转向灯光',ending='停在脸上',perspectiveBeats=[],
                        scenes=[dict(startBeat=1,endBeat=1,goal='看灯',entryEmotion='等待',exitEmotion='明确',carry='目光')],
                        paceBeats=[dict(beat=1,pace='推进',intensity=2,reason='亮起',information='灯光',performance='转脸')])
         checks=dict(edits=[],knowledge='见到灯',space='站在原地',cut='转脸后切')

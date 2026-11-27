@@ -102,3 +102,16 @@ def director_structure_prompt(script):
     return '\n原文标记了这些场范围（行号按非空行计）：'+ '；'.join(
         f"@{h['line']}–@{h['lastLine']} {h['heading']}" for h in headers
     )+'。每个有正文的场都须有来自该场的原文节拍，按剧本顺序列；场名不明用作者的场标，不虚构地点。'
+
+
+def footage_text(outline, script, indices):
+    """给摄影资料检索提供本组的原文，避免一场追车把手持拍法带进下一场室内对白。"""
+    indices = set(indices)
+    lines = numbered_lines(script)
+    marked = {r.get('sceneLine') for r in outline.get('beatSources', []) if r['beat'] in indices}
+    scenes = [lines[h['line']-1:h['lastLine']] for h in scene_headers(script) if h['line'] in marked]
+    if scenes:
+        return '\n'.join(line for scene in scenes for line in scene)
+    if len({b['scene'] for b in outline['beats']}) == 1:
+        return script
+    return '\n'.join(b['scene']+' '+b['source'] for i,b in enumerate(outline['beats'],1) if i in indices)

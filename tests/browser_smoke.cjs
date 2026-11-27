@@ -162,6 +162,8 @@ async function run(){
   const executable=findChrome();
   temporary=await fsp.mkdtemp(path.join(os.tmpdir(),'stagecut-smoke-'));
   const origin=await startService();
+  if(process.argv.includes('--cinema-library-flow'))
+    return require('./cinema_library_flow.cjs')({origin,browser:await startBrowser(executable),errors});
   if(process.argv.includes('--interface-state-flow'))
     return require('./interface_state_flow.cjs')({origin,browser:await startBrowser(executable),temporary,errors});
   if(process.argv.includes('--single-shot-flow'))

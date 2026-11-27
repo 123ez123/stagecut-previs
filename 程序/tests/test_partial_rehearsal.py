@@ -108,7 +108,7 @@ class TestPartialRehearsal(unittest.TestCase):
 
         def record_legacy(prompt,*args,**kwargs):
             # 旧版快照签名不含节拍行号，构造对应断点后模拟任务被中断。
-            prompt=prompt.removeprefix(planner.REHEARSAL_OUTPUT_NOTE+'\n')
+            prompt=prompt.removeprefix(planner.REHEARSAL_OUTPUT_NOTE+'\n').split('\n本批摄影执行参考：',1)[0]
             prefix,context=prompt.split('\n锁定导演节拍、必要道具、颜色和真实尺寸：',1)
             raw_context,suffix=context.split('\n',1)
             info=json.loads(raw_context)

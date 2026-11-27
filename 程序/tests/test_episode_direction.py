@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from episode_direction import check_card_rhythm, check_perspective_cards, check_shot_choices, group_budgets, review_episode, validate_direction, validate_perspective
+from episode_direction import make_direction, check_card_rhythm, check_perspective_cards, check_shot_choices, group_budgets, review_episode, validate_direction, validate_perspective
 from planner import EPISODE_REVIEW_SCHEMA
 from director_sheet import apply_cards
 
@@ -31,6 +31,23 @@ def card(beat,seconds,**fields):
 
 
 class EpisodeDirectionTests(unittest.TestCase):
+    def test_peak_design_anchors_and_rehearsal_failure(self):
+        book=outline()
+        book['cast']=[{'name':'阿九'},{'name':'米拉'}]
+        plan=dict(book['directionPlan'],perspectiveBeats=[],peakDesign=dict(
+            evidence='@6',choice='把停在灯上的目光交给发令者',alternative='先拍发令者会提前交代决定',
+            failure='灯还没有亮就看到发令的嘴形'))
+        def run():
+            return make_direction(book,SCRIPT,'',lambda request,schema,check,images:check(plan),{})
+        self.assertEqual(run()['peakDesign']['evidence'],'阿九看见备用灯亮，立即发令。')
+        plan['peakDesign']['evidence']='@3'
+        with self.assertRaisesRegex(ValueError,'另一场'):run()
+        plan['peakDesign']['evidence']='阿九摔碎了灯'
+        with self.assertRaisesRegex(ValueError,'无法在剧本找到'):run()
+        plan['peakDesign']['evidence']='@6'
+        plan['peakDesign']['alternative']=plan['peakDesign']['choice']
+        with self.assertRaisesRegex(ValueError,'另一种'):run()
+
     def test_peak_and_complete_pace_outline(self):
         book=outline()
         self.assertEqual(validate_direction(book['directionPlan'],book)['peakBeat'],2)
@@ -80,6 +97,18 @@ class EpisodeDirectionTests(unittest.TestCase):
         shot=dict(directorId='D002',focus='米拉',actions=[{'actor':'阿九'}],perspective={})
         apply_cards([shot],[close])
         self.assertEqual((shot['focus'],shot['scale'],shot['viewSubject']),('阿九','特写','阿九的侧脸'))
+
+    def test_grounded_physical_reaction_counts_but_a_prop_alone_does_not(self):
+        book=outline()
+        book['cast']=[{'name':'阿九'}]
+        book['beats'].append(book['beats'][-1].copy())
+        book['beats'][1]['source']='阿九把手机放在桌上，伸出的手停在半空。'
+        row=dict(beat=2,mode='细节特写',owner='阿九',target='阿九伸出的手',trigger='手停在半空',exit='停稳再切')
+        plan=dict(book['directionPlan'],perspectiveBeats=[row])
+        validate_perspective(plan,book,'')
+        row['target']='阿九的手机'
+        with self.assertRaisesRegex(ValueError,'可见的人物反应'):
+            validate_perspective(plan,book,'')
 
     def test_current_cut_replaces_stale_setup_in_camera_instruction(self):
         requirement=dict(beat=2,mode='反应特写',owner='阿九',target='阿九的眼睛',

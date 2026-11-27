@@ -18,6 +18,7 @@ const card={beat:1,alsoCovers:[],framing:'MS',view:'依附人物',owner:'阿宁'
 const audit={knowledge:'视点无提前披露',space:'站位朝向一致',cut:'目光交给下一镜',edits:[]};
 
 const directionFor=beats=>({
+  peakDesign:{evidence:beats.at(-1).source,choice:'看灯升起后才露出视线',alternative:'正面会先露出反应',failure:'灯尚未升起便露出空站台'},
   throughline:'目光从低处回到远处，开始认真寻找',peakBeat:beats.length,peakReason:'目光停住时警觉达到最高点',ending:'保留停住的视线',
   perspectiveBeats:[],
   scenes:beats.map((b,i)=>({startBeat:i+1,endBeat:i+1,goal:b.change,entryEmotion:'等待',exitEmotion:'警觉',carry:'视线'})),
@@ -164,7 +165,8 @@ module.exports=async function outlineBrowserFlow({origin,temporary,waitFor,error
     await until("document.querySelector('.episodeDirection')?.textContent.includes('情绪峰值')");
     await click('.directionCard > summary');
     await until("document.querySelector('.directionCard[open] .shotIntent')?.textContent.includes('观众看清') && document.querySelector('.directionCard[open] .shotIntent')?.textContent.includes('可读')");
-    await click('.episodeDirection details > summary');
+    await click('.episodeDirection details:has(.episodeBeats) > summary');
+    assert(await query("Array.from(document.querySelectorAll('.episodeDirection summary')).some(e=>e.textContent.includes('峰值镜头的拍法与取舍'))"));
     for(const [width,height] of [[1360,860],[1024,700],[390,844]]){
       await browser.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
       const dim=await query("(()=>{const e=document.querySelector('.episodeDirection'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,overflow:e.scrollWidth-e.clientWidth};})()");

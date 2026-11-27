@@ -41,6 +41,21 @@ single_shots=SingleShotJobs(SAVE/'.单镜任务',store)
 operations=OperationLog(SAVE/'.运行日志.json')
 work_items=WorkItems(SAVE/'.作品任务',store)
 export_workers=ExportWorkers()
+# 客户端只领取整套离线资料，不接受文件名、路径或外部地址。
+CINEMA_SOURCES = (
+    'story-to-camera', 'director-routing', 'cinematography-intent', 'composition-hierarchy',
+    'composition-elements', 'motivated-camera', 'camera-movement-design', 'film-aesthetics-series',
+    'fanhua-case', 'fanhua-dongkente', 'last-letter-encounter', 'mood-routing', 'mood-source-index',
+)
+
+def cinema_documents():
+    documents = []
+    for name in CINEMA_SOURCES:
+        source = (ROOT / 'cinema_sources' / (name + '.md')).read_text(encoding='utf-8')
+        heading, _, content = source.partition('\n')
+        documents.append({'id': name, 'title': heading.removeprefix('# ').strip(), 'content': content.strip()})
+    return documents
+
 LIBRARY_OPERATIONS={'create':'新建项目','createSingle':'保存单镜头工程','episode':'新建作品','saveWhitebox':'保存项目白模',
                     'rename':'重命名项目','renameEpisode':'重命名作品','duplicate':'复制项目',
                     'copyEpisode':'复制作品','trash':'更改项目回收状态','trashEpisode':'更改作品回收状态',
@@ -518,6 +533,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith(('/movie/','/generation-pack/','/generation-preview/','/generation-prompt/')):return self.play_export(path)
         if path=='/api/desktop-status' and os.getenv('STAGECUT_DESKTOP')=='1':
             with lock:return self.reply({'working':bool(renders) or any(item['state'] in ('working','saving') for item in tasks.values())})
+        if path=='/api/cinema-sources':
+            try:return self.reply(cinema_documents())
+            except (OSError, UnicodeError):return self.reply({'error':'导演资料读取失败，请检查本机安装文件。'},code=503)
         if path=='/api/work-readiness':
             # Passive capability inventory only. Never run a model/voice endpoint here.
             try:
