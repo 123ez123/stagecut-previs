@@ -39,6 +39,8 @@ import {describeShortcuts,shortcutAction,shortcutList,shortcutTitle} from './sho
 const interfaceStyle=document.createElement('style');
 interfaceStyle.textContent=[workspaceLayoutCSS,boardCSS,inspectorCSS,surfaceCSS,scriptReviewCSS,settingsCSS,partialCSS,scenePropStyles,motionCSS].join('\n');
 document.head.append(interfaceStyle);
+import {mountGenerationPack} from './generation-pack.js';
+import {openShotTakes} from './shot-takes.js';
 import {frameHands} from './detail-camera.js';
 import {previewRevision} from './revision-preview.js';
 import {guardRevision,rememberRevision,restoreRevision,revisionList} from './repair-history.js';
@@ -262,7 +264,7 @@ function edit(fn,{retime=true,visual=true,timeline=true,thumbnailShot=null}={}){
  try{fn();modified(visual,retime,thumbnailShot);}catch(e){const old=history.pop();p=old.p;idx=old.idx;frame=old.frame;timeline=true;status(e.message);}
  redraw(timeline);
 }
-const editorPages=['script','stage','review'];
+const editorPages=['script','stage','review','generation'];
 let readinessRevision=0,openAISettings=null,localVoiceReady=false;
 async function refreshWorkReadiness(){
  const current=++readinessRevision,button=$('refreshReadiness'),rows=$('readinessRows');
@@ -284,7 +286,7 @@ async function refreshWorkReadiness(){
  finally{if(current===readinessRevision){button.disabled=false;readiness.removeAttribute('aria-busy');}}
 }
 function showPage(name,writeHistory=true){
- if(singleShotEditor)name='stage';
+ if(singleShotEditor&&name!=='generation')name='stage';
  if(!editorPages.includes(name))return;
  const changed=name!==page;
  if(name!=='stage'&&['orbit','actor'].includes(mode))setMode('navigate');
@@ -293,6 +295,7 @@ function showPage(name,writeHistory=true){
   url.searchParams.set('page',name);
   window.history.pushState(null,'',url);
  }
+ if(name!=='generation'){generationPanel?.dispose();generationPanel=null;}
  page=name;if(name!=='stage')stage?.suspendPreview();pause();
  $('cleanPreview').hidden=name!=='stage'||awaitingRehearsal();
  $('shortcutHelp').hidden=name!=='stage'||awaitingRehearsal();
@@ -312,7 +315,7 @@ function showPage(name,writeHistory=true){
   }
   breakdown();
   if(document.body.dataset.ready)void recoverJobs();
- }else if(name==='review')review();else draw();
+ }else if(name==='review')review();else if(name==='generation')renderGenerationPage();else draw();
 }
 function dialog(title,html,locked=false){$('dlgTitle').textContent=title;$('dlgBody').innerHTML=html;$('dismiss').hidden=locked;if(!$('dialog').open)$('dialog').showModal();}
 function closeDialog(){$('dialog').close();}
@@ -543,7 +546,7 @@ function redraw(timeline=true){
  for(const id of ['cleanPreview','shortcutHelp','export'])$(id).hidden=page!=='stage'||empty;
  exportButton.disabled=empty||!stage.hasWebGL;
  exportButton.title=!stage.hasWebGL?'浏览器不支持 WebGL，无法导出画面':exportButton.disabled?'排演出第一个镜头后即可导出':singleShotEditor?'导出本镜视频及达芬奇时间线':'导出当前预览及审片状态，正式签核请用审片并导出';
- idx=Math.min(idx,p.shots.length-1);frame=Math.max(0,Math.min(frame,shot().frames-1));$('title').textContent=p.title;$('meta').textContent=awaitingRehearsal()?'待排演':p.sets.length+' 场  /  '+p.shots.length+' 镜  /  24 fps';$('timelineInfo').textContent=p.shots.length+' 镜 · '+clock(sum());$('undo').disabled=!history.length;$('redo').disabled=!future.length;if(timeline)rail();else scheduleThumbs();refreshAfterWheel(inspector);draw();if(page==='script')breakdown();if(page==='review')review();}
+ idx=Math.min(idx,p.shots.length-1);frame=Math.max(0,Math.min(frame,shot().frames-1));$('title').textContent=p.title;$('meta').textContent=awaitingRehearsal()?'待排演':p.sets.length+' 场  /  '+p.shots.length+' 镜  /  24 fps';$('timelineInfo').textContent=p.shots.length+' 镜 · '+clock(sum());$('undo').disabled=!history.length;$('redo').disabled=!future.length;if(timeline)rail();else scheduleThumbs();refreshAfterWheel(inspector);draw();if(page==='script')breakdown();if(page==='review')review();if(page==='generation')renderGenerationPage();}
 function previewChrome(visible){
  const hasEdit=!awaitingRehearsal(),headline=(p.scriptDraft||p.script||'').trim().split('\n')[0];
  const scriptTitle=headline.match(/^《[^《》]{1,80}》$/)?.[0];
@@ -1185,7 +1188,7 @@ function compositionPanel(s,host){
  '<details><summary>镜头信息</summary>'+field('镜头名','shotName',s.name)+field('时长 · 秒','duration',(s.frames/24).toFixed(2),'number','min=".25" step=".05"')+field('这一镜要看见什么','intent',s.intent)+field('对应原文','source',s.source)+field('入镜状态','entry',s.entry)+field('出镜状态','exit',s.exit)+'</details>'+
  '<details><summary>导演笔记</summary>'+(s.emotion?'<p>'+esc(s.emotion.owner+' · '+s.emotion.before+' → '+s.emotion.after)+'</p><p>'+esc(s.emotion.view+' · '+s.emotion.why)+'</p>':'')+field('为什么在这里切','cutNote',s.cut||'')+field('交给 Seedance 的表演','perfNote',s.performance||'')+'</details>'+
  '<details id="linePanel"><summary>参考对白 · '+(s.dialogue?.length||0)+' 句'+((s.dialogue||[]).some(l=>l.voicePending)?' · 待配':'')+'</summary>'+(voiceModels.length?'<p class="hint">配音来源 · '+esc(voiceModels.join('、'))+'</p>':'')+((s.dialogue||[]).some(l=>l.voicePending)?'<ul class="hint">'+s.dialogue.filter(l=>l.voicePending).map(l=>'<li>'+esc(l.speaker+' · '+pendingVoiceMessage(l))+'</li>').join('')+'</ul>':'')+'<label>每行写 角色｜原句<textarea id="lineText" rows="3" placeholder="小叶｜听。">'+esc(screenplay)+'</textarea></label>'+field('句前停顿 · 秒','linePause',s.dialogue?.[0]?.pause??.2,'number','min="0" max="30" step=".1"')+button('draftVoice','暂存台词')+button('makeVoice','补配本镜缺失对白')+'</details>'+
- '<div class="sep"></div><div class="row">'+button('quickAI','AI 改这一镜')+button('quickOut','导出本镜')+'</div>';
+ '<div class="sep"></div><div class="row">'+button('quickAI','AI 改这一镜')+button('quickOut','导出本镜')+button('toGeneration','准备生成素材')+'</div>';
  const primary=host.querySelector('.quickSection');
  host.querySelector('h3').insertAdjacentHTML('afterend','<div class="quickPlayback">'+button('playShot','单镜回放')+'</div>');
  primary.insertAdjacentHTML('beforebegin',select('拍谁','takeSubject',s.actions.map(a=>opt(a.actor,p.roles.find(r=>r.id===a.actor)?.name||a.actor,s.focus)).join('')));
@@ -1212,7 +1215,7 @@ function compositionPanel(s,host){
   try{await fitPreset(s,lens,s.move);}catch(e){status(e.message);}
  });
  bind('shoulderSubject',async id=>{try{await fitPreset(s,'过肩',s.move,id);}catch(e){status(e.message);inspector();}});
- bind('cutNote',v=>edit(()=>s.cut=v));bind('perfNote',v=>edit(()=>s.performance=v));$('quickAI').onclick=()=>oneDialog('revise',idx);$('quickOut').onclick=()=>exportFilm(true);
+ bind('cutNote',v=>edit(()=>s.cut=v));bind('perfNote',v=>edit(()=>s.performance=v));$('quickAI').onclick=()=>oneDialog('revise',idx);$('quickOut').onclick=()=>exportFilm(true);$('toGeneration').onclick=()=>showPage('generation');
  function readLines(){const originalLines=[...(s.dialogue||[])];const raw=$('lineText').value,wait=Math.max(0,Math.min(30,+$('linePause').value||0));let lines=[];
  for(const text of raw.split(/\n/).filter(x=>x.trim())){const parts=text.match(/^([^｜|：:]+)[｜|：:](.+)$/);if(!parts){status('每行请写成：角色｜台词');return null;}const speaker=parts[1].trim(),words=parts[2].trim();
   const j=originalLines.findIndex(l=>l.speaker===speaker&&l.text===words);
@@ -2366,8 +2369,84 @@ function confirmExportVersion(onConfirm){
  $('confirmPreviousExport').onclick=()=>{closeDialog();void onConfirm();};
  return true;
 }
+let generationPanel=null;
+function renderGenerationPage(){
+ generationPanel?.dispose();generationPanel=null;
+ const s=shot(),empty=awaitingRehearsal();
+ for(const id of ['generationSelector','generationBody','generationResults'])$(id).hidden=empty;
+ $('generationEmpty').hidden=!empty;
+ $('generationBack').onclick=()=>showPage('script');
+ if(empty)return;
+ const picker=$('generationShot');
+ picker.replaceChildren(...p.shots.map(v=>new Option(v.id+' · '+v.name,v.id,false,v.id===s.id)));
+ picker.onchange=()=>{
+  idx=p.shots.findIndex(v=>v.id===picker.value);who=shot().focus;frame=0;key=0;
+  const url=new URL(location.href);url.searchParams.set('shot',shot().id);window.history.replaceState(null,'',url);
+  activeCard();inspector();renderGenerationPage();
+ };
+ const project=p,scope=()=>p===project&&shot().id===s.id;
+ const versions=p.generationVersions?.[s.id]||[];
+ generationPanel=mountGenerationPack($('generationBody'),{
+  project:p,shot:s,settings:p.generationPackSettings?.[s.id],
+  loadPrompt:async()=>{
+   const scene=set(),start=before(idx),actorIds=new Set(s.actions.map(a=>a.actor));
+   // 预读文字只需要本镜的对白时间和角色参数；模型与音频本体留到导出时再用。
+   const dialogue=dialogueWindow(p,start,start+s.frames).map(({clip,...line})=>line);
+   const roles=p.roles.filter(r=>actorIds.has(r.id)).map(({model,...r})=>({...r,model:!!model}));
+   return (await api('generation-prompt',{shot:{...s,dialogue},roles,scene:{id:scene.id,name:scene.name},propSizes:p.propSizes})).prompt;
+  },
+  onChange:next=>{if(scope()){(p.generationPackSettings??={})[s.id]=next;rev++;needsUnloadWarning=true;saveSoon();}},
+  onExport:async options=>{
+   if(!scope())throw Error('当前镜头已切换，请重新打开。');
+   const sourceRevision=await reviewSignature(p);
+   if(!scope())throw Error('镜头已切换。');
+   await exportFilm(true,{pack:{...options,projectId:projectId||'',episodeId:episodeId||'',sourceRevision}});
+  }
+ });
+ const links=$('generationVersions');links.replaceChildren();
+ for(const version of versions.slice().reverse()){
+  if(!localPackUrl(version.url))continue;
+  const a=document.createElement('a');a.href=version.url;a.download='';a.textContent=version.label+' · 下载';links.append(a);
+  if(localPackUrl(version.promptUrl)){
+   const read=document.createElement('button');read.type='button';read.textContent='查看'+version.label+'提示词';
+   read.onclick=async()=>{
+    try{const response=await fetch(version.promptUrl);if(!response.ok)throw Error('未找到该版本的提示词。');
+     const text=await response.text();if(scope()&&page==='generation')dialog('生成提示词 · '+version.label,'<pre style="white-space:pre-wrap">'+esc(text)+'</pre>');
+    }catch(e){status(e.message);}
+   };links.append(read);
+  }
+ }
+ $('generationTakes').onclick=async()=>{
+  try{
+   await openShotTakes({project:p,shotId:s.id,projectId,episodeId,versions,token:()=>token,currentSourceRevision:await reviewSignature(p),
+    commit:async(id,takes)=>{
+     if(!scope()||id!==s.id)throw Error('镜头已切换，请重新打开回片。');
+     snapshot();(p.generationTakes??={})[id]=takes;rev++;await saveNow();
+    }});
+  }catch(error){status(error.message);}
+ };
+}
+function localPackUrl(value){
+ if(typeof value!=='string'||!/^\/generation-(pack|prompt)\//.test(value))return false;
+ const target=new URL(value,location.origin);
+ return target.origin===location.origin&&/^\/generation-(pack|prompt)\/[^/]+\/[^/]+$/.test(target.pathname);
+}
+function recordGenerationPack(res){
+ if(!localPackUrl(res.generationPackUrl)||!p.shots.some(s=>s.id===res.generationShotId))return;
+ const versions=(p.generationVersions??={})[res.generationShotId]??=[];
+ const previous=versions.find(v=>v.revision===res.generationRevision);
+ const entry={revision:res.generationRevision,sourceRevision:res.sourceRevision,url:res.generationPackUrl,preview:res.generationPreviewUrl,
+  label:previous?.label||'版本 '+(versions.length+1)};
+ if(localPackUrl(res.generationPromptUrl))entry.promptUrl=res.generationPromptUrl;
+ if(previous)Object.assign(previous,entry);else versions.push(entry);
+ rev++;needsUnloadWarning=true;saveSoon();if(page==='generation')renderGenerationPage();
+}
 function showExportResult(res){
- lastOut=res.path;
+ lastOut=res.path;recordGenerationPack(res);
+ if(localPackUrl(res.generationPackUrl)){
+  dialog('生成用镜头包已就绪','<p>'+esc(res.generationShotId)+' · '+res.total+' 帧 · 24 fps</p><div class="row"><a download href="'+esc(res.generationPackUrl)+'">下载镜头包 ZIP</a>'+button('reveal','打开导出文件夹')+'</div>');
+  $('reveal').onclick=()=>api('reveal',{path:res.path});status('镜头包已导出。');return;
+ }
  dialog('参考包已导出',(res.preview?'<video id="finalPlayback" controls playsinline preload="metadata" style="width:100%;max-height:54vh;background:#111" src="'+esc(res.preview)+'"></video>':'')+
   '<p>'+res.shots+' 段视频 · '+res.total+' 帧 · 24 fps</p><p>'+esc(res.review?.accepted?'六项复核通过':'工作预览 · '+reviewSummaryLabel(res.review))+'</p>'+
   (res.warnings||[]).map(line=>'<p class="warn">'+esc(line)+'</p>').join('')+'<p class="hint">'+esc(res.path)+'</p><p>用「Seedance参考」里的 MP4 和同名提示词。达芬奇导入「时间线.xml」。</p><div class="row">'+button('reveal','打开导出文件夹')+'</div>');
@@ -2390,18 +2469,22 @@ async function runExportWorker(job){
   await api('export-worker-finish',{job,value});
  }catch(error){await api('export-worker-finish',{job,error:error.message}).catch(()=>{});}
 }
-async function exportFilm(single=false,{overlapAccepted=false,previousAccepted=false}={}){
+async function exportFilm(single=false,{overlapAccepted=false,previousAccepted=false,pack=null}={}){
  if(!stage.hasWebGL)return status('浏览器不支持 WebGL，无法导出视频。');
  if(busy)return;
- if(!previousAccepted&&confirmExportVersion(()=>exportFilm(single,{previousAccepted:true})))return;
+ if(!previousAccepted&&confirmExportVersion(()=>exportFilm(single,{previousAccepted:true,pack})))return;
  const selectedShots=single===true?[shot()]:p.shots;
  const surfaceWarnings=[...new Set(selectedShots.flatMap(s=>groundOverlaps(p,s)))];
  if(surfaceWarnings.length&&!overlapAccepted){
   dialog('发现地面重叠',surfaceWarnings.map(line=>'<p class="warn">'+esc(line)+'</p>').join('')+button('confirmOverlapExport','仍然导出预览'));
-  $('confirmOverlapExport').onclick=()=>{closeDialog();void exportFilm(single,{overlapAccepted:true,previousAccepted});};return;
+  $('confirmOverlapExport').onclick=()=>{closeDialog();void exportFilm(single,{overlapAccepted:true,previousAccepted,pack});};return;
  }
  pause();busy=true;thumbToken++;abortExport=false;const project=clone(p),exportRevision=rev;
- const wholeAudio=single===true&&p.audioMode!=='dialogue-only'?clone(p):project;
+ // 历史包设置与回片仅供编辑界面使用。渲染快照只携带这次选中的参考素材。
+ for(const key of ['generationVersions','generationTakes','generationPackSettings','generationPack'])delete project[key];
+ if(pack)project.generationPack=pack;
+ const wholeAudio=single===true&&p.audioMode!=='dialogue-only'&&!pack?clone(p):project;
+ if(pack)project.audioMode='dialogue-only';
  const audioIndex=wholeAudio===project?0:idx;
  let job;
  if(single===true){const selected=project.shots[idx];

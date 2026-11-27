@@ -120,3 +120,12 @@
 .shortcutList kbd{display:inline-block;padding:1px 5px;border:1px solid var(--border);border-radius:4px;font:12px system-ui,sans-serif}
 
 #previousDraftNotice{flex:none;font-size:11px;color:var(--warning)}
+
+#generationPage{overflow:auto;min-height:0;padding:clamp(10px,2vw,26px);height:100%}
+.generationDesk{max-width:54rem;margin-inline:auto}
+.generationDesk>.strip{flex-wrap:wrap;gap:12px}
+#generationSelector{display:flex;align-items:center;gap:8px;min-width:0}
+#generationShot{width:min(52vw,28em);text-overflow:ellipsis}
+#generationResults{display:grid;gap:10px;justify-items:start;margin-block:18px}
+#generationResults[hidden],#generationSelector[hidden]{display:none}
+#generationVersions{display:flex;gap:10px;flex-wrap:wrap}

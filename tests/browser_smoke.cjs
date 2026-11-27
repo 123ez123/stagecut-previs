@@ -127,10 +127,10 @@ async function startBrowser(executable, profileName='browser') {
   const until=(expression,label=expression)=>waitFor(async()=>{
     try{return await evaluate(expression);}catch(err){if(/context was destroyed|Cannot find context/i.test(err.message))return false;throw err;}
   },label);
-  async function click(selector){
+  async function hitPoint(selector){
     const literal=JSON.stringify(selector);
     await until('!!document.querySelector('+literal+')?.getClientRects().length','查找可见控件 '+selector);
-    const center=await waitFor(()=>evaluate(`(async()=>{
+    return waitFor(()=>evaluate(`(async()=>{
       document.querySelector(${literal})?.scrollIntoView({block:'nearest',inline:'nearest'});
       await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
       // 时间线尺寸更新可能重建镜头卡。只点击当前已绘制且可命中的节点。
@@ -139,7 +139,10 @@ async function startBrowser(executable, profileName='browser') {
       const b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
       const hit=document.elementFromPoint(x,y);
       return b.width&&b.height&&e.contains(hit)?{x,y}:null;
-    })()`),'控件可点击 '+selector);
+    })()`),'指针命中 '+selector);
+  }
+  async function click(selector){
+    const center=await hitPoint(selector);
     for(const [type,buttons] of [['mousePressed',1],['mouseReleased',0]])
       await send('Input.dispatchMouseEvent',{type,buttons,button:'left',clickCount:1,...center});
   }
@@ -150,7 +153,7 @@ async function startBrowser(executable, profileName='browser') {
     await stopChild(child);
     socket.close();
   }
-  return {send,evaluate,until,click,close};
+  return {send,evaluate,until,click,close,hitPoint};
 }
 
 async function run(){
@@ -181,7 +184,7 @@ async function run(){
       restartService:async()=>{await stopChild(serviceProcess);await startService(new URL(origin).port);},
       openBrowser:profile=>startBrowser(executable,profile)});
   }
-  const {send,evaluate,until,click}=await startBrowser(executable);
+  const {send,evaluate,until,click,hitPoint}=await startBrowser(executable);
   async function checkFieldRow(selector){
     const boxes=await evaluate(`Array.from(document.querySelector(${JSON.stringify(selector)}).children,el=>el.getBoundingClientRect().toJSON())`);
     assert(boxes.length>=2 && boxes.every(r=>r.width>0 && r.height>0),'属性行必须可见 '+selector);
@@ -481,7 +484,8 @@ async function run(){
     await send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key});
     await send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key});
   }
-  await click('[data-tab="shot"]');await click('#endKey');await click('#lensOptions > summary');
+  await click('[data-tab="shot"]');await click('#endKey');
+  if(!await evaluate("document.getElementById('lensOptions').open"))await click('#lensOptions > summary');
   const rollKeys="stagecut.project.shots[stagecut.current].cameras.map(c=>c.roll||0)";
   const beforeRoll=await evaluate(rollKeys);
   const railPositions="['boardScroller','cutScroller'].map(id=>document.getElementById(id).scrollLeft)";
@@ -502,8 +506,9 @@ async function run(){
   assert.deepEqual(await wheelBurst([32]),beforeRoll);
   assert.deepEqual(await wheelBurst([-240]),[beforeRoll[0],beforeRoll[1]+2]);
   assert.deepEqual(await wheelBurst([240]),beforeRoll);
-  const rollPoint=await evaluate(`(async()=>{const input=document.querySelector('#rollKeyRange');input.scrollIntoView({block:'center'});
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=input.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+  // 合成滚轮触发的面板刷新可以替换滑杆节点。等到当前节点可命中，再像用户一样移上去滚动。
+  const rollPoint=await hitPoint('#rollKeyRange');
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',...rollPoint});
   await send('Input.dispatchMouseEvent',{type:'mouseWheel',deltaX:0,deltaY:-120,...rollPoint});
   await until(rollKeys+'[1]==='+String(beforeRoll[1]+1),'鼠标滚一格只改当前机位一度');
   assert.deepEqual(await evaluate(railPositions),priorRails);
@@ -516,16 +521,14 @@ async function run(){
   for(const view of ['timeline','board']){
     await click('[data-sequence-view="'+view+'"]');
     await until("document.querySelector('#rail .clip.active img')?.naturalWidth>0",'选中镜头缩略图已就绪');
-    const point=await evaluate(`(async()=>{
-      const slider=document.getElementById('rollKeyRange');slider.scrollIntoView({block:'center'});
-      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const point=await hitPoint('#rollKeyRange');
+    await evaluate(`(()=>{
       const img=document.querySelector('#rail .clip.active img'),nodes=[...document.querySelectorAll('#rail .clip img')].filter(n=>n.naturalWidth);
       const probe=window.wheelFilm={img,source:img.src,frames:0,blanks:0,running:true};
       function sample(){if(!probe.running)return;probe.frames++;
         if(nodes.some(n=>!n.isConnected||!n.naturalWidth))probe.blanks++;
         requestAnimationFrame(sample);
       }sample();
-      const box=slider.getBoundingClientRect();return {x:box.left+box.width/2,y:box.top+box.height/2};
     })()`);
     await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
     for(const direction of [-1,1]){

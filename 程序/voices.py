@@ -218,7 +218,7 @@ def voice_shot(s,roles,cache,ffmpeg,context=None,defer=False,progress=None):
     if required:s['frames']=max(s['frames'],required)
     if progress:progress(len(lines),len(lines),'')
     return s
-def audio_tracks(p,folder,names,ffmpeg):
+def audio_tracks(p,folder,names,ffmpeg,*,dialogue_reference=None):
     """播放器与导出共用同一套场次音效，按真实帧号混入原始对白。"""
     tracks=folder/'对白';tracks.mkdir(exist_ok=True);whole=folder/'参考对白.wav'
     lines=folder/'逐句对白';lines.mkdir(exist_ok=True)
@@ -256,6 +256,9 @@ def audio_tracks(p,folder,names,ffmpeg):
                 at=(first-cursor)*SPF
                 mask[at:at+len(part)]=bytes([1])*len(part)
                 for k,value in enumerate(part,at):dialogue[k]+=value
+            if dialogue_reference is not None and any(mask):
+                # 镜头包的 WAV 只保留对白。剪点、提前开口、裁剪、增益与正常混音用同一批采样。
+                writewav(dialogue_reference,array('h',(max(-32768,min(32767,v)) for v in dialogue)))
             cursor+=shot['frames']
             if any(mask):pcm=array('h',(round(v*.68) if mask[k] else v for k,v in enumerate(pcm)))
             if effects.exists():writewav(effects/(Path(name).stem+'.wav'),pcm)

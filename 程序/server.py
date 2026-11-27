@@ -16,6 +16,7 @@ import json,os,re,sys,uuid,time,shutil,struct,threading,subprocess,secrets,tempf
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from seedance import package as seedance_package
+from generation_pack import PACK_NAME, build_pack, draft_prompt, references_for
 from render_cache import render_keys,remember,STYLE
 from single_shot import read_brief,build_single_shot
 from whitebox_assets import brief_text,generate_whitebox,valid_template
@@ -25,6 +26,7 @@ from voices import voice_shot,audio_tracks
 import minimax_voice as mm
 import ai_connection as ai
 import runway_connection
+import take_media
 from planner import split_ai,manual,director_note_revision,camera_revision,revise_one,visual_review,global_rule,reframe,test_connection
 ROOT=Path(__file__).resolve().parent; HOME=Path(os.environ.get('STAGECUT_DATA_DIR',ROOT.parent));HOME.mkdir(exist_ok=True,parents=True); OUT=Path(os.environ.get('STAGECUT_OUTPUT_DIR',HOME/'交付')).resolve(); SAVE=HOME/'工程'; OUT.mkdir(exist_ok=True);SAVE.mkdir(exist_ok=True)
 PORT=int(os.getenv('STAGECUT_PORT','18746'));TOKEN=secrets.token_urlsafe(32); tasks={}; renders={};lock=threading.RLock()
@@ -49,6 +51,12 @@ def export_preview(path):
     name=Path(path).name
     signature=hmac.digest(TOKEN.encode(),name.encode(),'sha256').hex()
     return '/movie/'+signature+'/'+quote(name,safe='')
+def pack_links(name,access):
+    # 每次导出专属的只读链接随成品保存在磁盘，重启后仍指向同一份文件。
+    return {key:'/'+kind+'/'+access[kind]+'/'+quote(name,safe='') for key,kind in
+            (('generationPackUrl','generation-pack'),('generationPreviewUrl','generation-preview'),
+             ('generationPromptUrl','generation-prompt'))}
+
 def valid(p):
     if p.get('rehearsePreviewOnly'):raise ValueError('已通过镜头是只读预览，请返回正式工程编辑或导出。')
     if p.get('format')!='stagecut/1' or p.get('fps')!=24 or not p.get('roles') or not p.get('sets') or not p.get('shots'):raise ValueError('工程缺少有效角色、场景或镜头')
@@ -325,7 +333,10 @@ def xml_out(project,final,names):
     ET.indent(root);return b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n'+ET.tostring(root,encoding='utf-8')
 class Render:
     def __init__(self,p):
-        self.p=valid(p);self.key=unique();self.final=OUT/(safe(p['title'])+'-'+time.strftime('%m%d-%H%M%S')+'-'+self.key[:4]);self.temp=OUT/('.render-'+self.key);self.temp.mkdir();(self.temp/'镜头').mkdir();self.i=0;self.frames=0;self.process=None;self.names=[];self.lock=threading.Lock();self.touch=time.monotonic()
+        self.p=valid(dict(p));self.pack_options=self.p.pop('generationPack',None)
+        if self.pack_options is not None:
+            for _ in references_for(self.p,self.pack_options):pass
+        self.key=unique();self.final=OUT/(safe(p['title'])+'-'+time.strftime('%m%d-%H%M%S')+'-'+self.key[:4]);self.temp=OUT/('.render-'+self.key);self.temp.mkdir();(self.temp/'镜头').mkdir();self.i=0;self.frames=0;self.process=None;self.names=[];self.lock=threading.Lock();self.touch=time.monotonic()
         self.cache=[SAVE/'.镜头缓存'/(key+'.mov') for key in render_keys(p)];self.hits=0
     def reuse(self,idx):
         with self.lock:
@@ -373,7 +384,18 @@ class Render:
                 cursor+=shot['frames']
             log.append(f'合计 {len(self.names)} 镜，{cursor} 帧。复用 {self.hits} 段，本次渲染 {len(self.names)-self.hits} 段。文件参数逐个通过。')
             seedance_package(self.p,self.names,self.temp,tool('ffmpeg'),observations,speeds)
-            audio_tracks(self.p,self.temp,self.names,tool('ffmpeg'))
+            dialogue_reference=self.temp/'.本镜独立对白.wav'
+            include_voice=self.pack_options is not None and self.pack_options.get('includeDialogue',True)
+            audio_tracks(self.p,self.temp,self.names,tool('ffmpeg'),dialogue_reference=dialogue_reference if include_voice else None)
+            pack_info={}
+            if self.pack_options is not None:
+                version=build_pack(self.p,self.pack_options,self.temp,self.names[0],tool('ffmpeg'),dialogue_reference)
+                dialogue_reference.unlink(missing_ok=True)
+                access={kind:secrets.token_hex(32) for kind in ('generation-pack','generation-preview','generation-prompt')}
+                atomic(self.temp/'.生成素材索引.json',access)
+                pack_info=dict(generationRevision=version,generationShotId=self.p['shots'][0]['id'],
+                               sourceRevision=self.pack_options.get('sourceRevision'),generationPackPath=str(self.final/PACK_NAME),
+                               **pack_links(self.final.name,access))
             xml=xml_out(self.p,self.final,self.names)
             checked=check_timeline(self.p,xml,self.final,self.temp,tool('ffprobe'))
             atomic(self.temp/'交付自检.json',checked)
@@ -391,7 +413,7 @@ class Render:
                 log.extend(['','审片状态　旧版工作预览 · 缺少六项复核'])
             (self.temp/'剪辑交接单.txt').write_text('\n'.join(log),encoding='utf8')
             (self.temp/'时间线.xml').write_bytes(xml);atomic(self.temp/'可编辑工程.json',self.p);self.temp.rename(self.final)
-            return {'path':str(self.final),'xml':str(self.final/'时间线.xml')}
+            return {'path':str(self.final),'xml':str(self.final/'时间线.xml'),**pack_info}
     def cancel(self):
         process=self.process
         if process and process.poll() is None:
@@ -429,11 +451,31 @@ class Handler(BaseHTTPRequestHandler):
         parts=path.split('/',3)
         if not self.local() or len(parts)!=4:return self.send_error(404)
         name=unquote(parts[3])
-        sig=hmac.digest(TOKEN.encode(),name.encode(),'sha256').hex()
-        if not name or Path(name).name!=name or not hmac.compare_digest(parts[2],sig):return self.send_error(404)
+        if not name or Path(name).name!=name or not re.fullmatch(r'[0-9a-f]{64}',parts[2]):return self.send_error(404)
         directory=(OUT/name).resolve()
-        movie=(directory/'全片预览.mp4').resolve()
-        if directory.parent!=OUT or movie.parent!=directory or not movie.is_file():return self.send_error(404)
+        if directory.parent!=OUT:return self.send_error(404)
+        kind=parts[1]
+        if kind=='movie':
+            signature=hmac.digest(TOKEN.encode(),name.encode(),'sha256').hex()
+            movie=(directory/'全片预览.mp4').resolve()
+            if movie.parent!=directory:return self.send_error(404)
+        else:
+            index=(directory/'.生成素材索引.json').resolve()
+            if index.parent!=directory or not index.is_file():return self.send_error(404)
+            try:signature=json.loads(index.read_text(encoding='utf8'))[kind]
+            except (KeyError,ValueError,TypeError):return self.send_error(404)
+            if kind=='generation-preview':
+                silent=(directory/'Seedance参考'/'静音版').resolve()
+                if silent!=directory/'Seedance参考'/'静音版':return self.send_error(404)
+                movies=list(silent.glob('*.mp4'))
+                if len(movies)!=1:return self.send_error(404)
+                movie=movies[0].resolve()
+                if movie.parent!=silent:return self.send_error(404)
+            else:
+                movie=(directory/(PACK_NAME if kind=='generation-pack' else '生成提示词.txt')).resolve()
+                if movie.parent!=directory:return self.send_error(404)
+        if not isinstance(signature,str) or not hmac.compare_digest(signature,parts[2]) or not movie.is_file():
+            return self.send_error(404)
         # 浏览器在拖播放头时按字节分段读取，避免将长片全部读进内存。
         size=movie.stat().st_size
         first,last=0,size-1
@@ -448,7 +490,10 @@ class Handler(BaseHTTPRequestHandler):
             if first>last:
                 self.send_response(416);self.send_header('Content-Range',f'bytes */{size}');self.end_headers();return
         self.send_response(206 if requested else 200)
-        self.send_header('Content-Type','video/mp4');self.send_header('Accept-Ranges','bytes')
+        if kind=='generation-pack':
+            self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(name+'-'+PACK_NAME,safe=''))
+        self.send_header('Content-Type',{'generation-pack':'application/zip','generation-prompt':'text/plain; charset=utf-8'}.get(kind,'video/mp4'))
+        self.send_header('Accept-Ranges','bytes')
         self.send_header('Content-Length',str(last-first+1))
         if requested:self.send_header('Content-Range',f'bytes {first}-{last}/{size}')
         self.end_headers()
@@ -463,12 +508,14 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
     def do_HEAD(self):
         path=urlparse(self.path).path
-        if path.startswith('/movie/'):return self.play_export(path,True)
+        if path.startswith('/take-media/') and self.local():return take_media.serve(self,SAVE,path,head=self.command=='HEAD')
+        if path.startswith(('/movie/','/generation-pack/','/generation-preview/','/generation-prompt/')):return self.play_export(path,True)
         self.send_error(404)
     def do_GET(self):
         if not self.local():return self.reply({'error':'local only'},code=403)
         path=urlparse(self.path).path
-        if path.startswith('/movie/'):return self.play_export(path)
+        if path.startswith('/take-media/') and self.local():return take_media.serve(self,SAVE,path,head=self.command=='HEAD')
+        if path.startswith(('/movie/','/generation-pack/','/generation-preview/','/generation-prompt/')):return self.play_export(path)
         if path=='/api/desktop-status' and os.getenv('STAGECUT_DESKTOP')=='1':
             with lock:return self.reply({'working':bool(renders) or any(item['state'] in ('working','saving') for item in tasks.values())})
         if path=='/api/work-readiness':
@@ -514,6 +561,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local() or self.headers.get('X-Studio-Token')!=TOKEN:return self.reply({'error':'无效本机请求'},code=403)
         request_operation=None
         try:
+            if self.path=='/api/take-media':return self.reply(take_media.receive(self,SAVE,tool('ffprobe')))
             size=int(self.headers.get('Content-Length','0'))
             if not 0<=size<=180*1024*1024:raise ValueError('单次请求超过 180 MB')
             raw=self.rfile.read(size);path=self.path.split('/')
@@ -528,6 +576,8 @@ class Handler(BaseHTTPRequestHandler):
             if path[2]=='frames':
                 r=renders[path[3]];return self.reply(r.add(int(path[4]),int(path[5]),raw))
             d=json.loads(raw or b'{}');action=path[2]
+            if action=='generation-prompt':
+                return self.reply({'prompt':draft_prompt(d)})
             if action=='operation-log':return self.reply({'entries':operations.recent()})
             if action=='export-job':
                 browser=browser_path()
