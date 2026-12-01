@@ -1,3 +1,13 @@
+import {stagePropAir} from './prop-air.js';
+import {propSurfaceEvent} from './prop-action.js';
+import {conformSpokenReactions} from './dialogue-reaction.js';
+import {applyFreshInsert,stageCompoundContacts} from './detail-insert.js';
+import {stageWaterSurfaces,fitWaterEntry} from './water-surface.js';
+import {fitMovingCover} from './moving-cover.js';
+import {stageBallForms} from './ball-form.js';
+import {stageSupportContacts,fitContactReveal} from './support-contact.js';
+import {occupiedVenues,openVenue} from './occupied-venue.js';
+import {actorFrameTask,fitDirectorActors} from './actor-framing.js';
 import {fitFreshFloorMark} from './floor-mark-coverage.js';
 import {fitWindowSignal} from './window-signal.js';
 import {fitFreshWheel} from './wheel-visibility.js';
@@ -5,9 +15,24 @@ import {fitFreshFace} from './face-coverage.js';
 import {detailFixture,fixtureReading,fitFreshFixture} from './framing-target.js';
 import {reverseTravel} from './cut_axis.js';
 import {crossesAxis} from './qa.js';
+export function repairActorWindow(p,s,stage){
+ const task=actorFrameTask(p,s);if(!task)return null;
+ const i=p.shots.indexOf(s);
+ // 两个剪点分别比较，不能用消除后一个越轴来抵销前一个新引入的越轴。
+ const neighbours=()=>[i,i+1].flatMap(j=>{const shot=p.shots[j],prev=p.shots[j-1];return [
+  !!(shot&&crossesAxis(prev,shot,p)),!!(shot&&reverseTravel(prev,shot))];});
+ const initial=neighbours();
+ return fitDirectorActors(p,s,stage,task,()=>neighbours().filter((bad,j)=>bad&&!initial[j]).length);
+}
 // 只在新拍一稿时试机位，导演手调的镜头不会在下次打开时重新取景。
 export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
  const report=[];
+ if(firstRehearsal){conformSpokenReactions(p);stageWaterSurfaces(p);stageBallForms(p);stageSupportContacts(p);stagePropAir(p,stage);}
+ if(firstRehearsal)for(const scene of p.sets){
+  // 布景由整场共用，已有锁定画面时留给用户在审片页决定。
+  if(!p.shots.some(s=>s.scene===scene.id&&s.repairLocks?.camera))
+   for(const block of occupiedVenues(p,scene))openVenue(block);
+ }
  for(let i=0;i<p.shots.length;i++){
   const s=p.shots[i];
   if(onProgress){
@@ -16,6 +41,11 @@ export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
    await new Promise(resolve=>setTimeout(resolve,0));
   }
   stage.prepare(p,s);await stage.ready;
+  if(s.repairLocks?.camera){report.push({id:s.id,cameraLocked:true});continue;}
+  const insert=firstRehearsal?await applyFreshInsert(p,s,stage):null;
+  if(insert){report.push({id:s.id,detailInsert:insert.kind,keyFrames:insert.keyFrames});continue;}
+  if(firstRehearsal&&fitMovingCover(p,s,stage)){report.push({id:s.id,movingCover:true});continue;}
+  if(firstRehearsal&&fitContactReveal(p,s,stage)){report.push({id:s.id,framedSupportContact:true});continue;}
   const signal=firstRehearsal?await fitWindowSignal(p,s,stage):false;
   if(signal){
    s.windowSignalFit=signal;
@@ -23,7 +53,7 @@ export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
   }
   const fixture=detailFixture(p,s);
   const subject=s.viewRig?.gazeActor||s.focus,original=structuredClone(s.cameras),main=p.roles.find(r=>r.id===subject);
-  const interaction=s.prop&&(s.events||[]).find(e=>['取物','放下','滑动'].includes(e.kind));
+  const interaction=propSurfaceEvent(s);
   const sample=interaction?[...new Set([0,.25,.5,.75,interaction.at,1])]:[0,.25,.5,.75,1];
   function score(){
    // 两个可读性相同的机位，优先沿用上一镜的银幕方向。必要的道具可读性权重更高。
@@ -55,7 +85,6 @@ export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
    }return cost;
   }
   let best=original,min=score(),before=min;
-  if(s.repairLocks?.camera){report.push({id:s.id,before,after:min,cameraLocked:true});continue;}
   // 导演单给出的观察侧及眼位是叙事决定。不以提高可见性为由把窗外机位绕进室内。
   if(s.directorCamera){
    if(firstRehearsal&&fixture&&fitFreshFixture(p,s,fixture,stage)){
@@ -66,7 +95,10 @@ export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
     report.push({id:s.id,before,after:score(),framedFloorMark:true});
    }else if(firstRehearsal&&!fixture&&fitFreshFace(p,s,stage)){
     report.push({id:s.id,before,after:score(),framedFace:subject});
-   }else report.push({id:s.id,before,after:min});
+   }else{
+    const fit=firstRehearsal&&!fixture&&!interaction?repairActorWindow(p,s,stage):null;
+    report.push({id:s.id,before,after:fit&&!fit.after?score():min,...(fit?{actorWindow:fit}:{})});
+   }
    continue;
   }
   if(min>=8){
@@ -116,6 +148,10 @@ export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
   }
   s.cameras=best;report.push({id:s.id,before,after:score()});
   if(i%4===0)await new Promise(resolve=>setTimeout(resolve,0));
+ }
+ if(firstRehearsal){
+  await stageCompoundContacts(p,stage,report);
+  for(const s of p.shots)if(fitWaterEntry(p,s,stage))report.push({id:s.id,framedWaterGap:true});
  }
  if(onProgress&&p.shots.length)onProgress(p.shots.length,p.shots.length,p.shots.at(-1).id);
  return report;

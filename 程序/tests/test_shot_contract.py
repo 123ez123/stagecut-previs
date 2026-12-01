@@ -47,6 +47,19 @@ class ShotContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'本场原文或连续两行'):
             check_screen(card(evidence='@5、@6'),SCRIPT,'',CAST,scene_line=1)
 
+    def test_pre_shoot_review_cannot_adopt_evidence_from_next_scene(self):
+        from director_sheet import review_cards
+        from previs_rules import DIMENSIONS
+        shot=card();shot.update(owner='泰伦',view='依附人物',alsoCovers=[],source='泰伦抬眼，伸手去按亮着的按钮。',
+            purpose='读手的停顿',knowledge='知道灯已亮',blocking='手在灯旁',entry='向灯伸手',cut='按下时切',carry='接余光',alternative='侧面可见',
+            previs={'checks':{k:'灯光和手' for k in DIMENSIONS},'motions':[]})
+        book={'cards':[shot],'beats':[{'scene':'研究室'}],'cast':[{'name':'泰伦'}],'beatSources':[{'beat':1,'sceneLine':1}]}
+        wrong={**shot,'screen':{**shot['screen'],'evidence':'@8'}}
+        def ask(prompt,schema,check,images):
+            return check(dict(edits=[wrong],knowledge='灯亮',space='手与灯',cut='触到灯'))
+        with self.assertRaisesRegex(ValueError,'来自另一场'):
+            review_cards(book,SCRIPT,ask,{},str)
+
     def test_an_ordinary_dialogue_quote_does_not_justify_a_hold(self):
         normal=card(3,holdQuote='@3')
         check_screen(normal,SCRIPT,'',CAST)
@@ -100,3 +113,70 @@ class ShotContractTest(unittest.TestCase):
         result=place_recorded_dialogue(variant,[48,48])
         self.assertEqual(result[0]['kind'],'对白超出剪点')
         self.assertEqual(variant[0]['frames'],60)
+
+
+class NarrativeDialogueTest(unittest.TestCase):
+    def test_only_spoken_quotes_are_required(self):
+        from shot_contract import authored_lines
+        script='''外景　车站　日
+“站住！”
+站牌上写着：“末班车”。甲抬头，小声说：“你看。”
+乙伸手：“给我！”
+远处传来一个声音：“再等一秒。”
+甲：“好。”她关上门。
+甲：我刚看过《月亮》。
+街坊都称她为“月亮”。他想起老信中写道：“别走。”
+屏幕显示以下字幕：
+“多年以后”
+他收起票。'''
+        self.assertEqual(list(authored_lines(script,['甲','乙'])),[
+            (2,'站住！'),(3,'你看。'),(4,'给我！'),(5,'再等一秒。'),(6,'好。'),(7,'我刚看过《月亮》。')])
+
+    def test_short_interrupted_lines_need_separate_utterances(self):
+        from shot_contract import missing_spoken_lines,normalized_spoken
+        wanted=[(2,'我——'),(4,'没——'),(6,'事——')]
+        self.assertEqual(missing_spoken_lines(['我没事'],wanted),wanted)
+        self.assertEqual(missing_spoken_lines(list('我没事'),wanted),[])
+        self.assertEqual(missing_spoken_lines(['我','没来','事'],wanted),[(4,'没——')])
+        self.assertEqual(missing_spoken_lines([normalized_spoken('我会回来！')],[(1,'我会回来。'),(3,'我会回来。')]),[(3,'我会回来。')])
+
+    def test_deadline_belongs_to_same_scene_and_last_group_covering_beat(self):
+        from shot_contract import speech_for_batches
+        script='''外景　门口　日
+“出门。”
+甲推门。
+外景　河岸　连续
+乙收绳。
+“到了。”'''
+        outline={'beats':[{'source':'@3','scene':'门口'},{'source':'@5','scene':'河岸'}]}
+        groups=[([1],3),([1],2),([2],1)]
+        self.assertEqual(speech_for_batches(outline,script,groups,[]),[(2,'出门。',0,1),(6,'到了。',2,2)])
+
+    def test_review_localizes_missing_quote_without_failing_previous_scene(self):
+        from director_sheet import review_cards
+        from previs_rules import DIMENSIONS
+        script='''外景　门口　日
+甲推门。
+“出门。”
+外景　河岸　日
+甲收绳。
+“到了。”'''
+        shots=[]
+        for i,ln,line in [(1,2,'出门。'),(2,5,'到了。')]:
+            sh=card(actor='甲',evidence='@'+str(ln),lines=[] if i==2 else [dict(speaker='甲',text=line)])
+            sh.update(id=f'D00{i}',beat=i,owner='甲',view='依附人物',alsoCovers=[],source='@'+str(ln),
+                      purpose='看清动作',knowledge='听到对方',blocking='在门边',entry='伸手',cut='回头',carry='手放下',alternative='两人同框',
+                      previs=dict(checks={k:'手与门' for k in DIMENSIONS},motions=[]))
+            shots.append(sh)
+        outline=dict(cards=shots,beats=[dict(scene='门口',source='@2'),dict(scene='河岸',source='@5')],cast=[dict(name='甲')])
+        called=[]
+        def ask(prompt,schema,verify,images):
+            has_missing='restoreSpeech' in prompt.split('。\\n')[-1] and "'restoreSpeech':" in prompt
+            called.append(has_missing)
+            edits=[]
+            if has_missing:
+                sh=deepcopy(shots[1]);sh['screen']['lines']=[dict(speaker='甲',text='到了。')];edits.append(sh)
+            return verify(dict(knowledge='镜内',space='动作',cut='停顿',edits=edits))
+        review_cards(outline,script,ask,{},str)
+        self.assertEqual(called,[False,True])
+        self.assertEqual(outline['cards'][1]['screen']['lines'],[dict(speaker='甲',text='到了。')])

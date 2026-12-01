@@ -18,3 +18,10 @@ class ScriptEvidenceTests(unittest.TestCase):
         for value in ('蓝车撞上橙车','@3',''):
             with self.subTest(value=value),self.assertRaisesRegex(ValueError,'布景 2'):
                 resolve_source(value,self.script,'布景 2')
+
+    def test_pair_keeps_blank_lines_and_cannot_cross_scenes(self):
+        story='外景 码头 上午\r\n  跳下。\r\n\r\n  落地。\r\n外景 房门 上午\r\n开门。'
+        self.assertEqual(resolve_source('@2、@3',story,'导演卡'),'跳下。\r\n\r\n  落地。')
+        for marker in ('@3、@4','@2、@5','@0、@1','@7','@2、@2'):
+            with self.subTest(marker=marker),self.assertRaises(ValueError):
+                resolve_source(marker,story,'导演卡')

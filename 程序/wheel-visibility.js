@@ -126,7 +126,7 @@ export function fitFreshWheel(p,shot,stage){
 
 // 揭示后还要拉宽交代多人时，只微调起幅；落幅和运镜时长保持导演方案。
 // 连续可见取两个相隔约五帧的画面，排除车轮只从缝里露出一瞬的假通过。
-function cameraInsideScenery(stage){
+export function cameraInsideScenery(stage){
  const eye=stage.cam.position;
  // 机位也需离开整车通过的空间，车底可透光的狭缝不能当作合理的街边拍摄点。
  for(const r of Object.values(stage.cast)){

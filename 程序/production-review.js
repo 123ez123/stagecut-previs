@@ -1,3 +1,4 @@
+import {propSurfaceEvent} from './prop-action.js';
 import {evidenceKind,reviewGroups,repeatedContacts,summarizeReview,reviewSummaryLabel} from './review-queue.js';
 import {missingPropMotions} from './motion-representation.js';
 import {dialogueEvents} from './audio-timeline.js';
@@ -26,7 +27,7 @@ function actionTiming(p,shot,planned,measured){
   if(!p.sets?.find(v=>v.id===shot.scene)?.blocks?.some(f=>f.name===m.object&&!f.supportId))return null;
  }else if(measured.kind?.startsWith('道具')){
   // 手持物会随载具或人物一起移动。只有明确的独立桌面滑动才能单独核对节奏。
-  const slide=shot.events?.find(e=>e.kind==='滑动'),table=slide&&p.sets?.find(s=>s.id===shot.scene)?.blocks?.find(b=>b.name===slide.target);
+  const ev=propSurfaceEvent(shot),slide=ev?.kind==='滑动'?ev:null,table=slide&&p.sets?.find(s=>s.id===shot.scene)?.blocks?.find(b=>b.name===slide.target);
   if(!shot.prop?.slideStart||!shot.prop.slideEnd||!table||table.supportId||shot.fixtureKeys?.[table.id]?.length>1)return null;
  }else return null;
  const start=measured.firstActiveFrame/fps,end=measured.lastActiveFrame/fps,goalEnd=m.startSeconds+m.durationSeconds;
@@ -36,6 +37,19 @@ function actionTiming(p,shot,planned,measured){
  const ending=measured.lastActiveFrame===shot.frames-1?' 秒镜尾仍在移动':' 秒停稳';
  return m.object+' 预计 '+m.startSeconds.toFixed(2)+' 秒开始移动、'+goalEnd.toFixed(2)+' 秒结束。逐帧实测 '+start.toFixed(2)+' 秒开始移动，'+end.toFixed(2)+ending+'，实际移动 '+measured.activeSeconds.toFixed(2)+' 秒，移动期间均速 '+measured.movingMeanMps.toFixed(2)+' 米/秒。';
 }
+// 以最终逐帧采样为准。对白延长镜头后仍能检查原导演要求的世界行程，不修改表演、对白或剪点。
+export function rollingDistanceFinding(p,s,plans,m){
+ if(plans.length!==1||m?.kind!=='角色'||m.firstSampleFrame!==0||m.lastSampleFrame!==s.frames-1||
+    m.sampledIntervals!==s.frames-1||!Number.isFinite(m.meters)||s.takeWindows)return null;
+ const plan=plans[0],r=p.roles?.find(r=>r.name===m.object),a=r&&s.actions?.find(a=>a.actor===r.id);
+ if(!a?.ballForm?.from||!a.ballForm.to||a.takeWindow||a.rideOn||a.teleport||
+    plan.mode!=='现实'||!(plan.distanceM>.5&&plan.durationSeconds>0))return null;
+ const diff=m.meters-plan.distanceM;
+ if(Math.abs(diff)<=Math.max(.35,plan.distanceM*.25))return null;
+ return {code:'rolling-distance',object:r.name,expectedM:plan.distanceM,actualM:m.meters,seconds:plan.durationSeconds,
+  text:r.name+' 的滚动路线预计 '+plan.distanceM.toFixed(2)+' 米 / '+plan.durationSeconds.toFixed(2)+' 秒，最终 '+s.frames+
+   ' 帧实测 '+m.meters.toFixed(2)+' 米，'+(diff<0?'少走':'多走')+Math.abs(diff).toFixed(2)+' 米。请核对路线与场景地标。'};
+}
 export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
  const current=p.visualReview?.version===reviewVersion&&!p.visualReview.stale;
  const dialogue=dialogueEvents(p);
@@ -44,7 +58,7 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
  const shots=scope.map(s=>{
   const visual=current&&p.visualReview.rows.find(v=>v.id===s.id);
   const {issues:physical,readings}=measure(p,s,clearance?.propReadings?.[s.id]);
-  const findings=[];
+  const findings=[],stagedContacts=[];
   function add(area,text,repair=false,mayConfirm=true,evidence={kind:'motion'}){
    // 同名布景也可能有相同接触帧段；签一条证据只能对应到这一对实体。
    const pair=evidence.contact?.pairIds;
@@ -57,7 +71,9 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
   }
   for(const n of physical)add('physics',n.object+' · '+n.message,n.severity==='repair',true,{kind:'motion',code:n.code,object:n.object});
   for(const row of clearance?.rows||[]){
-   if(row.id===s.id)add('occlusion',row.label+' · 第 '+(row.start+1)+'–'+(row.end+1)+' 帧相交',row.severity==='repair',true,
+   if(row.id!==s.id)continue;
+   if(row.plannedSupport&&row.severity!=='repair'){stagedContacts.push(row);continue;}
+   add('occlusion',row.label+' · 第 '+(row.start+1)+'–'+(row.end+1)+' 帧相交',row.severity==='repair',true,
     {kind:'contact',contact:{pairIds:row.pairIds,label:row.label,start:row.start,end:row.end}});
   }
   for(const [area,title] of Object.entries(dimensions)){
@@ -90,7 +106,9 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
    const timing=matching.length===1&&actionTiming(p,s,actions,measured);
    if(timing)add('rhythm',timing);
    const diff=Math.abs(measured.meters-target);
-   if(diff>Math.max(.35,target*.25))add('physics',name+' 预计 '+target.toFixed(2)+' 米，实际 '+measured.meters.toFixed(2)+' 米，请核对调度变化');
+   const roll=matching.length===1&&rollingDistanceFinding(p,s,actions,measured);
+   if(roll)add('physics',roll.text,true,false,{kind:'motion',code:roll.code,object:name,expectedM:roll.expectedM,actualM:roll.actualM});
+   else if(diff>Math.max(.35,target*.25))add('physics',name+' 预计 '+target.toFixed(2)+' 米，实际 '+measured.meters.toFixed(2)+' 米，请核对调度变化');
   }
   // 这里只量已标注的动作、刺激与对白；连续行进、表演留白仍要看实际镜头。
   const marks=new Set([0,s.frames]),start=offsets.get(s.id);
@@ -111,18 +129,24 @@ export function buildProductionReport(p,issues,clearance,measure,scope=p.shots){
   if(mover&&unmarked>=6&&widest[1]-widest[0]>=s.frames*.45&&!inSpeech){
    add('rhythm',mover.object+' 本镜移动 '+mover.meters.toFixed(1)+' 米。第 '+widest[0]+'–'+widest[1]+' 帧期间没有标记的刺激、反应或对白，持续 '+unmarked.toFixed(2)+' 秒。连看路标、主体和前后景的变化，决定在哪里切或为何保留长镜。');
   }
-  return {id:s.id,name:s.name,scene:s.scene,frames:s.frames,readings,findings,groups:reviewGroups(findings),checks:visual?.checks||null,
+  return {id:s.id,name:s.name,scene:s.scene,frames:s.frames,readings,findings,stagedContacts,groups:reviewGroups(findings),checks:visual?.checks||null,
    rhythm:{markedFrames:sorted.slice(1,-1),longestUnmarkedFrames:widest}};
  });
  const frames=scope.reduce((v,s)=>v+s.frames,0);
- const scanned=clearance?.frames===frames;
+ // 单镜导出只继承本镜的实扫记录。等长的另一镜不能代替，别场的未覆盖模型也不能算到本镜。
+ const frameCounts=new Map(scope.map(s=>[s.id,s.frames]));
+ const matched=new Map((clearance?.shotScans||[]).filter(x=>frameCounts.has(x.id)&&frameCounts.get(x.id)===x.frames).map(x=>[x.id,x]));
+ const whole=frameCounts.size===p.shots.length&&p.shots.every(s=>frameCounts.get(s.id)===s.frames);
+ const legacyWhole=!!clearance&&!Array.isArray(clearance.shotScans)&&whole&&clearance.frames===frames;
+ const scanned=scope.length>0&&(legacyWhole||matched.size===scope.length);
+ const scannedFrames=legacyWhole?frames:[...matched.values()].reduce((n,x)=>n+x.frames,0);
  const unresolved=shots.flatMap(s=>s.findings).filter(f=>!f.reason);
- const uncovered=clearance?.uncovered||[];
+ const uncovered=legacyWhole?clearance.uncovered||[]:[...new Set([...matched.values()].flatMap(x=>x.uncovered||[]))];
  // 未覆盖的模型仍可由画面核实；必须记下具体模型及此版画面的人工核对依据。
  const gaps=uncovered.map(label=>{
   const key=JSON.stringify(['模型覆盖',label]);return {label,key,reason:p.reviewSignoffs?.[key]||''};
  });
- const report={version:reviewVersion,frames,scanned,counts:summarizeReview(shots,gaps,scanned),repeatedContacts:repeatedContacts(shots),scannedFrames:clearance?.frames||0,gaps,shots,
+ const report={version:reviewVersion,frames,scanned,counts:summarizeReview(shots,gaps,scanned),repeatedContacts:repeatedContacts(shots),scannedFrames,gaps,shots,
   open:unresolved.length+gaps.filter(g=>!g.reason).length+(scanned?0:1),
   accepted:scanned&&!unresolved.length&&gaps.every(g=>g.reason)&&shots.length>0};
  report.summary=reviewSummaryLabel(report);return report;

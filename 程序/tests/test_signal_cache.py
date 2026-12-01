@@ -24,6 +24,19 @@ class SignalCacheTest(unittest.TestCase):
         changed['shots'][0]['events'][0]['kind']='熄灯'
         self.assertNotEqual(a[1],render_keys(changed)[1])
 
+    def test_single_delivery_uses_neighboring_stage_state(self):
+        project = dict(sets=[dict(id='码头')], roles=[], shots=[
+            dict(id='B', scene='码头', frames=24, actions=[])])
+        bare = render_keys(project)[0]
+        upstream = dict(id='A', scene='码头', frames=24, actions=[],
+                        fixtureCarry=['踏板'], fixtureKeys={'踏板':[[1,0,0,0,-30,0,0]]})
+        project['visualNeighbors'] = dict(id='B', before=[upstream], after=[])
+        lowered = render_keys(project)[0]
+        self.assertNotEqual(bare, lowered)
+        self.assertEqual(lowered, render_keys(copy.deepcopy(project))[0])
+        upstream['fixtureKeys']['踏板'][0][4] = -10
+        self.assertNotEqual(lowered, render_keys(project)[0])
+
     def test_wheel_phase_from_earlier_travel(self):
         source=dict(sets=[dict(id='车库'),dict(id='路口')],roles=[dict(id='车',profile='汽车')],shots=[])
         for i,scene in enumerate(['车库','车库','车库','路口']):

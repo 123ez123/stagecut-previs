@@ -119,6 +119,27 @@ def validate_perspective(plan, outline, settings):
     return plan
 
 
+# 特写用“部位”认领导演要求。拍对人但拍成另一个部位，观众仍读不到那个信息。
+_DETAIL_PARTS = (
+    ('眼', r'眼睛|眼部|眼睑|双眼|眼瞳|瞳孔|近眼|[一只左右]眼|睁眼|睁开眼|眼缝'),
+    ('手爪', r'爪尖|爪指|指尖|前爪|手指|指腹|指节|手背|手掌'),
+    ('脚', r'裸足|赤脚|光脚|脚爪|足爪|脚趾|脚尖|脚掌|脚底|鞋底|漆皮鞋|双脚|的脚'),
+    ('壳缝', r'壳缝|壳口|甲缝|甲片|壳沿|甲缘|壳缘'),
+)
+
+
+def detail_target_matches(card, target):
+    screen = card.get('screen')
+    if not screen:
+        return True
+    subject = screen.get('subject', '')
+    change = screen.get('change', '')
+    parts = [pattern for _,pattern in _DETAIL_PARTS if re.search(pattern,target)]
+    # 至少一项落在主画面上。复合局部的其余部位可在镜内的可见变化交代。
+    return not parts or (any(re.search(pattern,subject) for pattern in parts)
+                         and all(re.search(pattern,subject+' '+change) for pattern in parts))
+
+
 def matching_view(card, row):
     if row['beat'] not in (card['beat'],*card['alsoCovers']) or card['owner']!=row['owner']:
         return False
@@ -128,7 +149,7 @@ def matching_view(card, row):
     if row['mode']=='反应特写':
         return (frame in ('CU','ECU') and view=='依附人物' and
                 ('screen' not in card or card['screen']['actor']==row['owner']))
-    return frame=='ECU' and view!='眼睛所见'
+    return frame=='ECU' and view!='眼睛所见' and detail_target_matches(card,row['target'])
 
 
 def check_perspective_cards(cards, rows, *, attach=False):
@@ -145,7 +166,9 @@ def check_perspective_cards(cards, rows, *, attach=False):
             intent={k:v for k,v in row.items() if k!='beat'}
             if screen:=card.get('screen'):
                 # 拍摄认返修后的主体、触发和出镜点。全片初步判断只保留戏剧动机。
-                intent.update(target=screen['subject'],trigger=screen['evidence'],exit=card['cut'])
+                intent.update(trigger=screen['evidence'],exit=card['cut'])
+                if row['mode']!='细节特写':
+                    intent['target']=screen['subject']
             card['cameraIntent']=intent
 
 
@@ -180,6 +203,7 @@ def make_direction(outline, script, settings, ask, schema, shot_limit=None):
         'peakBeat 选最关键的一拍，peakReason 写变化发生在哪句或哪个动作，以及落在谁的反应；'
         '还要给 perspectiveBeats，优先选择信息揭示、误会、发现、决定或情绪确认时应贴近谁。'
         '按节拍编号，每拍至多一个主要画面，整体要给必要的交代镜和衔接留出镜数。'
+        '若小部件接触是全身行动能成功的原因，优先分两种可辨画幅交代：先拍清接点，再看全身关系和结果，镜数受限可同镜分时取景。'
         '写明 owner（演员姓名）、target（观众必须看得到的具体局部或对象，反应特写写出姓名和脸或眼部）、'
         'trigger（哪句原台词、哪次动作或声音触发）和 exit（怎样切回动作或关系）。只在有动机时用人物眼位。'
         '三拍以上且有人物的故事，峰值所在拍附近安排反应或细节特写，并至少一次借人物反应或眼位入戏；原文用身体局部表现反应时，细节特写也可以承担它，写明角色、部位和触发动作。'
@@ -254,7 +278,7 @@ def check_shot_choices(cards, outline, script):
                     raise ValueError(f'{owner} 仅在另一场列出，不可用作本场眼位。')
 
 
-def review_episode(outline, script, settings, ask, schema):
+def review_episode(outline, script, settings, ask, schema, *, previous=None, changed=()):
     cards = outline['cards']
     peak = outline['directionPlan']['peakBeat']
     shot_ids = {c['id'] for c in cards}
@@ -265,7 +289,12 @@ def review_episode(outline, script, settings, ask, schema):
     peak_items = fields['peakShots']
     peak_items['items'] = {**peak_items['items'],'enum':sorted(peak_candidates)}
     finding_fields = fields['findings']['items']['properties']
-    finding_fields['shot'] = {**finding_fields['shot'],'enum':sorted(shot_ids)}
+    # 修一镜只动到该镜及其入/出剪点；原稿通过的远处镜头继续沿用原结论。
+    changed=set(changed)
+    local_ids={cards[j]['id'] for i,c in enumerate(cards) if c['id'] in changed
+               for j in range(max(0,i-1),min(len(cards),i+2))}
+    allowed=local_ids if previous is not None else shot_ids
+    finding_fields['shot'] = {**finding_fields['shot'],'enum':sorted(allowed)}
     timing = []
     for first,last in scene_ranges(outline):
         beats = outline['beats'][first-1:last]
@@ -276,13 +305,14 @@ def review_episode(outline, script, settings, ask, schema):
     summary = [{k:c[k] for k in ('id','beat','alsoCovers','framing','view','owner','seconds',
                                  'source','purpose','knowledge','cut','carry')} |
                {'entry':c.get('entry',''),'blocking':c.get('blocking',''),'camera':c['previs']['checks']['camera'],'rhythm':c['previs']['checks']['rhythm'],
+                'staging':{k:c['previs']['checks'].get(k,'') for k in ('blocking','occlusion','pose')},
                 'cameraIntent':c.get('cameraIntent'),'screen':c.get('screen')} for c in cards]
     def validate(data):
         if (not data['peakShots'] or len(set(data['peakShots']))!=len(data['peakShots']) or
             not set(data['peakShots'])<=peak_candidates):
             raise ValueError('峰值镜号必须来自真正覆盖主情绪峰值节拍的镜头。')
         if (not has_text(data,'dramaticArc','rhythm','transitions') or
-            any(row['shot'] not in shot_ids or not has_text(row,'observation','suggestion') for row in data['findings'])):
+            any(row['shot'] not in allowed or not has_text(row,'observation','suggestion') for row in data['findings'])):
             raise ValueError('全片复核要有情绪、快慢和跨场接点依据；待看项须指向真实镜号。')
         return data
     prompt = METHOD+VIEW_METHOD+(
@@ -298,13 +328,30 @@ def review_episode(outline, script, settings, ask, schema):
         '若特写仍主要交代站位，或该拍听者反应却把画面一直留在说话者身上，指出漏掉的可见内容及镜号。'
         'level 填需改仅限卡面已经明确存在未覆盖的动作或观众信息、矛盾、关键画面出现后马上切掉、用一张持久的脸覆盖多个已区分的情节动作；'
         '仅需试读、实际画面、演员或音量确认的填实拍核对。对需改写具体应如何重排镜长、改取景或在两镜之间衔接，系统会退回本组。'
+        '跨镜检查需要实体接触才成立的转折：接触双方、可见变化和结果路线在导演卡或相邻镜头应当可追踪。'
+        '核对 staging 的遮挡安排：原文指定先遮、后揭时，分别检查信息被挡和重新可见的时刻；保留有意遮挡。'
+        '局部承担转折时，应能从卡面辨认要拍的局部、它作用在哪里、何时出现差异。卡面写明这些后，留给排演验证可见度。'
         '已经在 screen 分配好观众看点和台词，可用画外对白接画面，不需要每次发言就给嘴部。没有具体问题可填空列表。\n'
     )
     prompt += cinema_guidance('review',script,settings)
     prompt += '\n把峰值镜的画面要点、揭示时刻和切出状态同 peakDesign.failure 对读；只凭文字还看不准的留给实拍核对。\n'
-    data = ask(prompt+evidence_text(script)+'\n全片资料：'+json.dumps(
-        dict(direction=outline['directionPlan'],timing=timing,cards=summary,settings=settings,
-             peakCandidates=sorted(peak_candidates)),ensure_ascii=False),schema,validate,[])
+    # 总审需能区分「实际登记的支撑物」和卡面提到的形容词；局部道具可在单镜排演时生成。
+    fixtures=[{k:row[k] for k in ('scene','name','kind') if k in row} for row in outline.get('fixtures',[])]
+    info=dict(direction=outline['directionPlan'],timing=timing,cards=summary,fixtures=fixtures,settings=settings,
+              peakCandidates=sorted(peak_candidates))
+    if previous is not None:
+        info['cards']=[row for row in summary if row['id'] in allowed]
+        info['changed']=sorted(changed)
+        info['previousFindings']=[row for row in previous['findings'] if row['shot'] in allowed]
+        info['previousPeakShots']=previous.get('peakShots',[])
+        prompt+='\n这是已完成总审后的局部复审。只审核 changed 的原退回原因、修改后的画面及这次修改直接影响的前后剪点；核对两侧能否接上。其他已通过的独立内容沿用原结论。'
+    data = ask(prompt+evidence_text(script)+'\n全片资料：'+json.dumps(info,ensure_ascii=False),schema,validate,[])
+    if previous is not None:
+        retained=[row for row in previous['findings'] if row['shot'] not in allowed]
+        # 局部复核的描述不能取代全片节奏判断。保留两份依据和逐镜结论。
+        data={**{k:previous[k] for k in ('peakShots','dramaticArc','rhythm','transitions')},
+              'findings':retained+data['findings'],
+              'lastCutReview':{k:data[k] for k in ('dramaticArc','rhythm','transitions')}|{'shots':sorted(allowed)}}
     return {**data,'timing':timing,
             'targetSeconds':round(sum(b['targetSeconds'] for b in outline['beats']),2),
             'plannedSeconds':round(sum(c['seconds'] for c in cards),2)}

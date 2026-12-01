@@ -15,6 +15,15 @@ class SceneStructureTests(unittest.TestCase):
     action='EXT. RIDGE - SUNSET\n车手抬眼，旗落。\n蓝车掠过十米标。\n第2场：灯塔\n车手停下，把箱子交到维修员手上。'
     quiet='等她先开口。\n唐姐放下钥匙。\n米米：我不走。\n唐姐点头。'
 
+    def test_spaced_screenplay_headings_and_markdown_keep_scene_boundaries(self):
+        script='# 片名\n### 外景　塔顶　上午\n雾挡住窗户。\n内景 仓库 连续\n一扇门打开。\nEXT. MAIN STREET - SUNSET\n车开走。'
+        headers=scene_headers(script)
+        self.assertEqual([(h['line'],h['lastLine'],h['name']) for h in headers],
+                         [(2,3,'塔顶'),(4,5,'仓库'),(6,7,'MAIN STREET')])
+        self.assertIn('@4–@5',director_structure_prompt(script))
+        with self.assertRaisesRegex(ValueError,'证据与场次不符'):
+            validate_outline(self.plan(self.beat('仓库','@3','看不见','雾','等待','关窗')),script)
+
     def test_library_search_uses_current_scene_even_when_location_repeats(self):
         script='第1场：操场\n甲从旗杆跑向终点。\n第2场：操场\n甲坐在旗杆下等母亲。'
         outline={'beats':[{'scene':'操场','source':'甲从旗杆跑向终点。'},{'scene':'操场','source':'甲坐在旗杆下等母亲。'}],

@@ -17,6 +17,27 @@ export function detailFixture(p,shot){
  // 只接受导演点出的唯一名称。多件同名布景留给用户选择。
  return named.length&&named[0].name!==named[1]?.name?named[0].block:null;
 }
+// 普通色块人偶没有脚爪、壳缝等可单独取景的网格。提供的是缺少画面证据的线索；
+// 自带模型、对应的局部道具或布景可以承接该动作，此时交由正常的画面检查处理。
+export function missingInsertPart(p,s){
+ const card=s.directorCard,subject=card?.screen?.subject;
+ if(!subject||!['CU','ECU'].includes(card.framing))return null;
+ const parts=[['脚',/脚爪|脚尖|脚趾|赤脚|光脚|裸足|脚掌/],['背甲',/背甲|壳缝|甲片/]];
+ const hit=parts.find(([,words])=>words.test(subject));
+ if(!hit)return null;
+ const prefix=subject.slice(0,subject.search(hit[1]));
+ const named=p.roles.filter(r=>subject.includes(r.name));
+ // 局部属于在它前面被点名的演员，可能与本镜反应主体不同。
+ const owner=p.roles.filter(r=>prefix.includes(r.name)).sort((a,b)=>prefix.lastIndexOf(b.name)-prefix.lastIndexOf(a.name))[0];
+ const actor=owner||p.roles.find(r=>r.name===card.screen.actor)||(named.length===1?named[0]:null)||(s.actions.filter(a=>!a.continuityExtra).length===1?p.roles.find(r=>r.id===s.focus):null);
+ if(!actor||actor.model||actor.silhouette)return null;
+ const objects=sceneBlocks(p.sets.find(set=>set.id===s.scene),s);
+ // “光脚扣住的两板接缝”描述的是地板，不能据此认定现场有脚掌模型。
+ const noun=hit[0]==='脚'?/(?:脚爪|脚尖|脚趾|裸足|脚掌|脚)$/:/(?:背甲|壳缝|甲片)$/;
+ const matches=text=>noun.test((text||'').replace(/(?:模型|简模|白模)$/,'').trim());
+ if(objects.some(b=>matches(b.name)||matches(b.kind))||s.prop&&!s.prop.offscreen&&matches(s.prop.name))return null;
+ return {actor:actor.name,part:hit[0]};
+}
 function shown(hit){
  for(let n=hit.object;n;n=n.parent)if(!n.visible)return false;
  return true;
@@ -62,7 +83,7 @@ export function fitFreshFixture(p,s,spec,stage){
  // 有人工动画或含摇移的草案保持原始机位，交给审片提示处理。
  if(JSON.stringify(original[0])!==JSON.stringify(original[1]))return false;
  stage.at(p,s,.5,false);
- const before=fixtureReading(stage,spec);if(before.inFrame || !before.center)return false;
+ const before=fixtureReading(stage,spec);if(!before.center || before.inFrame&&before.clear>=.84)return false;
  const {center}=before,forward=stage.cam.getWorldDirection(new Vector3());
  const node=stage.set.children.find(n=>n.userData.fixture===spec.id);
  const offsets=fixtureCorners(node,spec).map(v=>v.sub(center));

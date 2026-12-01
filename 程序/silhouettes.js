@@ -1,6 +1,6 @@
 // 所有轮廓以角色脚底为原点，高度为一。共用角色已有的米制身高、朝向、动作和颜色。
 import {Group,Shape,ExtrudeGeometry,Mesh,MeshStandardMaterial,Vector3,Box3} from 'three';
-export const silhouetteNames={moth:'飞蛾（片翼）',star:'软星',stump:'树人（树桩）'};
+export const silhouetteNames={moth:'飞蛾（片翼）',star:'软星',stump:'树人（树桩）',ferry:'渡船（船尾基准）'};
 const cutouts=new Map();
 function prism(parent,name,points,depth,mat,z=0){
  const key=JSON.stringify([points,depth]);let geo=cutouts.get(key);
@@ -31,6 +31,12 @@ export function buildSilhouette(id,color){
    const wing=[[.045,.35],[.46,.28],[.79,.62],[.79,.89],[.62,1],[.15,.74]].map(([x,y])=>[x*sign,y]);
    prism(group,'片翼',wing,.045,mat,-.06);
   }
+ }else if(id==='ferry'){
+  // 船尾甲板中心是角色路径给出的基点。把船身向船头延伸，离岸时近处的船尾不会被长船身移回栈桥上。
+  prism(group,'船尾与船身',[[-.46,0],[.46,0],[.62,.27],[.61,.35],[-.61,.35],[-.62,.27]],2.12,mat,1.06);
+  prism(group,'船舱',[[-.39,.35],[.39,.35],[.35,.94],[-.35,.94]],.78,material('#d4d8cd'),1.35);
+  prism(group,'船舱窗',[[-.28,.56],[.28,.56],[.26,.83],[-.26,.83]],.018,material('#596977'),.95);
+  prism(group,'舱顶',[[-.43,.94],[.43,.94],[.43,1],[-.43,1]],.88,mat,1.35);
  }else if(id==='star'){
   // 用五个互相拼接的凸片构成完整五角星，尖角之间的空白始终保留。
   const ring=Array.from({length:10},(_,i)=>{

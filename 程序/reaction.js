@@ -8,7 +8,7 @@ import {cameraEye,cameraProgress} from './camera-path.js';
 
 const clone=structuredClone;
 const mix=(x,y,u)=>x+(y-x)*u;
-const cameraFields=['cameras','camHoldIn','camHoldOut','camRisePct','camFallPct','camEase','camEaseChosen','cameraPath','cameraBend','move','support','trackingId','trackFixture','viewRig','lookLock','shutter','cameraLook','cameraFollow','cameraParts'];
+const cameraFields=['cameras','camHoldIn','camHoldOut','camRisePct','camFallPct','camEase','camEaseChosen','cameraPath','cameraBend','move','support','trackingId','trackFixture','viewRig','lookLock','shutter','cameraLook','cameraFollow','cameraParts','detailInsert'];
 const environmentFields=['events','prop','fixtureKeys','fixtureVisibility','coastCue','fieldCue','lightExit','entryDamage','entrySignals'];
 function pick(obj,fields){return Object.fromEntries(fields.filter(k=>Object.hasOwn(obj,k)).map(k=>[k,obj[k]]));}
 function signature(obj){return JSON.stringify(obj);}
@@ -81,7 +81,7 @@ function cameraAt(s,t){
  const u=cameraProgress(s,t),[a,b]=s.cameras;
  return {eye:cameraEye(s,u,new Vector3()).toArray(),aim:a.aim.map((n,i)=>mix(n,b.aim[i],u)),fov:mix(a.fov,b.fov,u),...((Number.isFinite(a.roll)||Number.isFinite(b.roll))?{roll:mix(a.roll||0,b.roll||0,u)}:{}),...((a.aimTrim||b.aimTrim)?{aimTrim:[0,1,2].map(i=>mix(a.aimTrim?.[i]||0,b.aimTrim?.[i]||0,u))}:{})};
 }
-function fragment(p,s,from,count){
+export function takeFragment(p,s,from,count){
  const out=clone(s);out.frames=count;out.actions=s.actions.map(a=>cutActor(p,s,a,from,count));
  const end=from+count-1,cam=trim(section(s,'camera'),from,end,s.frames),env=trim(section(s,'scene'),from,end,s.frames);
  const source={...s,...cam.source};
@@ -102,7 +102,7 @@ export function splitReaction(p,index,at,listener){
  const s=p.shots[index],r=p.roles.find(v=>v.id===listener);
  if(!r || !s.actions.some(a=>a.actor===listener))throw Error('请选择本镜在场的听者');
  if(!Number.isInteger(at)||at<1||at>=s.frames)throw Error('请把播放头放在本镜内的剪点');
- const first=fragment(p,s,0,at),second=fragment(p,s,at,s.frames-at);
+ const first=takeFragment(p,s,0,at),second=takeFragment(p,s,at,s.frames-at);
  first.dialogue=[];second.dialogue=[];
  // 开口后切到反应镜，同一句继续属于前镜。剪点后才开口的对白随新镜头移动。
  for(const original of s.dialogue||[]){

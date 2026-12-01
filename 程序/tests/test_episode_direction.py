@@ -110,6 +110,15 @@ class EpisodeDirectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'可见的人物反应'):
             validate_perspective(plan,book,'')
 
+    def test_detail_cannot_claim_unrelated_body_part(self):
+        required=dict(beat=2,mode='细节特写',owner='阿九',target='阿九的眼睛与指尖',trigger='犹豫',exit='做决定')
+        close=card(2,3,owner='阿九',framing='ECU',screen=dict(subject='阿九的脚趾',change='脚趾蜷起',evidence='他在犹豫'))
+        with self.assertRaisesRegex(ValueError,'眼睛与指尖'):
+            check_perspective_cards([close],[required])
+        close['screen'].update(subject='停下的指尖',change='眼睛睁开后，指尖定住')
+        check_perspective_cards([close],[required],attach=True)
+        self.assertEqual(close['cameraIntent']['target'],required['target'])
+
     def test_current_cut_replaces_stale_setup_in_camera_instruction(self):
         requirement=dict(beat=2,mode='反应特写',owner='阿九',target='阿九的眼睛',
                          trigger='旧版先移动',exit='旧版继续横移')
@@ -143,12 +152,17 @@ class EpisodeDirectionTests(unittest.TestCase):
 
     def test_review_checks_all_groups_and_peaks_on_the_correct_shot(self):
         book=outline();book['cards']=[card(1,6),card(2,3,entry='从抬手动作接进来')]
+        book['fixtures']=[dict(scene='控制室',name='可倾斜的活动台',kind='台面')]
+        book['cards'][0]['previs']['checks'].update(blocking='甲把箱子推到活动台边',occlusion='先挡住箱底，再揭开平台',pose='低身推')
         review=dict(peakShots=['D001'],dramaticArc='确认灯亮',rhythm='等待后发令',transitions='承接灯光',findings=[])
         def ask(prompt,schema,validate,images):
             self.assertIn('D001',prompt)
             self.assertIn('D002',prompt)
             self.assertIn('留白',prompt)
             self.assertIn('以复核后的 cards 为准',prompt)
+            self.assertIn('甲把箱子推到活动台边',prompt)
+            self.assertIn('可倾斜的活动台',prompt)
+            self.assertIn('先挡住箱底，再揭开平台',prompt)
             self.assertIn('从抬手动作接进来',prompt)
             self.assertEqual(schema['properties']['peakShots']['items']['enum'],['D002'])
             self.assertEqual(schema['properties']['findings']['items']['properties']['shot']['enum'],['D001','D002'])

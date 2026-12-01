@@ -1,3 +1,4 @@
+import {chooseRecording,readRecording,replaceRecording} from './import-recording.js';
 import {enterSurface} from './interface-motion.js';
 import {span,volume,sourceFrames,dialogueEvents,moveDialogue,setDialoguePinned} from './audio-timeline.js';
 export {span,volume};
@@ -95,6 +96,17 @@ export function ensembleTrack(host,project,{reuse=false,edit,decode,preview,stop
   const btn=(parent,text,title,fn)=>{const b=el('button',text);b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;parent.append(b);return b;};
   btn(actions,'试听','试听这句对白',()=>preview(line).catch(err=>status(err.message))).disabled=!line.clip;
   btn(actions,'停止','停止试听',stop).disabled=!line.clip;
+  btn(actions,'导入录音','为这句对白导入或替换录音',async()=>{
+   try{
+    const file=await chooseRecording();if(!file)return;
+    const data=await readRecording(file);
+    if(lastProject!==project||selection!==line||!project.shots.includes(e.shot)||!e.shot.dialogue.includes(line))return;
+    stop();let imported=false;
+    commit(()=>{replaceRecording(line,data,e.shot.frames);imported=true;});
+    if(!imported){status('工作台正在处理任务，请稍后导入录音。');return;}
+    status('已导入「'+file.name+'」，可试听或撤销。');
+   }catch(err){status(err.message);}
+  });
   btn(actions,line.muted?'取消静音':'静音',line.muted?'取消此句静音':'将此句静音',()=>commit(()=>line.muted=!line.muted));
   function field(parent,name,key,value,min,max,apply){
    const label=el('label',name),input=el('input');Object.assign(input,{type:'number',min,max,step:1,value});input.dataset.voice=key;

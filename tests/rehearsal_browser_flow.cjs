@@ -93,7 +93,12 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     await click('#split');
     await waitFor(()=>provider.requests.length===8,'两个场次分别进入模型等待');
     assert.equal(await apiCount(),1);
-    const key=row=>JSON.parse(row.prompt.split('\n本批导演单：').at(-1))[0].id;
+    const key=row=>{
+      // 每组导演卡单独占一行，后续行可能附带邻镜参考或模型复核要求。
+      const label='本批导演单：',line=row.prompt.split('\n').find(v=>v.startsWith(label));
+      assert.ok(line,'模型请求缺少本批导演单');
+      return JSON.parse(line.slice(label.length))[0].id;
+    };
     const batches=Object.fromEntries(provider.requests.slice(6,8).map(row=>[key(row),row]));
     assert.deepEqual(Object.keys(batches).sort(),['D001','D002']);
     await until("!document.querySelector('#rehearsalDock').hidden && document.querySelector('#taskTime')?.innerText");
@@ -149,6 +154,16 @@ module.exports=async function rehearsalFlow({origin,temporary,waitFor,errors,ope
     await until("document.querySelector('#reconnectTask')?.offsetHeight>0 && document.querySelector('#taskConnection')?.innerText");
     assert((await query("document.querySelector('#taskTime').textContent")).includes('连接'));
     await shot('03-临时断线');
+    // 真网络恢复后自动重试也可能先成功并收起按钮。把任务查询的故障保持到真实鼠标点击，
+    // 确认的是用户的手动重连路径；其它请求照常访问已恢复的服务。
+    await query(`(()=>{
+      const fetchOnline=window.fetch.bind(window);let hold=true;
+      window.fetch=(url,options)=>hold&&new URL(url,location.href).pathname.startsWith('/api/task/')
+        ?Promise.reject(new TypeError('模拟任务查询暂时离线')):fetchOnline(url,options);
+      document.querySelector('#reconnectTask').addEventListener('click',event=>{
+        if(event.isTrusted){hold=false;window.fetch=fetchOnline;}
+      },{once:true,capture:true});
+    })()`);
     await browser.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
     await click('#reconnectTask');
     await until("document.querySelector('#reconnectTask')?.offsetHeight===0 && document.querySelector('#taskProgress')?.value===1");

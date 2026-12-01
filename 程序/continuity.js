@@ -1,3 +1,5 @@
+import {airIntent,propSurfaceEvent} from './prop-action.js';
+import {inferredTimeCut} from './director-time.js';
 import {blockingFacing} from './blocking-facing.js';
 import {directedHuman} from './human-facing.js';
 import {reverseTravel} from './cut_axis.js';
@@ -46,7 +48,7 @@ function resolveSurfaces(p,shots){
  const remove=new Set();
  for(const s of shots){
   if(s.repairLocks?.acting||!s.prop)continue;
-  for(const e of s.events||[]){
+  for(const e of [propSurfaceEvent(s)].filter(Boolean)){
    if(!['取物','滑动','放下'].includes(e.kind)||e.target!==s.prop.name)continue;
    const candidates=(scene.blocks||[]).filter(b=>['桌子','浴缸','置物架','抽屉柜','平台','手推车'].includes(b.kind));
    const text=s.source+' '+s.entry+' '+s.exit,mentioned=candidates.filter(b=>text.includes(b.name.split(/[（(]/)[0]));
@@ -61,6 +63,10 @@ function resolveSurfaces(p,shots){
 // 只在同一场、连续时间内衔接。明确跳时或导演标为跳切的镜头，保留原调度。
 export function bridgeCuts(p,onlyScene){
  let changes=0;
+ // 回放刚被遮住的动作时，不能把新镜起点“修复”成上一镜的实时落点。
+ for(let i=1;i<p.shots.length;i++){
+  const s=p.shots[i];if((!onlyScene||s.scene===onlyScene)&&inferredTimeCut(s.directorCard,p.shots[i-1].directorCard))s.jumpCut=true;
+ }
  // 镜头只换取景。上镜已经站在门边的人，即使暂时不在画面中，仍然留在同一布景。
  for(let start=0;start<p.shots.length;){
   let end=start+1;while(end<p.shots.length&&p.shots[end].scene===p.shots[start].scene&&!p.shots[end].jumpCut&&!/次日|翌日|多年后/.test(p.shots[end].entry))end++;
@@ -102,18 +108,21 @@ export function bridgeCuts(p,onlyScene){
   if(s.repairLocks?.acting||!held||held.offscreen||s.prop?.offscreen||isSignalTransfer(p,prev)||isSignalTransfer(p,s))continue;
   const key=o=>o?.id||o?.name;
   if(s.prop&&key(s.prop)!==key(held))continue;
-  const release=(prev.events||[]).find(e=>['放下','滑动'].includes(e.kind));
+  // 离手后不会回到原持有人。跨过场外动作时不补造一只仍握在手里的道具；本镜明确接住时服从新接取者。
+  const previousAir=airIntent(prev),presentAir=airIntent(s);
+  if(previousAir?.kind==='release'||presentAir?.kind==='catch')continue;
+  const surface=propSurfaceEvent(prev),release=surface&&['放下','滑动'].includes(surface.kind)?surface:null;
   const rest=held.restOn||release?.target,owner=held.toActor;
   if(!s.actions.some(a=>a.actor===owner)&&!s.prop)continue;
-  if(!s.prop){s.prop={...held,fromActor:owner,toActor:owner,at:.5};changes++;}
-  const pickup=(s.events||[]).some(e=>e.kind==='取物');
+  if(!s.prop){const {airMotion,...carried}=held;s.prop={...carried,fromActor:owner,toActor:owner,at:.5};changes++;}
+  const pickup=propSurfaceEvent(s)?.kind==='取物';
   if(!rest&&!pickup&&s.prop.fromActor!==owner&&s.actions.some(a=>a.actor===owner)){
    // 起始持有人继承上镜；这一镜有可见交接时保留终点持有人。
    s.prop.fromActor=owner;changes++;
   }
   if(rest){
    // 桌上的物件在剪点不属于某只手。下镜从同一桌面坐标继续，直到拍到取走。
-   const contact=(s.events||[]).find(e=>['取物','滑动','放下'].includes(e.kind));
+   const contact=propSurfaceEvent(s);
    const point=held.restPoint||held.slideEnd||held.surfacePoint||[0,0];
    if(release&&!held.restOn&&!prev.repairLocks?.acting){
     const attr=release.kind==='滑动'?'slideEnd':'surfacePoint';

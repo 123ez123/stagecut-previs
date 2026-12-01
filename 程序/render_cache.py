@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,os,shutil,tempfile,re
 
 ROOT=Path(__file__).parent
-STYLE=hashlib.sha256(b'1280x720/24/mjpeg91/x264crf17'+b''.join((ROOT/n).read_bytes() for n in ('stage.js','crowd.js','closeup-props.js','whitebox.js','silhouettes.js','reaction.js','camera-path.js','camera-kits.js','coast.js','race-course.js','fixture-motion.js','keytrack.js','posebeats.js','motion.js','support-step.js','performance.js','human-facing.js','human-rig.js','blocking-facing.js','direction-intent.js','signal-transfer.js','catalog.json','package-lock.json'))).hexdigest()
+STYLE=hashlib.sha256(b'1280x720/24/mjpeg91/x264crf17'+b''.join((ROOT/n).read_bytes() for n in ('stage.js','export-shot.js','ball-form.js','dialogue-reaction.js','contact-limbs.js','water-surface.js','crowd.js','closeup-props.js','whitebox.js','silhouettes.js','reaction.js','camera-path.js','camera-kits.js','coast.js','race-course.js','fixture-motion.js','prop-action.js','prop-air.js','keytrack.js','posebeats.js','motion.js','rolling-travel.js','support-step.js','performance.js','human-facing.js','human-rig.js','blocking-facing.js','direction-intent.js','signal-transfer.js','catalog.json','package-lock.json'))).hexdigest()
 def digest(data):
     return hashlib.sha256(json.dumps(data,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
 def render_keys(p):
@@ -48,6 +48,10 @@ def render_keys(p):
         for e in sorted((e for e in s.get('events',[]) if e['kind'] in colors),key=lambda e:e.get('at',0)):
             lights[e['target']]=colors[e['kind']]
         pending.update(e['target'] for e in s.get('events',[]) if e['kind']=='损坏')
+    # 单镜包不导出旁镜，但旁镜会改变本镜的实际像素，例如继承的木板和赛道。
+    context=p.get('visualNeighbors')
+    if context and len(out)==1 and context.get('id')==p['shots'][0].get('id'):
+        out[0]=digest([out[0],context])
     return out
 def remember(path,source):
     if path.exists():return

@@ -56,25 +56,50 @@ function tyrePrism(node){
 }
 function overlap(a,b){return a.isSphere?(b.isSphere?a.intersectsSphere(b):b.intersectsSphere(a)):(b.isSphere?a.intersectsSphere(b):a.intersectsOBB(b));}
 function visibleMeshes(root,owner,label,parts){if(root?.visible)root.traverseVisible(n=>{if(n.isMesh&&!n.isInstancedMesh)parts.push({owner,label,node:n});});}
+// 计划只有“谁、哪块板、哪一帧”；用实际两件网格核实接触，绝不能据导演文字放过穿板。
+function stagedTopContact(checks,frame,actor,mesh,part){
+ if(!checks.length||!mesh||part.node.geometry.type!=='BoxGeometry')return;
+ const plan=checks.find(check=>part.owner==='布景:'+check.support&&
+  ((actor===check.load&&Math.abs(check.pressureFrame-frame)<=1&&check.pressureGapM<=.02)||
+   (actor===check.traveller&&Math.abs(check.crossFrame-frame)<=1&&check.crossingGapM<=.02)));
+ if(!plan)return;
+ const board=part.node,g=board.geometry;if(!g.boundingBox)g.computeBoundingBox();
+ const box=g.boundingBox,top=box.max.y,normal=V().set(0,1,0).applyNormalMatrix(new T.Matrix3().getNormalMatrix(board.matrixWorld)).normalize();
+ if(normal.y<.75)return;
+ // 在板自身坐标系求演员最低点，换算到世界米制。斜板不能用世界包围盒的最高角当板面。
+ const inv=board.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+ const metric=normal.dot(V().setFromMatrixColumn(board.matrixWorld,1));
+ const pos=mesh.geometry.attributes.position,v=V();let lowest=Infinity;
+ for(let k=0;k<pos.count;k++)lowest=Math.min(lowest,v.fromBufferAttribute(pos,k).applyMatrix4(inv).y);
+ const depth=(top-lowest)*metric;
+ if(!(metric>0&&depth>=0&&depth<=Math.min(.018,(top-box.min.y)*metric*.25)))return;
+ let overTop=false;
+ for(let k=0;k<pos.count&&!overTop;k++){
+  v.fromBufferAttribute(pos,k).applyMatrix4(inv);
+  overTop=v.y<=lowest+.001/metric&&v.x>=box.min.x&&v.x<=box.max.x&&v.z>=box.min.z&&v.z<=box.max.z;
+ }
+ if(overTop)return {support:plan.support,actor,depthM:depth,actionFrame:actor===plan.load?plan.pressureFrame:plan.crossFrame};
+}
 export async function scanClearance(p,st,shots,onProgress=()=>{}){
  const rows=[],uncovered=new Set(),sandContacts={};let frames=0;
- const propReadings={},totalFrames=shots.reduce((sum,s)=>sum+s.frames,0);
+ const shotScans=[],propReadings={},totalFrames=shots.reduce((sum,s)=>sum+s.frames,0);
  for(const s of shots){
-  const propMeter=frameMeter(p.fps||24);let propName=null,unfinished=null;
+  const contacts=(s.supportContactChecks||[]).filter(c=>c.status==='staged'&&c.phase==='受压通行'&&!c.pressureShot);
+  const shotGaps=new Set(),propMeter=frameMeter(p.fps||24);let propName=null,unfinished=null;
   st.prepare(p,s);await st.ready;const scene=p.sets.find(v=>v.id===s.scene),prev=new Map();
   for(let f=0;f<s.frames;f++){
    st.at(p,s,f/Math.max(1,s.frames-1),false);st.world.updateMatrixWorld(true);frames++;
    const marks=new Map(),people=[],parts=[],silhouettes=[];
-   const mark=(label,first,second)=>{
-    const pairIds=[first,second].sort(),key=JSON.stringify([pairIds,label]);
-    marks.set(key,{label,pairIds});
+   const mark=(label,first,second,plannedSupport)=>{
+    const pairIds=[first,second].sort(),key=JSON.stringify([pairIds,label,plannedSupport?.actionFrame??null]);
+    marks.set(key,{label,pairIds,...(plannedSupport?{plannedSupport}:{})});
    };
    for(const a of s.actions){
     const n=st.cast[a.actor];if(!n?.p.visible||n.body?.visible===false&&!(s.viewRig?.hideCarrier&&s.viewRig.actor===a.actor))continue;
     const name=p.roles.find(r=>r.id===a.actor)?.name||a.actor;
     if(n.silhouette){
      for(const piece of n.silhouette.group.children){
-      silhouettes.push({id:a.actor,name,volume:prismVolume(piece,tol)});
+      silhouettes.push({id:a.actor,name,node:piece,volume:prismVolume(piece,tol)});
       parts.push({owner:a.actor,label:name,node:piece});
      }
      continue;
@@ -88,12 +113,12 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
      }
      for(const wheel of n.axles.children){
       const tyre=wheel.children[0];tyrePrism(tyre);
-      silhouettes.push({id:a.actor,name:name+'·车轮',volume:prismVolume(tyre,tol)});
+      silhouettes.push({id:a.actor,name:name+'·车轮',node:tyre,volume:prismVolume(tyre,tol)});
       parts.push({owner:a.actor,label:name+'·车轮',node:tyre});
      }
      continue;
     }
-    people.push({id:a.actor,label:name+'·躯干',v:boxOf(n.torso)});
+    people.push({id:a.actor,label:name+'·躯干',node:n.torso,v:boxOf(n.torso)});
     people.push({id:a.actor,label:name+'·头部',v:new T.Sphere(n.head.getWorldPosition(V()),(.16*(n.helmet.visible?1:0)||.14)*n.p.scale.x-tol)});
    }
    for(const n of st.set.children){
@@ -101,7 +126,7 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
     else if(n.userData.auditAsset)visibleMeshes(n,'资产:'+n.userData.auditAsset,n.userData.auditAsset,parts);
    }
    if(st.coast){
-    visibleMeshes(st.coast.faceFish,'fish','拍脸飞鱼',parts);uncovered.add('海浪、群鱼与其余实例化赛道布景');
+    visibleMeshes(st.coast.faceFish,'fish','拍脸飞鱼',parts);shotGaps.add('海浪、群鱼与其余实例化赛道布景');
     const coast=scene.coast,model=st.cast.bike?.model;
     for(const [tag,label] of [['wheel_front','前轮'],['wheel_back','后轮']]){
      const wheel=model?.getObjectByName(tag);if(!wheel)continue;
@@ -118,28 +143,31 @@ export async function scanClearance(p,st,shots,onProgress=()=>{}){
     propMeter.add(f,st.prop.getWorldPosition(V()).toArray());if(st.prop.userData.unfinishedTransfer)unfinished=st.prop.userData.unfinishedTransfer;
     visibleMeshes(st.prop,'prop',propName,parts);
    }
-   for(const {id,name,volume} of silhouettes){
+   for(const {id,name,volume,node} of silhouettes){
     if(volume.bounds.min.y<(scene.coast?0:scene.floorOffset||0)-.012)mark(name+' / 地面',id,'地面');
     if(!(s.viewRig?.eyes&&s.viewRig.actor===id)&&volume.containsPoint(st.cam.position))mark('机位 / '+name,'机位',id);
     for(const part of parts)if(part.owner!==id&&volume.intersects(part.node)){
-     const label=[name,part.label].sort().join(' / ');mark(label,id,part.owner);
+     const label=[name,part.label].sort().join(' / ');mark(label,id,part.owner,stagedTopContact(contacts,f,id,node,part));
     }
    }
    for(const [i,a] of people.entries()){
     const bb=bounds(a.v),floor=scene.coast?0:scene.floorOffset||0;
     if(bb.min.y<floor-.012)mark(a.label+' / 地面',a.id,'地面');
     for(const b of people.slice(i+1))if(a.id!==b.id&&overlap(a.v,b.v))mark(a.label+' / '+b.label,a.id,b.id);
-    for(const b of parts)if(b.owner!==a.id&&!b.volumeTested&&hitsMesh(a.v,bb,b.node))mark(a.label+' / '+b.label,a.id,b.owner);
+    for(const b of parts)if(b.owner!==a.id&&!b.volumeTested&&hitsMesh(a.v,bb,b.node))mark(a.label+' / '+b.label,a.id,b.owner,stagedTopContact(contacts,f,a.id,a.node,b));
     if(!(s.viewRig?.eyes&&s.viewRig.actor===a.id)&&a.v.containsPoint(st.cam.position))mark('机位 / '+a.label,'机位',a.id);
    }
-   for(const [key,{label,pairIds}] of marks){
+   for(const [key,{label,pairIds,plannedSupport}] of marks){
     let row=prev.get(key);
-    if(!row||row.end!==f-1){row={id:s.id,label,pairIds,start:f,end:f};rows.push(row);prev.set(key,row);}
+    if(!row||row.end!==f-1){row={id:s.id,label,pairIds,start:f,end:f,...(plannedSupport?{plannedSupport}:{})};rows.push(row);prev.set(key,row);}
     row.end=f;
+    if(plannedSupport)row.plannedSupport.depthM=Math.max(row.plannedSupport.depthM,plannedSupport.depthM);
    }
    if(f%12===0||f===s.frames-1){onProgress(s.id,f,frames,totalFrames);await new Promise(r=>setTimeout(r,0));}
   }
+  for(const gap of shotGaps)uncovered.add(gap);
+  shotScans.push({id:s.id,frames:s.frames,uncovered:[...shotGaps]});
   if(propName)propReadings[s.id]={object:propName,kind:'道具·世界轨迹',...propMeter.reading(),...(unfinished?{unfinishedTransfer:unfinished}:{})};
  }
- return {frames,rows,sandContacts,propReadings,uncovered:[...uncovered]};
+ return {frames,shotScans,rows,sandContacts,propReadings,uncovered:[...uncovered]};
 }

@@ -1,3 +1,6 @@
+import {airIntent,propSurfaceEvent} from './prop-action.js';
+import {occupiedVenues} from './occupied-venue.js';
+import {actorFrameTask,readActorFrame} from './actor-framing.js';
 import {attentionChecks,readAttention,attentionIssues,cutFaces,cutFaceIssues} from './acting-audit.js';
 import {screenTravelIssues} from './screen-travel.js';
 import {signalVisibilityIssues} from './signal-visibility.js';
@@ -7,7 +10,7 @@ import {closeupPresets,sceneBlocks} from './closeup-props.js';
 import {validWhitebox} from './whitebox.js';
 import {validCrowds} from './crowd.js';
 import {groundOverlaps} from './ground-overlap.js';
-import {detailFixture,fixtureReading,inspectHandProp} from './framing-target.js';
+import {detailFixture,fixtureReading,inspectHandProp,missingInsertPart} from './framing-target.js';
 import {defaultRampPercent} from './camera-path.js';
 import {reverseTravel,axisIntent} from './cut_axis.js';
 import {blockingIssues,continuityFrames,cutTimingIssues,readBlockingFrame,stageCutIssues} from './shot-continuity.js';
@@ -53,15 +56,21 @@ export function crossesAxis(prev,s,p){return !!cutAxis(prev,s,p);}
 export function inspect(p,stage){
  const out=[],add=(s,msg,level='提示')=>out.push({id:s.id,msg,level});
  const actor=(s,r)=>s.actions.find(a=>a.actor===r);
+ const occupied=new Map(p.sets.map(scene=>[scene.id,occupiedVenues(p,scene)]));
  let previousSamples=[],previousFaces;
  for(let i=0;i<p.shots.length;i++){
    const s=p.shots[i],prev=p.shots[i-1],fixture=detailFixture(p,s),handDetail=inspectHandProp(s,p);let off=0,propEdge=0,propHidden=0,fixtureMiss=0,occlusion=0,positions=[];const required=new Map();
+   if(!i||prev.scene!==s.scene)for(const block of occupied.get(s.scene)||[])out.push({id:s.id,code:'solid-venue',level:'遮挡',severity:'repair',msg:'表演场地「'+block.name+'」生成了实心楼体，演员站位落在实体内部。'});
+   const missing=missingInsertPart(p,s);
+   if(missing)out.push({id:s.id,code:'missing-insert-part',level:'道具构图',msg:missing.actor+'的导演特写要求看清'+missing.part+'；工程里没有识别到对应局部简模，请核对画面或补入本镜道具。'});
    for(const warning of groundOverlaps(p,s))add(s,warning,'地面重叠');
    const wheel=specifiedWheel(p,s),wheelSamples=[],povWithoutActor=s.viewRig?.eyes&&!s.viewRig?.gazeActor;
    const last=s.frames-1,quarterFrames=new Set([0,.25,.5,.75,1].map(q=>Math.round(q*last))),samples=[];
    const attention=attentionChecks(p,s);
    const frames=new Set(continuityFrames(s,p.fps));
    const screen=s.directorCard?.screen,checkpointFrames=new Set();let checkpointMiss=0;
+   const task=!fixture&&!handDetail?actorFrameTask(p,s):null;
+   const actorFrames=new Set(task?.times.map(t=>Math.round(t*last))||[]);let actorMiss=0;
    if(fixture&&screen){
      // 只检查已经对应到实体的道具。导演指定的可读窗口可能不在首、中、尾。
      for(const fraction of [.1,.5,.9]){
@@ -70,8 +79,9 @@ export function inspect(p,stage){
      }
    }
    if(wheel)for(const sec of [.25,.45,.65,.85,1.05,1.25,1.5])frames.add(Math.min(last,Math.round(sec*p.fps)));
-   for(const f of [...new Set([...frames,...checkpointFrames,...attention.keys()])].sort((a,b)=>a-b)){
+   for(const f of [...new Set([...frames,...checkpointFrames,...actorFrames,...attention.keys()])].sort((a,b)=>a-b)){
      stage.at(p,s,f/Math.max(1,last),false);
+     if(actorFrames.has(f)&&readActorFrame(stage,task))actorMiss++;
      readAttention(stage,attention.get(f));
      if(f===0)out.push(...cutFaceIssues(p,prev,s,previousFaces,cutFaces(stage,s)));
      if(f===last)previousFaces=cutFaces(stage,s);
@@ -95,7 +105,8 @@ export function inspect(p,stage){
    else if(fixtureMiss&&!checkpointFrames.size)add(s,'拍摄对象「'+fixture.name+'」在 '+fixtureMiss+'/'+quarterFrames.size+' 个采样点遇到画框边缘或遮挡。','道具构图');
    if(propHidden>=3)add(s,'道具「'+s.prop.name+'」在 '+propHidden+'/'+quarterFrames.size+' 个采样点被实体遮住。','道具遮挡');
    if(propEdge)add(s,'关键道具在 '+propEdge+'/'+quarterFrames.size+' 个采样点贴近画框边缘。','道具构图');
-   if(!fixture&&occlusion>=3)add(s,'主体头胸在 '+occlusion+'/'+quarterFrames.size+' 个采样点被其他人物或布景同时遮住。','遮挡');
+   if(actorFrames.size&&actorMiss===actorFrames.size)out.push({id:s.id,code:'actor-window-unreadable',level:'构图',severity:'repair',msg:'导演指定看清「'+screen.subject+'」的时段，'+actorMiss+'/'+actorFrames.size+' 个采样帧主体被挡、出画或在画面中的大小不合适。'});
+   if(!(actorMiss&&actorMiss===actorFrames.size)&&!fixture&&occlusion>=3)add(s,'主体头胸在 '+occlusion+'/'+quarterFrames.size+' 个采样点被其他人物或布景同时遮住。','遮挡');
    if(off&&!fixture&&!(s.lens==='细节'&&s.prop&&!isSignalTransfer(p,s)))add(s,'主体上身有 '+off+'/'+quarterFrames.size+' 个采样点出画。','构图');
    if(!s.source?.trim())add(s,'需要补上对应的剧本原文。','拆镜');
    if(!s.intent?.trim())add(s,'需要写明这一镜观众要看见什么。','拆镜');
@@ -115,7 +126,7 @@ export function inspect(p,stage){
      if(!a.teleport&&a.action==='跑'&&m.peak<2&&!p.roles.find(r=>r.id===a.actor).float)add(s,'快速移动只涉及 '+m.distance.toFixed(2)+' 米，峰值 '+m.peak.toFixed(2)+' 米/秒。画面按短距起动或原地处理。','调度');
    }
    if(!prev||prev.scene!==s.scene)continue;
-   if(prev.prop&&s.prop&&!isSignalTransfer(p,s)&&!isSignalTransfer(p,prev)&&!prev.prop.restOn&&!s.prop.restOn&&!(prev.events||[]).some(e=>['放下','滑动'].includes(e.kind))&&(prev.prop.id||prev.prop.name)===(s.prop.id||s.prop.name)&&prev.prop.toActor!==s.prop.fromActor)add(s,'上一镜结束和本镜开头的道具持有人不同。','道具');
+   if(prev.prop&&s.prop&&!isSignalTransfer(p,s)&&!isSignalTransfer(p,prev)&&!prev.prop.restOn&&!s.prop.restOn&&!['放下','滑动'].includes(propSurfaceEvent(prev)?.kind)&&airIntent(prev)?.kind!=='release'&&airIntent(s)?.kind!=='catch'&&(prev.prop.id||prev.prop.name)===(s.prop.id||s.prop.name)&&prev.prop.toActor!==s.prop.fromActor)add(s,'上一镜结束和本镜开头的道具持有人不同。','道具');
    if(reverseTravel(prev,s))add(s,'同向行进的角色切镜后在银幕上反向，复看片段或用中性机位过渡。','运动方向');
    if(axis){
     const names=axis.map(id=>p.roles.find(r=>r.id===id)?.name||id);

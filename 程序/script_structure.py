@@ -3,9 +3,9 @@ import re
 
 
 MARKED = re.compile(r'^(?:第\s*)?(?:场\s*[0-9一二三四五六七八九十百]+|[0-9一二三四五六七八九十百]+\s*场)\s*(?:[:：.．、｜|—\-]|\s)\s*(.+)$')
-SCREENPLAY = re.compile(r'^(?:(?:\d+\s*[.．、])\s*)?(?:(?:INT/EXT|EXT/INT|I/E|INT|EXT)\.?\s+|(?:内外景|内景|外景|INT|EXT)[。．，、:：])\s*(.+)$', re.I)
+SCREENPLAY = re.compile(r'^(?:(?:\d+\s*[.．、])\s*)?(?:(?:INT/EXT|EXT/INT|I/E|INT|EXT)\.?\s+|(?:内外景|内景|外景)(?:[。．，、:：]|\s+)|(?:INT|EXT)[。．，、:：])\s*(.+)$', re.I)
 WORD = re.compile(r'[\w\u3400-\u9fff]')
-TIME = re.compile(r'(?:白天|夜晚|黄昏|傍晚|黎明|清晨|上午|下午|日|夜|DAY|NIGHT|SUNSET|DAWN)', re.I)
+TIME = re.compile(r'(?:白天|夜晚|黄昏|傍晚|黎明|清晨|上午|下午|日|夜|连续|同时|稍后|DAY|NIGHT|SUNSET|DAWN|CONTINUOUS)', re.I)
 
 
 def normalized(name):
@@ -20,9 +20,14 @@ def scene_headers(script):
     lines=numbered_lines(script)
     headers=[]
     for index,line in enumerate(lines,1):
-        found=MARKED.match(line) or SCREENPLAY.match(line)
+        # 支持标准中文场标与 Markdown 粘贴；保留原行号和完整标题给导演查证。
+        title=re.sub(r'^#{1,6}\s+','',line)
+        found=MARKED.match(title) or SCREENPLAY.match(title)
         if not found:continue
         rest=found[1].strip()
+        place_and_time=rest.rsplit(None,1)
+        if len(place_and_time)==2 and TIME.fullmatch(place_and_time[1]):
+            rest=place_and_time[0].rstrip(" -—–｜|")
         tokens=[tok.strip() for tok in re.split(r'[.。:：，,/、|｜—–]|\s-\s',rest) if tok.strip()]
         place=next((token for token in tokens if not TIME.fullmatch(token)), '')
         if not place:continue

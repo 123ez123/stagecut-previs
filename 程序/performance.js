@@ -89,6 +89,12 @@ export function perform(a,r,s,t,plan){
  }else if(Number.isFinite(plan.stepOff)){
    altitude=Math.max(flight.end,flight.start-.5*9.81*Math.max(0,sec-plan.stepOff)**2);
  }else altitude=flight.start+(flight.end-flight.start)*pos.fraction;
+ if(a.supportOffset){
+  // 经过共用支撑面时的小范围入轨修正，平滑进出接触点；首、尾保持导演规定的站位。
+  const {at,in:first,out:last,delta}=a.supportOffset;
+  const u=t<=at?(t-first)/Math.max(.0001,at-first):(last-t)/Math.max(.0001,last-at),w=ease(clamp(u,0,1));
+  pos.position[0]+=w*delta[0];altitude+=w*delta[1];pos.position[2]+=w*delta[2];
+ }
  const keys=a.scaleKeys||[1,1],growth=phase(a.scaleDelay??turn.delay,a.scaleSeconds??Math.min(1.25,Math.max(.15,(s.frames-1)/24-turn.delay)));
  return {pos,altitude,yaw:walkingYaw(a,sec,plan,pos)??vehiclePathYaw(a,r,s,pos.pathU??pos.fraction)??(a.start[2]+(((a.end[2]-a.start[2]+540)%360)-180)*body),head,scale:keys[0]+(keys[1]-keys[0])*growth};
 }

@@ -1,3 +1,9 @@
+import {visualTimeline} from './export-shot.js';
+import {samplePropAir} from './prop-air.js';
+import {propSurfaceEvent} from './prop-action.js';
+import {eyeOpenAt} from './dialogue-reaction.js';
+import {applyContactLimbs} from './contact-limbs.js';
+import {ballAmount} from './ball-form.js';
 import {createPreviewScheduler} from './preview-scheduler.js';
 import {isSignalTransfer,signalPulse} from './signal-transfer.js';
 import {inheritedFixture,fixturePose,propTransfer,transferPhase} from './fixture-motion.js';
@@ -12,7 +18,7 @@ import {cameraEye,cameraProgress} from './camera-path.js';
 import * as T from 'three';
 import {createField,fieldFrame} from './energyfield.js';
 import {elasticScale,perform,eventState,isSignalFixture,signalState} from './performance.js';
-import {directedHuman,directedAttention,continuesAttention,resolveGlanceBeat} from './human-facing.js';
+import {directedHuman,directedGaze,directedAttention,continuesAttention,resolveGlanceBeat} from './human-facing.js';
 import {entryAttention} from './blocking-facing.js';
 import {aimHumanRig} from './human-rig.js';
 import {poseAt} from './posebeats.js';
@@ -70,7 +76,7 @@ function puppet(scene,role){
   body.add(silhouette.group);torso.visible=false;
   head.children.forEach(node=>node.visible=false);
   // 一小块正面标记提供视线方向，保留头部注视点供瞄准与主观机位使用。
-  box(head,'#4c5859',0,0,silhouette.faceZ,.103,.05,.022);
+  if(role.silhouette!=='ferry')box(head,'#4c5859',0,0,silhouette.faceZ,.103,.05,.022);
  }else if(!role.model&&['汽车','赛车'].includes(role.profile)){
    torso.position.y=.35;head.position.set(0,.7,-.12);head.children.forEach(c=>c.visible=false);
    box(head,role.color,0,.06,0,.93,.48,1.32);
@@ -202,7 +208,7 @@ function architecture(set,route){
    base.userData.fixture=item.id;base.userData.label=item.name;
    if(item.motionActor&&Array.isArray(item.motionOrigin)&&item.motionOrigin.length===4){
     base.userData.motionActor=item.motionActor;base.userData.motionOrigin=item.motionOrigin;
-    base.userData.motionCarrier=!!item.motionCarrier;base.userData.fixtureHeight=item.h;
+    base.userData.onlyWithActor=!!item.onlyWithActor;base.userData.motionCarrier=!!item.motionCarrier;base.userData.fixtureHeight=item.h;
    }
    if(item.kind==='标线'&&item.h*item.scale<=.025)base.userData.paint=true;
    const w=item.w,h=item.h,d=item.d,c=/^#[a-f0-9]{6}$/i.test(item.color||'')?item.color:'#98a59d';
@@ -252,7 +258,10 @@ function architecture(set,route){
      for(const y of [bottom,h*.54,h*.96])box(solid,c,0,y,0,w,Math.min(.035,h*.04),d);
      for(const x of [-.46,.46])for(const z of [-.43,.43]){
        box(solid,c,w*x,(h+bottom)/2,d*z,.025,h-bottom,.025);
-       if(mobile)ball(solid,'#43514f',w*x,h*.08,d*z,.049,.058,.038);
+       if(mobile){
+        const wheel=ball(solid,'#43514f',w*x,h*.08,d*z,.049,.058,.038);
+        if(x>0&&z>0)wheel.userData.supportWheel=true;
+       }
      }
    }else if(item.kind==='墙' && (set.blocks||[]).some(b=>b.kind==='窗框')){
      // 共面的窗在墙上开洞。把墙分为若干窄片，保留各窗洞上下、左右的实体。
@@ -403,7 +412,7 @@ export class Stage{
  resize(w,h){this.r.setSize(w,h,false);this.cam.aspect=w/h;this.cam.updateProjectionMatrix();}
  actorTarget(id){
   const n=this.cast[id];if(!n?.p.visible)return null;
-  return this.motionCarriers?.has(id)?this.subjectPoint(id,.6).toArray():n.head.getWorldPosition(V()).toArray();
+  return (n.shell?.visible||this.motionCarriers?.has(id))?this.subjectPoint(id,.6).toArray():n.head.getWorldPosition(V()).toArray();
  }
  silhouetteCamera(id,cam){
   const n=this.cast[id];if(!n?.silhouette||!n.p.visible)return null;
@@ -425,6 +434,7 @@ export class Stage{
  }
  cameraData(){return {eye:this.cam.position.toArray(),aim:(this.orbit?.target||this.cameraAim).toArray(),fov:this.cam.fov};}
  prepare(p,shot){
+  p=visualTimeline(p);
   const base=p.sets.find(v=>v.id===shot.scene),blocks=sceneBlocks(base,shot);
   const set=shot.closeupProps?.length?{...base,blocks}:base;
   const route=raceCourse(p,base);const signature=(route?.signature||'')+'|'+set.id+'|'+(set.sky||'')+'|'+JSON.stringify([set.road,set.coast,set.floorOffset,set.floorColor,set.crowds])+'|'+set.kind+'|'+JSON.stringify(blocks)+'|'+JSON.stringify(set.pieceScales||{})+'|'+(set.assets||[]).map(a=>[a.id,a.x,a.y,a.z,a.scale,a.yaw].join(',')).join('|');
@@ -458,6 +468,7 @@ export class Stage{
   }
  }
  at(p,shot,t,render=true){
+  p=visualTimeline(p);
   this.prepare(p,shot);t=clamp(t,0,1);
   if(this.crowd){
    let first=shot.crowdStartFrame??0;
@@ -506,6 +517,7 @@ export class Stage{
    if(n.chestMark)n.chestMark.visible=showFacing;
    if(n.facingCap){n.face.geometry=showFacing?n.facingCap:n.originalFace;n.nape.visible=showFacing;}
    if(vehicle)n.p.userData.speedKph=sample.speed*3.6;
+   if(n.shell)n.shell.visible=false;
    n.body.visible=true;n.p.visible=true;n.p.scale.setScalar(role.height*pose.scale);
    n.body.scale.set(wide,tall,wide);n.p.rotation.y=rad(yaw);n.p.position.set(x,air+pose.altitude,z);
    if(n.signal){
@@ -575,7 +587,7 @@ export class Stage{
    n.body.rotation.x+=rad(beat.lean);n.body.rotation.z-=rad(beat.bank);
    n.head.rotation.y+=rad(beat.look);n.head.rotation.x-=rad(beat.pitch);
    if(plan.walkFacing)n.body.rotation.y=clamp(n.body.rotation.y,rad(-48),rad(48));
-   if(directedHuman(a,role)&&!a.manualAttention&&!a.gaze?.length){
+   if(directedGaze(a,role,shot)&&!a.manualAttention&&!a.gaze?.length){
     n.head.rotation.y=clamp(n.head.rotation.y,rad(-76),rad(76));
     n.head.rotation.x=clamp(n.head.rotation.x,rad(-65),rad(48));
     if(a.attention?.length)attentionPass.push({p,shot,t,a,role,n,pose,plan,beat});
@@ -586,6 +598,16 @@ export class Stage{
     n.p.position.y=pose.altitude;n.torso.scale.y-=drop;n.torso.position.y=n.torso.scale.y/2;
     n.head.position.y-=drop;
    }
+   // 明确要读眨眼时用两个椭圆表示眼睑开合；常规白模仍沿用头部朝向片。
+   const openness=eyeOpenAt(a.poseCues,t*(shot.frames-1));
+   if(openness!==null&&!n.blinkEyes){
+    n.blinkEyes=group(n.head,0,.027,0);
+    for(const side of [-1,1]){
+     const eye=ball(n.blinkEyes,'#21292a',side*.087,0,.112,.030,.020,.011);
+     eye.rotation.y=side*.68;eye.castShadow=false;
+    }
+   }
+   if(n.blinkEyes){n.blinkEyes.visible=openness!==null;if(openness!==null)n.blinkEyes.scale.y=openness;}
    n.glints.visible=!!a.eyeLight&&t>=a.eyeLight[0]&&t<=a.eyeLight[1];
    // 倾斜时托起最低角，避免长方体穿进地面。静止时底面恰好落地。
    const floorOffset=(n.torso.scale.x*Math.abs(Math.sin(n.body.rotation.z))+n.torso.scale.z*Math.abs(Math.sin(n.body.rotation.x)))/2;
@@ -606,7 +628,7 @@ export class Stage{
    n.radio.visible=!!(sending||receiving);if(n.radio.visible)for(const lamp of n.radio.children)lamp.material.color.set(receiving?'#39f4cf':'#ffcf47');
    const item=communicating?null:shot.prop,exchange=!!item&&item.fromActor!==item.toActor;
    const held=!!item&&!item.offscreen&&(item.fromActor===a.actor&&(!exchange||t<=item.at+.10)||item.toActor===a.actor&&(!exchange||t>=item.at-.10));
-   const contactEvent=(shot.events||[]).find(e=>['取物','放下','滑动'].includes(e.kind));
+   const contactEvent=propSurfaceEvent(shot);
    n.contact.visible=!vehicle&&held&&!item?.restOn&&(!contactEvent||(contactEvent.kind==='取物'?t>=contactEvent.at-.06:t<=contactEvent.at+.06));
    const raising=a.gestureKeys?mix(...a.gestureKeys,local*local*(3-2*local)):a.action==='伸手'||a.action==='指向'?envelope:0;
    n.contact.position.set(-n.torso.scale.x/2-.045,.49+.24*raising,n.torso.scale.z/2+.045+.10*raising);
@@ -616,6 +638,25 @@ export class Stage{
     n.contact.scale.set(.043,.066,.028);
     n.contact.position.set(-.19-.055*lift,.46+.22*lift,.13+.26*lift);
    }else n.contact.scale.setScalar(.026);
+   const amount=a.ballForm&&!role.model&&!role.silhouette?ballAmount(a.ballForm,t):0;
+   if(amount>0){
+    // 用原角色颜色的球和一小片朝向标记表现收身。球心抬高一个半径，接触面仍在真实脚底。
+    if(!n.shell){
+     n.shell=group(n.p);
+     ball(n.shell,role.color,0,0,0,1);
+     const mark=mesh(n.shell,shape('rolling-face',()=>new T.SphereGeometry(1.009,24,12,0,Math.PI*2,0,.70).rotateX(Math.PI/2)),'#dfd8c1',0,0,0,1,1,1);
+     mark.receiveShadow=false;
+    }
+    const form=a.ballForm;
+    const scaledHere=a.scaleKeys?.some(v=>Math.abs(v-form.diameter)<.015);
+    const radius=(scaledHere?1:form.diameter)/2;
+    n.shell.visible=true;n.shell.scale.setScalar(radius*amount);
+    n.shell.position.y=radius*amount;
+    const distance=plan.distance*sample.fraction;
+    n.shell.rotation.x=form.angle+distance/Math.max(.025,role.height*form.diameter/2);
+    // 展开时躯干从收身的实际高度长出来。若从零缩放，壳与身体在中间帧会同时缩成一小点。
+    n.body.visible=amount<.998;n.body.scale.multiplyScalar(mix(1,Math.min(1,2*radius)*.94,amount));
+   }
 
   }
   for(const a of shot.actions){
@@ -640,7 +681,7 @@ export class Stage{
   if(attentionPass.length){
    const eyes=new Map();
    for(const id of Object.keys(this.cast)){
-    const actor=this.cast[id];if(actor.p.visible)eyes.set(id,actor.head.getWorldPosition(V()).toArray());
+    const actor=this.cast[id];if(actor.p.visible)eyes.set(id,actor.shell?.visible&&!actor.body.visible?this.subjectPoint(id,.66).toArray():actor.head.getWorldPosition(V()).toArray());
    }
    const entryMaps=new Map();
    for(const {p,shot,t,a,role,n,pose,plan,beat} of attentionPass){
@@ -654,13 +695,13 @@ export class Stage{
    }
   }
   // 推车和车上货物共用已排好的行动轨迹，尺寸、材质与本镜道具微调仍取自原布景。
-  // 不在当前镜出演时，回到布景原位。跳着看镜头与顺序播放使用相同的坐标。
+  // 自动替代人偶的车和货物只随该演员出镜；用户自行绑定的布景沿用原摆位。
   this.motionCarriers??=new Map();this.motionCarriers.clear();
   for(const fixture of this.set.children){
    const data=fixture.userData;
    if(!data.motionActor)continue;
    const rig=this.cast[data.motionActor];
-   if(!rig?.p.visible)continue;
+   if(!rig?.p.visible){if(data.onlyWithActor)fixture.visible=false;continue;}
    const [x,y,z,yaw]=data.motionOrigin,dyaw=rig.p.rotation.y-rad(yaw);
    fixture.position.sub(V(x,y,z)).applyAxisAngle(V(0,1,0),dyaw).add(rig.p.position);
    fixture.rotation.y+=dyaw;data.animated=true;
@@ -696,7 +737,7 @@ export class Stage{
      return transferPhase(t,anchor,shotSeconds,duration);
     };
     this.prop.position.lerpVectors(from,to,blendAt(from,to,'交接',prop.at));
-    const ev=(shot.events||[]).find(e=>['取物','放下','滑动'].includes(e.kind));
+    const ev=propSurfaceEvent(shot);
     if(ev){const f=p.sets.find(v=>v.id===shot.scene).blocks?.find(b=>b.name===ev.target);
       if(f){const holder=this.cast[(ev.kind==='取物'?prop.toActor:prop.fromActor)]?.contact;
         if(holder){const hand=holder.getWorldPosition(V()),target=V(f.x,f.y+(f.kind==='浴缸'?.42:1)*f.h*f.scale+(f.kind==='浴缸'?0:.018),f.z);
@@ -711,7 +752,7 @@ export class Stage{
           const blend=blendAt(target,hand,ev.kind,ev.at);surfacePhase=blend;
           this.prop.position.lerpVectors(target,hand,ev.kind==='取物'?blend:1-blend);}}}
     }
-    const surface=prop.restOn||((shot.events||[]).some(e=>e.kind==='滑动')?'slide':'');
+    const surface=prop.restOn||(ev?.kind==='滑动'?'slide':'');
     if(prop.restOn){const f=p.sets.find(v=>v.id===shot.scene).blocks?.find(b=>b.name===prop.restOn);
      if(f)this.prop.position.copy(fixturePoint(f,to,f.y+f.h*f.scale+.018,.42,.40,prop.restPoint,fixtureNode(f)));}
     this.prop.rotation.x=surface?-Math.PI/2:0;this.prop.position.y+=.006;this.prop.rotation.y=.1;this.prop.rotation.z=0;this.prop.visible=true;
@@ -737,8 +778,17 @@ export class Stage{
     }
    }
   }
+  if(prop?.airMotion&&this.prop.visible){this.prop.userData.unfinishedTransfer=null;samplePropAir(this,shot,t,p.fps||24);}
   ({p,shot,t}=timeline);
+  applyContactLimbs(this,p,shot,t,box);
   if(shot.takeWindows)({p,shot,t}=stageSection(p,shot,t,'camera'));
+  const lead=shot.detailInsert,sourceT=t;
+  if(lead?.cameras&&lead.leadEnd>0&&t<=lead.leadEnd){
+   // 微距先读清接触，两端用真实机位；切点后继续正常的全身表演、跟随和运镜。
+   t=t/lead.leadEnd;
+   shot={...shot,cameras:lead.cameras,cameraPath:'直线',move:'固定',support:'平稳',
+    trackFixture:null,trackingId:null,lookLock:null,viewRig:null,cameraLook:null,cameraFollow:null,cameraBend:null};
+  }
   const [a,b]=shot.cameras;
   const u=cameraProgress(shot,t);
   this.orbitFloor=u===0?a.orbitFloor:u===1?b.orbitFloor:
@@ -771,7 +821,8 @@ export class Stage{
   if(subject&&rig.anchor){
    // 机位仍接受时间线里的首尾调整。这里仅补偿头盔或悬挂相对角色根节点的真实运动。
    if(rig.anchor!=='world'){
-   const target=rig.anchor==='head'?subject.head.getWorldPosition(V()):subject.body.localToWorld(V(...rig.point));
+   const target=rig.anchor==='head'&&subject.shell?.visible&&!subject.body.visible?this.subjectPoint(rig.actor,.66):
+    rig.anchor==='head'?subject.head.getWorldPosition(V()):subject.body.localToWorld(V(...rig.point));
    const shift=target.sub(subject.p.position).sub(V(...rig.nominal));shift.y+=subject.p.position.y;
    this.cam.position.add(shift);aim.add(shift);
    }
@@ -780,11 +831,11 @@ export class Stage{
     // 车手眼睛随载具移动，注视点仍属于被看的人；保留用户二次拖动瞄点的偏移量。
     const manualAim=V(...a.aim).lerp(V(...b.aim),u);
     const original=V(...rig.aimEndpoints[0]).lerp(V(...rig.aimEndpoints[1]),u);
-    aim.copy(gaze.head.getWorldPosition(V())).add(manualAim.sub(original));
+    aim.copy(gaze.shell?.visible&&!gaze.body.visible?this.subjectPoint(rig.gazeActor,.66):gaze.head.getWorldPosition(V())).add(manualAim.sub(original));
    }
    if(rig.eyes){
     // 眼位隐藏整辆载具的可见部件。轮轴挂在根节点下，不在俯仰车壳内。
-    this.hiddenForView=(rig.hideCarrier?subject.p.children:[subject.head,subject.torso,subject.silhouette?.group].filter(Boolean)).map(n=>[n,n.visible]);
+    this.hiddenForView=(rig.hideCarrier?subject.p.children:[subject.head,subject.torso,subject.shell,subject.silhouette?.group].filter(Boolean)).map(n=>[n,n.visible]);
     for(const [n] of this.hiddenForView)n.visible=false;
    }
   }
@@ -792,8 +843,22 @@ export class Stage{
   applyTracking(this,shot,u,this.cam.position,aim);
   // 旧镜可能使用强制注视。端点微调在约束之后混合，可还原这一帧的真实构图。
   if(a.aimTrim||b.aimTrim)aim.add(V(...(a.aimTrim||[0,0,0])).lerp(V(...(b.aimTrim||[0,0,0])),u));
+  let fieldOfView=mix(a.fov,b.fov,u);
+  if(lead?.cameras&&sourceT>lead.leadEnd&&sourceT<lead.blendEnd){
+   // 导演明确要求从微小接点连续摇到两人时，平滑接回本镜的真实机位与瞄点。
+   let lo=lead.leadEnd,hi=lead.blendEnd,from=lead.cameras[1];
+   if(lead.gripView){
+    if(sourceT<=lead.gripPair.at){
+     hi=lead.gripPair.at;
+     this.cam.position.fromArray(lead.gripView.eye);aim.fromArray(lead.gripView.aim);fieldOfView=lead.gripView.fov;
+    }else{lo=lead.gripPair.at;from=lead.gripView;}
+   }
+   const k=(sourceT-lo)/(hi-lo),remain=1-k*k*(3-2*k);
+   this.cam.position.lerp(V(...from.eye),remain);aim.lerp(V(...from.aim),remain);
+   fieldOfView=mix(fieldOfView,from.fov,remain);
+  }
   this.cameraAim=aim;
-  this.cam.fov=mix(a.fov,b.fov,u);this.cam.lookAt(aim);
+  this.cam.fov=fieldOfView;this.cam.lookAt(aim);
   if(this.orbit){const was=this.userOrbit;this.userOrbit=false;this.orbit.target.copy(aim);if(was)this.orbit.update();this.userOrbit=was;}
   // 轨道控件会重新扶正画面；在它之后施加横滚，导出与编辑时使用同一方向。
   this.currentRoll=cameraRoll(a,b,u,(rig?.fixedRoll||0)+(rig?.roll&&subject?subject.body.rotation.z*rig.roll:0));
@@ -835,12 +900,24 @@ export class Stage{
  subjectPoint(id,fraction){
   const fixture=this.motionCarriers?.get(id);
   // 移动布景用实际高度取样，镜头和遮挡检查共用画面中的实体。
-  return fixture?fixture.localToWorld(V(0,fixture.userData.fixtureHeight*fraction,0)):this.cast[id].body.localToWorld(V(0,fraction,0));
+  if(fixture)return fixture.localToWorld(V(0,fixture.userData.fixtureHeight*fraction,0));
+  const n=this.cast[id];
+  if(n.shell?.visible&&!n.body.visible)return n.p.localToWorld(V(0,2*n.shell.position.y*fraction,0));
+  return n.body.localToWorld(V(0,fraction,0));
  }
  occluded(id){
   const blockers=Object.entries(this.cast).filter(([k,r])=>k!==id&&r.p.visible).map(([,r])=>r.p);
   blockers.push(...this.set.children.filter(node=>node.userData.motionActor!==id));
-  const hidden=f=>{const end=this.subjectPoint(id,f),dir=end.clone().sub(this.cam.position),distance=dir.length();const ray=new T.Raycaster(this.cam.position,dir.normalize(),.05,distance-.09);return ray.intersectObjects(blockers,true).some(hit=>{for(let node=hit.object;node;node=node.parent)if(!node.visible)return false;return true;});};
+  const forward=this.cam.getWorldDirection(V());
+  const hidden=f=>{
+   const end=this.subjectPoint(id,f),dir=end.clone().sub(this.cam.position),distance=dir.length();
+   dir.normalize();
+   // 渲染从相机的近裁面开始。固定跳过前五厘米会漏掉几乎贴着镜头、实际铺满画面的墙。
+   const cosine=dir.dot(forward);
+   if(cosine<=0)return false;
+   const ray=new T.Raycaster(this.cam.position,dir,this.cam.near/cosine,distance-.001);
+   return ray.intersectObjects(blockers,true).some(hit=>{for(let node=hit.object;node;node=node.parent)if(!node.visible)return false;return true;});
+  };
   return hidden(.86)&&hidden(.62);
  }
  project(id,heightFraction=.75){

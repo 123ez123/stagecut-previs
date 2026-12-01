@@ -1,7 +1,7 @@
 // 在同一次舞台采样中读实际脸片的世界朝向。角色的头会继承躯干的旋转，
 // 单看工程里保存的“转头角度”，会漏掉身体转错方向或仰望变低头的情况。
 import {Vector3,Quaternion} from 'three';
-import {directedHuman} from './human-facing.js';
+import {directedGaze} from './human-facing.js';
 const deg=180/Math.PI;
 const separation=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)))*deg;
 export function attentionChecks(p,shot){
@@ -15,7 +15,7 @@ export function attentionChecks(p,shot){
  }
  for(const a of shot.actions){
   const r=p.roles.find(r=>r.id===a.actor);
-  if(!r||!directedHuman(a,r)||a.manualAttention||a.gaze?.length)continue;
+  if(!r||!directedGaze(a,r,shot)||a.manualAttention||a.gaze?.length)continue;
   const cues=a.attention||[];
   for(let i=0;i<cues.length;i++){
    const cue=cues[i];

@@ -1,6 +1,6 @@
 // 仅在返修稿通过校验、即将生效时保留原镜。历史记录归入工程，方便重开后恢复。
 const cameraKeys=['cameraFollow','cameraLook','cameraParts','cameraEaseChosen','focus','scale','lens','move','cameras','viewRig','cameraPath','cameraBend','camHoldIn','camHoldOut','camRisePct','camFallPct','camEase','camEaseChosen','lookLock','requiredOnScreen','trackingId','support','trackFixture','fixtureFocus','shutter','directorCamera','lockCameraHold','lockCameraAxis'];
-const blockingKeys=['frames','tempo','actions','dialogue','prop','events','soundCues','coastCue','fieldCue','lightExit','fixtureKeys','fixtureVisibility','settleSeconds','entryDamage','entrySignals','performance'];
+const blockingKeys=['frames','tempo','actions','dialogue','prop','events','soundCues','coastCue','fieldCue','lightExit','fixtureKeys','fixtureVisibility','settleSeconds','entryDamage','entrySignals','performance','fixtureCarry','detailInsert','supportContacts','supportContactChecks'];
 const clone=structuredClone;
 function copyKeys(from,to,keys){
  for(const k of keys){if(Object.hasOwn(from,k))to[k]=clone(from[k]);else delete to[k];}

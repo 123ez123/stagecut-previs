@@ -1,7 +1,7 @@
 """导演先按情节转折分段，再从每段编排景别、信息揭示、剪点与必要的场景资产。"""
 import colorsys,json,math,re
 from support_layout import apply_support_layout, mount_door_pull
-from script_structure import annotate_beats
+from script_structure import annotate_beats, source_span
 from pathlib import Path
 CAT=json.loads(Path(__file__).with_name('catalog.json').read_text())
 def color_for(i,used):
@@ -34,7 +34,7 @@ def script_lines(script):
 
 def evidence_text(script):
     # 让模型用行号引用，实际存入工程的仍是作者原文。
-    return 'source 可填连续原句或以下某一行编号（如 @3）。\n'+'\n'.join(
+    return 'source 可填连续原句、某一行编号（如 @3）或同场连续两行（如 @3、@4）。\n'+'\n'.join(
         f'@{i} {line}' for i,line in enumerate(script_lines(script),1))
 
 def resolve_source(quote,script,where):
@@ -44,6 +44,17 @@ def resolve_source(quote,script,where):
     if marker:
         lines=script_lines(script);index=int(marker.group(1))-1
         if 0<=index<len(lines):return lines[index]
+        raise ValueError(f'{where} 的原文行号 {value} 超过范围。')
+    pair=re.fullmatch(r'@(\d{1,6})\s*[、,，]\s*@(\d{1,6})',value)
+    if pair:
+        left,right=(int(n) for n in pair.groups())
+        start,end=(source_span(script,'@'+str(n)) for n in (left,right))
+        if right!=left+1 or not start or not end or start['sceneLine']!=end['sceneLine']:
+            raise ValueError(f'{where} 的引用 {value} 必须是同场的连续两行。')
+        # 返回原稿切片，保留两行之间空行及缩进，保证排演端的逐字原文校验也能通过。
+        lines=script.splitlines(keepends=True);indices=[i for i,line in enumerate(lines) if line.strip()]
+        return ''.join(lines[indices[left-1]:indices[right-1]+1]).strip()
+    if value.startswith('@'):raise ValueError(f'{where} 的行号格式不正确：{value[:35]}。')
     # 只允许标点和空格的差异，再按索引取回原字；改词和拼接句仍会退回。
     key=plain(value)
     chars=[m for m in re.finditer(r'[\w\u3400-\u9fff]',script)]
@@ -189,9 +200,8 @@ def apply_outline(project,plan,raw,script,*,partial=False):
         if not word or at<0:raise ValueError('台词出现重复、改写或顺序倒置：'+line)
         cursor=at+len(word)
     if partial:return project
-    spoken=plain(''.join(lines))
-    for quoted in re.findall(r'[“「]([^”」\n]+)[”」]',script):
-        if plain(quoted) and plain(quoted) not in spoken:raise ValueError('漏掉原文对白：'+quoted)
+    from shot_contract import authored_lines,check_spoken_coverage,normalized_spoken
+    check_spoken_coverage([normalized_spoken(line) for line in lines],authored_lines(script,kinds))
     return project
 def shot_fields(spec):
     extra={}

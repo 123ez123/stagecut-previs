@@ -6,8 +6,8 @@ import re
 from directing import resolve_source,evidence_text
 from episode_direction import VIEW_METHOD,check_card_rhythm,check_perspective_cards,check_shot_choices,group_budgets
 from cinema_library import cinema_guidance
-from script_structure import source_span, footage_text
-from shot_contract import authored_lines,SCREEN_NOTE,check_screen,check_screen_scene,confirm_recorded_lines,screen_schema
+from script_structure import footage_text
+from shot_contract import speech_for_batches,check_spoken_coverage,missing_spoken_lines,card_speech,SCREEN_NOTE,check_screen,check_screen_scene,confirm_recorded_lines,screen_schema
 from previs_rules import DIRECTION,plan_schema,validate_plan
 
 FRAMES=['ECU','CU','MCU','MS','WS','EWS','OTS','POV','AERIAL','TWO_SHOT']
@@ -30,7 +30,14 @@ def normalize_motion_names(plan,cast):
         # 「载有备用电池的摆渡车」可指向目录里精确同名的「备用电池摆渡车」。
         # 只展开这种明确的描述形式，保留同类车辆、未知物件和静态布景各自的名称。
         candidate=re.sub(r'^(?:载有|装有|装着|载着)(.+?)的(?=\S)',r'\1',name.strip(),count=1)
-        if candidate in cast:motion['object']=candidate
+        if candidate in cast:
+            motion['object']=candidate
+            continue
+        # 目录常在名称后用括号注明随身物或外形。裸称必须精确匹配唯一主体；
+        # 同名不同编号、另一种括注或人物与他推的车都不能因为“像”就合并。
+        if not re.search(r'[（(]',candidate):
+            labels=[label for label in cast if re.fullmatch(re.escape(candidate)+r'\s*(?:（[^（）]+）|\([^()]+\))',label)]
+            if len(labels)==1:motion['object']=labels[0]
 
 def check_cards(cards,beats,script,cast,ids,quota=None,*,settings="",require_plan=False,require_screen=False,beat_sources=None):
     if not cards or quota and len(cards)!=quota:raise ValueError(f'导演单镜数不符，目标 {quota or "至少一镜"}')
@@ -75,6 +82,7 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_
     direction=outline.get('directionPlan')
     budgets=group_budgets(outline,groups) if direction else []
     remaining=(direction or {}).get('perspectiveBeats',[])
+    speech=speech_for_batches(outline,script,groups,cast)
     for i,(subset,count) in enumerate(groups,1):
         title=f'编制导演单 · 第 {i}/{len(groups)} 组 · 节拍 {subset[0]}–{subset[-1]}'
         if progress:progress(title)
@@ -102,10 +110,9 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_
             prompt+=' 先对照全片导演判断和本组时长。让观众第一次看到或听到的线索落在指定阶段，高潮镜保留到反应读清，跟速或短切都要落在可见变化上。写清固定或运镜在何时有动机。'
             prompt+=VIEW_METHOD+' requiredViews 是本组必须实现的实际镜头。反应特写选 CU 或 ECU、依附人物、owner 填反应者；细节特写选 ECU，owner 照抄；人物眼位选 POV、眼睛所见、owner 填观察者。写清听到哪句才切、看清哪个局部、下一镜如何接回。'
         brief['spokenSoFar']=[row for card in cards for row in card.get('screen',{}).get('lines',[])]
-        brief['sceneSpeech']=[{'line':n,'text':line} for n,line in authored_lines(script,cast)
-            if not outline.get('beatSources') or any(source_span(script,'@'+str(n))['sceneLine']==row.get('sceneLine')
-                for row in outline['beatSources'] if row['beat'] in subset)]
-        if i==len(groups):prompt+=' 最后一组留意尚未分到镜头的原文对白；整段不得遗漏台词。'
+        brief['sceneSpeech']=[dict(line=n,text=text) for n,text,first,last in speech if first<=i-1<=last]
+        due=[(n,text) for n,text,first,last in speech if last<=i-1]
+        prompt+=' sceneSpeech 是本组所涉原文对白，spokenSoFar 是前组已经说过的部分。沿用原有说话顺序及打断处；画外说话也要分配到相应镜头。'
         sources={row['beat']:row.get('sceneLine') for row in outline.get('beatSources',[])}
         def verify(data):
             checked=check_cards(data['cards'],outline['beats'],script,cast,subset,count,settings=settings,require_plan=True,require_screen=True,beat_sources=sources)
@@ -113,6 +120,7 @@ def build_cards(outline,script,settings,groups,ask,schema,progress=None,*,group_
                 check_card_rhythm(checked,brief['budgetSeconds'])
                 check_shot_choices(checked,outline,script)
                 check_perspective_cards(checked,planned)
+            check_spoken_coverage(card_speech(cards+checked),due)
             check_screen_scene(cards+checked,script,cast,whole=i==len(groups))
             return {'cards':checked}
         data=ask(prompt+'\n剧本：'+evidence_text(script)+'\n节拍：'+str(brief),schema,verify,[])
@@ -193,6 +201,10 @@ def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,grou
     notes=[];start=0
     with_screen=any('screen' in c for c in cards)
     groups=shoot_groups(cards,beats)
+    speech_groups=[({b for c in block for b in [c['beat'],*c['alsoCovers']]},len(block)) for block in groups]
+    speech=speech_for_batches(outline,script,speech_groups,cast) if with_screen else []
+    missing=set(missing_spoken_lines(card_speech(cards),[(n,t) for n,t,_,_ in speech]))
+    sources={row['beat']:row.get('sceneLine') for row in outline.get('beatSources',[])}
     views=outline.get('directionPlan',{}).get('perspectiveBeats',[]) if enforce_views else []
     for i,block in enumerate(groups,1):
         title=f"开拍前复核 · 第 {i}/{len(groups)} 组 · {block[0]['id']}–{block[-1]['id']}"
@@ -203,37 +215,48 @@ def review_cards(outline,script,ask,schema,read,progress=None,settings="",*,grou
         context=dict(settings=settings,before=cards[start-1] if start else None,cards=cards[start:end],
                      after=cards[end] if end<len(cards) else None)
         must_fix=[row for row in blocking or [] if row['shot'] in ids]
-        if blocking and not must_fix:
+        restore=[(n,t) for n,t,_,last in speech if last==i-1 and (n,t) in missing]
+        if restore:context['restoreSpeech']=[dict(line=n,text=t) for n,t in restore]
+        if blocking and not must_fix and not restore:
             start=end
             continue
         if must_fix:context['mustFix']=must_fix
-        if 'directionPlan' in outline:context['wholeDirection']=outline['directionPlan']
+        if 'directionPlan' in outline:
+            context['wholeDirection']=outline['directionPlan']
+            # 评审只改当前组，传入与校验完全相同的可用时长，避免模型重排整场后再次被退回。
+            seconds=sum(c['seconds'] for c in block);delta=max(1,seconds*.15)
+            context['groupSeconds']={'original':seconds,'min':round(seconds-delta,3),'max':round(seconds+delta,3)}
         if views:context['requiredViews']=[row for row in views if any(row['beat'] in (c['beat'],*c['alsoCovers']) for c in block)]
         def verify(result):
             edits=result['edits']
             if not set(e['id'] for e in edits)<=ids or len(set(e['id'] for e in edits))!=len(edits):
                 raise ValueError('返修必须使用本组现有导演镜号，每镜最多一次')
             if not all(str(result[k]).strip() for k in ('knowledge','space','cut')):raise ValueError('三项复核均需写出依据')
+            if must_fix and {e['id'] for e in edits}-{row['shot'] for row in must_fix}:
+                raise ValueError('本次自动返修只能回写 mustFix 列出的镜号；前后镜只供检查剪点。')
             replacements={e['id']:e for e in edits}
             revised=[replacements.get(c['id'],c) for c in block]
             covered={n for c in block for n in [c['beat'],*c['alsoCovers']]}
-            check_cards(revised,beats,script,cast,covered,len(block),settings=settings,require_plan=True,require_screen=with_screen)
+            check_cards(revised,beats,script,cast,covered,len(block),settings=settings,require_plan=True,require_screen=with_screen,beat_sources=sources)
             if must_fix and not {row['shot'] for row in must_fix}<=replacements.keys():
                 raise ValueError('本轮须回写总审退回的镜号。')
-            if with_screen:check_screen_scene(cards[:start]+revised+cards[end:],script,cast,whole=True)
+            if with_screen:
+                # 旧稿下一组的漏词不能逼本组重拍；已存在和本轮到期的台词都不能在此次修改中消失。
+                expected=[(n,t) for n,t,_,last in speech if (n,t) not in missing or last<=i-1]
+                check_screen_scene(cards[:start]+revised+cards[end:],script,cast,whole=True,required=expected)
             # 局部复核可能拆开同一节拍，使用原组已分配的时长，不重复计算整个节拍预算。
             if 'directionPlan' in outline:
                 check_shot_choices(revised,outline,script)
                 prior=sum(c['seconds'] for c in block)
                 length=sum(c['seconds'] for c in revised)
                 if abs(length-prior)>max(1,prior*.15):
-                    raise ValueError('逐镜复核明显改变了本组时长，请保留原组节奏预算。')
+                    raise ValueError(f'逐镜复核后本组共 {length:g} 秒，原定 {prior:g} 秒。请在 {prior-max(1,prior*.15):.2f} 至 {prior+max(1,prior*.15):.2f} 秒内调整本组各镜。')
             check_perspective_cards(cards[:start]+revised+cards[end:],views)
             return dict(cards=revised,checks={k:result[k] for k in ('knowledge','space','cut')},changed=list(replacements))
         view_note=VIEW_METHOD+'保持 requiredViews 的拍摄目标和指定视点。发现大景别盖过关键反应，返修到观众可读的具体部位。' if views else ''
         covered={b for c in block for b in [c['beat'],*c['alsoCovers']]}
         method=cinema_guidance('review',footage_text(outline,script,covered),settings)
-        result=ask(method+'\n'+DIRECTION+DIRECTOR_NOTE+view_note+(SCREEN_NOTE if with_screen else '')+'审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。追车戏请核对入主观前后的前车方位、两车距离和近景参照，写清弯中可感知的速度变化。cut 核对每个切点能否从上镜的动作或声音找到下镜的对象，以及是否连续几秒都在重复已知信息。引用镜号和可观察证据，任何未由原文交代的剧情信息都不准写成既定事实。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序，组外镜头仅供参照。mustFix 有内容时改对应卡及同组需要接续的镜头，写清要读到的画面、持续时间和如何在声音中接起来。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
+        result=ask(method+'\n'+DIRECTION+DIRECTOR_NOTE+view_note+(SCREEN_NOTE if with_screen else '')+'审查实际逐镜导演单。knowledge 写角色何时得知事实、观众何时看见。space 核对站位、朝向、遮挡及运动方向。追车戏请核对入主观前后的前车方位、两车距离和近景参照，写清弯中可感知的速度变化。cut 核对每个切点能否从上镜的动作或声音找到下镜的对象，以及是否连续几秒都在重复已知信息。引用镜号和可观察证据，任何未由原文交代的剧情信息都不准写成既定事实。若信息提前泄漏或接点不成立，在 edits 只返回需要更改的完整卡，可填空数组。保持镜数、原文和整体顺序；groupSeconds 为本组修订后允许的总时长，组外镜头仅供参照。restoreSpeech 是漏掉且应在本组补拍的原文对白，填入合适镜头的 screen.lines。mustFix 有内容时只改列出的卡，其他镜头只作为前后接点参照，写清要读到的画面、持续时间和如何在声音中接起来。\n'+evidence_text(script)+'\n'+read(context),schema,verify,[])
         cards[start:end]=result['cards'];notes.append(dict(first=block[0]['id'],last=block[-1]['id'],**result['checks'],changed=result['changed']))
         start=end
         if group_event:

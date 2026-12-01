@@ -108,8 +108,11 @@ class OutlineProgressTests(unittest.TestCase):
             self.assertEqual(result['episodeReview']['findings'],(red if failed else final)['findings'])
             if failed:self.assertIn('复审超时',result['episodeReview']['repairError'])
             if final is red or failed:
-                with self.assertRaisesRegex(ValueError,'仍有需要返修'):
-                    planner.split_ai(script,'',approved=result)
+                # 已有导演单主动重排时可自动补救；模型仍失效时保留阻断镜号，测试绝不发真实请求。
+                with patch.object(planner,'ask_codex',side_effect=planner.ModelRequestTimeout('局部返修不可用')) as retry:
+                    with self.assertRaisesRegex(ValueError,'仍有需要返修.*D001.*局部返修不可用'):
+                        planner.split_ai(script,'',approved=result)
+                self.assertTrue(retry.called)
         self.assertTrue(any('mustFix' in msg and '看不够清楚' in msg for msg in messages))
 
     def test_cli_status_only_emits_allowlisted_activity(self):

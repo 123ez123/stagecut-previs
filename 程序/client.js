@@ -1,3 +1,4 @@
+import {occupiedVenues,openVenue} from './occupied-venue.js';
 import {createTextDraft} from './text-draft.js';
 import {deliveryChecklist} from './delivery-checklist.js';
 import {timelineIndex,canApplyThumbnail} from './timeline-index.js';
@@ -51,7 +52,9 @@ import {splitReaction} from './reaction.js';
 import {focalLength,verticalFov,aimFromAngles} from './lens.js';
 import {libraryHome,singleShotHome,openLibrary,projectRulesForm,inEpisode,projectId,episodeId,changeTheme,styles} from './library.js';
 import {cameraPathMode,initialBend,manualCameraMove} from './camera-path.js';
+import {chooseRecording,readRecording} from './import-recording.js';
 import {ensembleTrack,clearVoiceSelection} from './voiceedit.js';
+import {generatedReference,referenceRequests,identifiedBatch,installVoiceBatch,batchMessage} from './reference-batch.js';
 import {wheelTargets,partHit,wheelCloseupEye} from './framing-target.js';
 import {dialogueWindow} from './audio-timeline.js';
 import {keySample} from './keytrack.js';
@@ -59,12 +62,14 @@ import Sortable from './vendor/sortable.js';
 import {tags,frames as framingNames,cardFields,composition,duplicateShot,neighborNote} from './editdesk.js';
 import {MixPlayer} from './mixplayer.js';
 import {renderMedia} from './render-export.js';
+import {isolateExportShot} from './export-shot.js';
 import {bridgeCuts} from './continuity.js';
 import {axisIntent} from './cut_axis.js';
-import {coverage} from './coverage.js';
+import {coverage,repairActorWindow} from './coverage.js';
+import {canFitActorFrame} from './actor-framing.js';
 import catalog from './catalog.json';
 import {floorplan} from './floorplan.js';
-import {eventState,perform,isSignalFixture,signalEventColor,signalState} from './performance.js';
+import {perform,signalEventColor} from './performance.js';
 import {silhouetteNames} from './silhouettes.js';
 import {Stage,setPieces,poseKeys,propKey,propSize} from './stage.js';
 import {motion,conform} from './motion.js';
@@ -590,7 +595,7 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  const input=inputForOutline(),monitoring=!!activeOutline&&sameOutline(activeOutline.input,input),rehearsing=$('rehearsalDock').dataset.running==='true';
  $('split').disabled=!active||monitoring||busy;$('manual').disabled=monitoring||busy;$('split').title=active?'使用当前导演单生成镜头':'先生成与当前剧本一致的导演单';
  const blockers=active?.episodeReview?.findings?.filter(row=>row.level==='需改')||[];
- if(blockers.length){$('split').disabled=true;$('split').title='先处理总审列出的镜头。';}
+ if(blockers.length)$('split').title='自动修复总审退回的镜头，通过后继续排演';
  const ready=Boolean(active?.cards?.length),hasScript=Boolean($('scriptInput').value.trim());
  const lookup=outlineLookup&&sameOutline(input,outlineLookup.input)?outlineLookup:null;
  const freshShots=hasScript&&!awaitingRehearsal()&&p.script?.trim()===input.script&&
@@ -598,7 +603,7 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  updateExportVersion();
  $('planShots').disabled=lookup?.state==='checking'||(busy&&!monitoring)||!hasScript;
  $('planShots').textContent=lookup?(lookup.state==='checking'?'正在查询原任务…':'重新查询原任务'):monitoring||pendingOutline&&sameOutline(inputForOutline(),pendingOutline.input)?'查看拆镜进度':'生成导演单';
- const flow=scriptWorkflow({hasScript,hasPlan:ready&&!blockers.length,hasFreshShots:freshShots,monitoring,rehearsing,
+ const flow=scriptWorkflow({hasScript,hasPlan:ready,hasFreshShots:freshShots,monitoring,rehearsing,
    lookupBusy:lookup?.state==='checking',pendingLookup:!!lookup||!!(pendingOutline&&sameOutline(input,pendingOutline.input)),busy});
  for(const marker of $('scriptPage').querySelectorAll('[data-flow]')){
   if(marker.dataset.flow===flow.step)marker.setAttribute('aria-current','step');else marker.removeAttribute('aria-current');
@@ -615,11 +620,11 @@ function updateDirectorActions(active=currentPlan(),plan=active||p.planDraft?.ou
  $('scriptPage').dataset.primaryAction=tools[flow.primary]?.id||'';
  $('scriptPage').classList.toggle('scriptComposeOnly',inEpisode&&awaitingRehearsal()&&!active&&!monitoring&&!rehearsing&&!lookup&&!outlineStarted);
  const retry=!!active&&rehearsalIssue?.plan===active;
- $('split').textContent=rehearsing?'正在排演…':retry?'继续未完成的排演':'按导演单排演';
+ $('split').textContent=rehearsing?'正在排演…':retry?'继续未完成的排演':blockers.length?'修复并排演':'按导演单排演';
  $('scriptNext').textContent=lookup?(lookup.state==='checking'?'正在核对本作品的拆镜记录。':'请先重新查询原任务。'):monitoring?'正在拆镜，可在导演镜头表查看进度与阶段稿。':rehearsing?'正在排演这版导演单。可继续阅读；修改草稿不会被本次结果覆盖。':freshShots?'当前剧本的镜头已保存，可以进入排镜。':ready?'核对逐镜方案后，点「按导演单排演」。':
   plan?'剧本或设定已有更新，重新生成导演单后即可排演。':
   hasScript?(p.script?.trim()===$('scriptInput').value.trim()&&!awaitingRehearsal()?'点已排演镜头进入拍摄，也可从剧本生成导演单。':'剧本已就绪，可生成导演单。'):'粘贴场次、动作和对白后生成导演单。';
- if(blockers.length&&!monitoring&&!rehearsing)$('scriptNext').textContent='总审还有 '+blockers.length+' 项需要修改。展开下方全片总审查看镜号。';
+ if(blockers.length&&!monitoring&&!rehearsing)$('scriptNext').textContent='总审还有 '+blockers.length+' 项需改，点「修复并排演」继续。';
  if(retry&&!monitoring&&!lookup&&!rehearsing)$('scriptNext').textContent=rehearsalIssue.summary;
 }
 async function recoverJobs(){
@@ -780,39 +785,25 @@ function pendingVoiceMessage(line){
   return '已选本机音色，可直接点「补配本镜缺失对白」。';
  return line.voicePending;
 }
-function generatedReference(line){
- return ['minimax','qwen-local','macos','espeak'].includes(line.voiceProvider)||/^cmn(?:\+|$)/.test(line.voice||'');
-}
 function referenceCast(){
  return p.roles.map(({id,name,rule,referenceVoice,gender,age})=>({id,name,rule,referenceVoice,gender,age}));
 }
-function installVoiceBatch(result){
- let fallback=false;
- for(const rendered of result){
-  const s=p.shots.find(v=>v.id===rendered.id);
-  const matching=(s.dialogue||[]).filter(l=>l.speaker===rendered.dialogue[0]?.speaker&&l.clip&&generatedReference(l));
-  for(const [i,line] of matching.entries()){
-   const revised=rendered.dialogue[i];if(!revised)continue;
-   if(revised.voiceProvider==='espeak')fallback=true;
-   if((revised.frame||0)+Math.ceil(revised.samples/2000)-revised.trimHead-revised.trimTail>s.frames)revised.throughCut=true;
-   Object.assign(line,revised);
-  }
- }
- return fallback;
-}
 function refitRoleVoice(role){
- const shots=p.shots.map(s=>({s,lines:(s.dialogue||[]).filter(l=>l.speaker===role.name&&l.clip&&generatedReference(l))})).filter(x=>x.lines.length);
+ const shots=p.shots.map(s=>({s,lines:(s.dialogue||[]).filter(l=>l.speaker===role.name&&l.clip&&l.text.trim()&&generatedReference(l))})).filter(x=>x.lines.length);
  if(!shots.length)return status('这个角色还没有可替换的参考对白。可先在构图页的「参考对白」补配。');
  const count=shots.reduce((n,x)=>n+x.lines.length,0);
  const choice=role.referenceVoice||'auto',cloud=choice==='minimax-auto'||choice==='auto'&&!localVoiceReady||!Object.hasOwn(referenceVoices,choice);
  dialog('替换「'+role.name+'」的参考对白', '<p>'+(cloud?'MiniMax 按账户用量计费。':'')+count+' 句 · '+shots.length+' 个镜头。保留原入点、对白轨及画面剪点。</p>'+button('confirmLocalRevoice','替换 '+count+' 句'));
  $('confirmLocalRevoice').onclick=()=>working('替换角色参考音',async()=>{
-  const requests=shots.map(({s,lines})=>({id:s.id,frames:s.frames,tempo:s.tempo,dialogue:lines.map(l=>({...l,replaceLocalVoice:true,manualFrame:true}))}));
+  const requests=await referenceRequests(shots.filter(({s})=>p.shots.includes(s)));
+  if(!requests.length)return status('已替换 0 句，没有仍可替换的参考对白。');
+  // 先让句子标识落盘，窗口关闭后才能认出同一句。音量、轨道和剪点不参与身份判断。
+  rev++;needsUnloadWarning=true;await saveNow();
   const {job}=await api('voice-batch',{shots:requests,roles:referenceCast(),title:p.title,script:p.script});
   const result=await poll(job,'正在替换对白',{completed:0,total:count,unit:'句'});
-  // 整批生成后一次性替换。撤销一次即可回到原配音。
-  snapshot();const fallback=installVoiceBatch(result)&&role.referenceVoice!=='espeak';
-  modified(false,false);redraw();await saveTaskEdits(job);status('已替换 '+count+' 句'+(fallback?' · 本机使用 eSpeak 备用音色':''));
+  const out=await installVoiceBatch(p,result,{beforeChange:snapshot});
+  if(out.replaced){modified(false,false);redraw();}
+  await saveTaskEdits(job);status(batchMessage(out)+(out.fallback&&choice!=='espeak'?' · 本机使用 eSpeak 备用音色':''));
  });
 }
 function cartoonPerformance(host,a){
@@ -1257,7 +1248,7 @@ function interactionPanel(s,host){
   edit(()=>{
    s.events??=[];
    if(signalEventColor(kind)){const lamp=[...blocks,...actors].find(b=>b.name===target);if(lamp)lamp.signal=true;}
-   const e={target,kind,at};if(mode==='new')s.events.push(e);else s.events[Number(mode)]=e;s.events.sort((a,b)=>a.at-b.at);
+   const e={target,kind,at,...(['取物','滑动','放下'].includes(kind)?{forProp:true}:{})};if(e.forProp&&s.prop)delete s.prop.airMotion;if(mode==='new')s.events.push(e);else s.events[Number(mode)]=e;s.events.sort((a,b)=>a.at-b.at);
   });
  };
  $('eventRemove').onclick=()=>{const i=Number($('eventIndex').value);if(Number.isInteger(i))edit(()=>s.events.splice(i,1));};
@@ -1837,7 +1828,7 @@ async function runOutline(input,mode='watch'){
   await applySavedOutline(result,input,record,active.baselinePlan);
   if(controller.signal.aborted)return;
   rememberOutline(null);pane.hidden=true;breakdown();if(page==='script')enterSurface($('planSheet'));status(result.value?.episodeReview?.findings?.some(row=>row.level==='需改')
-   ?'导演单已保存。总审还有待修改的画面或剪点，已标在对应镜号。'
+   ?'导演单已保存。点「修复并排演」可自动处理总审标出的镜头。'
    :'导演单已保存，可逐镜修改或开始排演。');
  }catch(e){
   if(controller.signal.aborted)return;
@@ -1982,6 +1973,16 @@ async function applySavedTask(job){
   if(tab==='set')inspector();else document.querySelector('[data-tab="set"]').click();
   $('placeBlock')?.focus();return;
  }
+ if(owner.kind==='voice-batch'){
+  const legacy=!identifiedBatch(value);
+  if(legacy&&owner.signature!==await reviewSignature(p)){
+   download(p.title+'-后台配音结果.json',value);
+   throw Error('旧任务缺少逐句标识，工程已有修改。配音结果已下载供核对。');
+  }
+  const out=await installVoiceBatch(p,value,{legacy,beforeChange:snapshot});
+  if(out.replaced){modified(false,false);redraw();}
+  await saveTaskEdits(job);closeDialog();status(batchMessage(out));return;
+ }
  if(owner.signature!==await reviewSignature(p)){
   download(p.title+'-后台结果.json',value);
   throw Error('项目已编辑，结果已下载为独立文件。');
@@ -2000,7 +2001,6 @@ async function applySavedTask(job){
  }else{
   snapshot();
   if(owner.kind==='voice')Object.assign(s,{dialogue:value.dialogue,frames:value.frames});
-  if(owner.kind==='voice-batch')installVoiceBatch(value);
   if(owner.kind==='visual')p.visualReview={rows:value,stale:false,version:reviewVersion,signature:owner.signature};
   if(owner.kind==='global'){
    const r=p.roles.find(v=>v.id===owner.shot);
@@ -2156,7 +2156,7 @@ let lastClearance=null,productionReport=null,reviewBuild="";
 async function reviewSignature(project){
  // 看同一版画面、对白与物理规则。改了任何一项，都要防止复用旧的人工签核。
  const text=JSON.stringify([reviewVersion,reviewBuild,project.fps,project.settings,project.script,project.roles,project.propSizes,project.sets,project.shots,project.audioMode],
-  (key,value)=>key==='review'||key==='colorTag'?undefined:value);
+  (key,value)=>key==='review'||key==='colorTag'||key==='voiceLineId'?undefined:value);
  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
 }
@@ -2173,7 +2173,7 @@ async function verifyProduction(full=false,scope=p.shots){
  }
  taskStep('正在汇总机位、动作与剪点检查…');
  issues=inspect(p,thumbStage);
- const c=lastClearance?.signature===signature&&scope===p.shots?lastClearance.data:null;
+ const c=lastClearance?.signature===signature?lastClearance.data:null;
  const report=buildProductionReport({...p,visualReview:sameVisual?p.visualReview:null,reviewSignoffs:signed},issues,c,metricAudit,scope);
  report.signature=signature;
  if(scope===p.shots)productionReport=report;
@@ -2283,7 +2283,33 @@ function review(){
  list.querySelectorAll('[data-viewshot]').forEach(b=>b.onclick=()=>openFromReview(+b.dataset.viewshot,false));
  list.querySelectorAll('[data-cut]').forEach(b=>b.onclick=()=>openFromReview(+b.dataset.cut,true));
  for(const [j,card] of [...list.children].entries()){
-  const {s,i}=visible[j];
+  const {s,i,items}=visible[j];
+  if(items.some(item=>item.code==='solid-venue')){
+   const button=document.createElement('button');button.textContent='将本场实心场地改成开放白模';card.append(button);
+   button.onclick=()=>{
+    const blocks=occupiedVenues(p,p.sets.find(scene=>scene.id===s.scene));if(!blocks.length||busy)return;
+    edit(()=>blocks.forEach(openVenue),{retime:false});
+    issues=inspect(p,thumbStage);review();status('已更新本场布景，可撤销。');
+   };
+  }
+  if(canFitActorFrame(s)&&items.some(item=>item.code==='actor-window-unreadable')){
+   const button=document.createElement('button');button.textContent='修复本镜取景';card.append(button);
+   button.onclick=async()=>{
+    const revision=rev;button.disabled=true;
+    try{
+     // 先在副本上实拍；用户仍在同一工程时才应用，撤销只回退这次机位调整。
+     const draft=clone(s),candidate={...p,shots:p.shots.map(v=>v===s?draft:v)};
+     thumbStage.prepare(candidate,draft);await thumbStage.ready;
+     if(busy||revision!==rev||p.shots[i]!==s)return;
+     const fixed=repairActorWindow(candidate,draft,thumbStage);
+     if(!fixed||fixed.after){status('原观察侧没有找到可读机位，请在排镜页调整布景或机位。');return;}
+     edit(()=>{s.cameras=draft.cameras;},{retime:false,thumbnailShot:s});
+     if(p.shots[i]!==s||s.cameras!==draft.cameras)return;
+     issues=inspect(p,thumbStage);review();status('已修复 '+s.id+' 的取景，可撤销。');
+    }catch(e){status('本镜取景修复失败：'+e.message);}
+    finally{button.disabled=false;}
+   };
+  }
   if(revisionList(p,s.id).length){
    const b=document.createElement('button');b.textContent='比较 / 还原本镜';b.onclick=()=>versionDialog(s.id);card.append(b);
   }
@@ -2291,7 +2317,9 @@ function review(){
  }
  list.querySelectorAll('[data-repair]').forEach(b=>b.onclick=()=>{const i=+b.dataset.repair;oneDialog('revise',i);$('instruction').value=p.visualReview.rows.find(v=>v.id===p.shots[i].id).fix;});
 }
+import {reviewActionFrames,directorWindowFrames,reviewStagingEvidence} from './review-action-window.js';
 function keyFramesForReview(s){
+ const staged=reviewActionFrames(s,p.fps);if(staged)return staged;
  const scene=p.sets.find(set=>set.id===s.scene),line=scene?.blocks?.find(b=>b.kind==='标线');
  const cars=s.actions.filter(a=>['汽车','赛车'].includes(p.roles.find(r=>r.id===a.actor)?.profile)),cross=[];
  if(line&&cars.length){
@@ -2307,6 +2335,7 @@ function keyFramesForReview(s){
  }
  if(cross.length){const first=Math.min(...cross),last=Math.max(...cross);return [first-2,first,last,last+2].map(f=>Math.max(0,Math.min(s.frames-1,f)));}
  const at=s.events?.[0]?.at??s.prop?.at;
+ if(at==null){const windowFrames=directorWindowFrames(s,p.fps);if(windowFrames)return windowFrames;}
  return (at!=null?[at-.15,at-.02,at+.08,at+.19]:[.15,.34,.68,.87]).map(t=>Math.round(Math.max(0,Math.min(1,t))*(s.frames-1)));
 }
 async function auditVisual(){
@@ -2327,7 +2356,7 @@ async function auditVisual(){
       dg.fillStyle='#eaf2ed';dg.font='14px sans-serif';dg.fillText(s.id+'  第 '+(f+1)+' / '+s.frames+' 帧',col*280+6,row*182+16);
     }
    }
-   packets.push({detail:detail.toDataURL('image/jpeg',.85),image:sheet.toDataURL('image/jpeg',.82),shots:batch.map(s=>({id:s.id,name:s.name,emotion:s.emotion,intent:s.intent,entry:s.entry,exit:s.exit,source:s.source,lens:s.lens,camera:s.move,frames:s.frames,prop:s.prop,director:s.directorCard?.previs,metric:metricAudit(p,s),pose:s.actions.map(a=>({actor:a.actor,yaw:[a.start[2],a.end[2]],lean:a.lean,look:a.look,reactionDelay:a.reactionDelay,poseCues:a.poseCues})),cast:s.actions.map(a=>{const r=p.roles.find(v=>v.id===a.actor);const plan=motion(p,s,a);return {name:r.name,rule:r.rule,floating:r.float,height:r.height,action:a.action,routeMeters:plan.distance,peakMps:plan.peak,movingSeconds:plan.time};})}))});
+   packets.push({detail:detail.toDataURL('image/jpeg',.85),image:sheet.toDataURL('image/jpeg',.82),shots:batch.map(s=>({id:s.id,name:s.name,emotion:s.emotion,intent:s.intent,entry:s.entry,exit:s.exit,source:s.source,lens:s.lens,camera:s.move,frames:s.frames,prop:s.prop,director:s.directorCard?.previs,staging:reviewStagingEvidence(s),sampleFrames:keyFramesForReview(s).map(f=>f+1),metric:metricAudit(p,s),pose:s.actions.map(a=>({actor:a.actor,yaw:[a.start[2],a.end[2]],lean:a.lean,look:a.look,reactionDelay:a.reactionDelay,poseCues:a.poseCues})),cast:s.actions.map(a=>{const r=p.roles.find(v=>v.id===a.actor);const plan=motion(p,s,a);return {name:r.name,rule:r.rule,floating:r.float,height:r.height,action:a.action,routeMeters:plan.distance,peakMps:plan.peak,movingSeconds:plan.time};})}))});
    taskStep('正在采样镜头画面',{completed:begin+batch.length,total:p.shots.length,unit:'镜'});await sleep(0);
  }}finally{off.dispose();}
  taskStep('正在提交取样画面供 AI 复核…');const {job}=await api('visual',{packets});const rows=await poll(job,'AI 正在核对各镜实际画面');snapshot();p.visualReview={rows,stale:false,version:reviewVersion,signature:await reviewSignature(p)};productionReport=null;rev++;await saveTaskEdits(job);issues=inspect(p,thumbStage);review();status('画面审核完成，返修项可直接送入单镜修改。');
@@ -2530,15 +2559,7 @@ async function exportFilm(single=false,{overlapAccepted=false,previousAccepted=f
  if(pack)project.audioMode='dialogue-only';
  const audioIndex=wholeAudio===project?0:idx;
  let job;
- if(single===true){const selected=project.shots[idx];
-   if(project.sets.find(v=>v.id===selected.scene)?.crowds?.length)selected.crowdStartFrame??=before(idx);
-   for(const a of selected.actions){const m=motion(p,shot(),shot().actions.find(v=>v.actor===a.actor));a.entryMps=m.entry;a.exitMps=m.exit;}
-   selected.entryDamage=(set().blocks||[]).filter(b=>eventState(p,shot(),b.name,-1,'损坏')).map(b=>b.name);
-   selected.entrySignals=Object.fromEntries([
-    ...(set().blocks||[]).filter(isSignalFixture).map(b=>[b.name,signalState(p,shot(),b.name,-1)]),
-    ...p.roles.filter(r=>r.signal).map(r=>[r.name,signalState(p,shot(),r.name,-1,'off')])
-   ]);
-   selected.dialogue=dialogueWindow(p,before(idx),before(idx)+selected.frames);project.shots=[selected];project.title+=' · '+project.shots[0].id;delete project.visualReview;}
+ if(single===true)isolateExportShot(project,idx);
  for(const s of project.shots){if(isSignalTransfer(p,s))s.communicationSignal=true;else delete s.communicationSignal;}
  startProgress('导出调度参考','正在准备渲染…','<p class="hint">每镜生成干净 MP4 和中文提示词，同时保留达芬奇 XML 与 MOV。</p><button id="cancelExport">取消本次导出</button>');
  const cancel=$('cancelExport');
@@ -2806,6 +2827,21 @@ function wire(){
  $('insert').onclick=()=>oneDialog('insert',idx+1);$('save').onclick=()=>{download(p.title+'.分镜工程.json',p);status('已下载可编辑工程，含场景资产和镜头参数。');};
  $('open').onclick=()=>$('file').click();$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{const loaded=validate(JSON.parse(await f.text()));loadProject(loaded);showPage(page,false);status('已打开 '+loaded.title);}catch(e){status(e.message);}};
  $('export').onclick=()=>exportFilm(singleShotEditor);$('cutScroller').onscroll=scheduleThumbs;
+ $('importNarration').onclick=async()=>{
+  const owner=p,current=shot(),local=frame;
+  try{
+   const file=await chooseRecording();if(!file)return;
+   const data=await readRecording(file);
+   if(p!==owner||current!==shot()||page!=='stage')return;
+   if(busy){status('工作台正在处理任务，请稍后导入录音。');return;}
+   const available=owner.shots.slice(owner.shots.indexOf(current)).reduce((n,s)=>n+s.frames,0)-local;
+   const count=Math.ceil(data.samples/2000);
+   if(count>available){status('播放头后还需 '+Math.ceil((count-available)/24)+' 秒画面才能放下整段讲解。可前移播放头或延长镜头再导入。');return;}
+   pause();edit(()=>{
+    (current.dialogue??=[]).push({...data,speaker:'讲解',track:'讲解',text:file.name.replace(/\.[^.]+$/,''),frame:local,manualFrame:true,throughCut:local+count>current.frames});
+   },{visual:false,retime:false});status('已加入讲解轨，可拖动、裁剪或单独静音。');
+  }catch(err){status(err.message);}
+ };
  $('newMixTrack').onclick=()=>{
   const names=[...(p.dialogueTracks||[]),...p.shots.flatMap(s=>(s.dialogue||[]).map(l=>l.track||l.speaker))];
   let n=1;while(names.includes('对白 '+n))n++;
@@ -2933,7 +2969,9 @@ function wire(){
    }
    if(!manual){
     taskStep('正在检查取景与镜头衔接',{completed:0,total:fresh.shots.length,unit:'镜'});
-    fresh.planDraft=sourcePlan;bridgeCuts(fresh);conform(fresh,{recordInitial:true,bindDirectorWindows:true});
+    // 将通过复核的导演单随正式镜头保存在同一份工程里，避免重开时又读到返修前的版本。
+    fresh.planDraft=fresh.revisedDirectorOutline?{...sourcePlan,outline:fresh.revisedDirectorOutline}:sourcePlan;
+    delete fresh.revisedDirectorOutline;bridgeCuts(fresh);conform(fresh,{recordInitial:true,bindDirectorWindows:true});
     fresh.coverageReview=await coverage(fresh,thumbStage,{firstRehearsal:true,onProgress:(completed,total,id)=>taskStep('正在检查取景与镜头衔接',{completed,total,unit:'镜',detail:'当前镜头 '+id})});
    }
    if(inEpisode){fresh.scriptDraft=$('scriptInput').value;fresh.settingsDraft=$('rulesInput').value;fresh.title=p.title;fresh.audioMode='dialogue-only';}

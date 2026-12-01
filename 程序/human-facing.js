@@ -10,6 +10,16 @@ export function directedHuman(a,r){
  return a.directedPerformance===true&&r.profile==='人'&&!r.float&&!r.model&&!r.silhouette&&!r.framingAnchor&&
   !a.rideOn&&!a.mount&&!a.dismount&&!a.teleport&&!a.takeWindow&&!a.takeKeys?.length&&!a.jumpHeight;
 }
+export function directedGaze(a,r,s){
+ if(directedHuman(a,r))return true;
+ // 拟人角色也能用通用方块人偶表演。双方都有互望指令且演员站定时，只驱动头肩，
+ // 行走、收球、道具轨迹、定制模型及手工表演仍交给各自原有的采样器。
+ if(!r||r.profile!=='幻想'||r.float||r.model||r.silhouette||r.framingAnchor||
+    a.directedPerformance===false||a.manualAttention||a.gaze?.length||a.takeKeys?.length||a.takeWindow||
+    a.rideOn||a.mount||a.dismount||a.teleport||a.jumpHeight||a.scaleKeys?.some(k=>k!==1)||
+    !a.start||!a.end||a.via||a.action!=='停留'||Math.hypot(a.end[0]-a.start[0],a.end[1]-a.start[1])>.04)return false;
+ return !!a.attention?.some(c=>c.target&&s.actions.some(b=>b.actor===c.target&&b!==a&&b.attention?.some(other=>other.target===a.actor)));
+}
 export function humanPath(a,r,s){
  if(!directedHuman(a,r)||a.manualBodyFacing||['坐着','跳越'].includes(a.action))return false;
  if(Math.hypot(a.end[0]-a.start[0],a.end[1]-a.start[1])<.04&&!a.via)return false;
@@ -100,7 +110,7 @@ export function resolveGlanceBeat(a,s,t,plan,beat){
 // 取每一条注意力指令的生效时间，分别计算头和肩的响应。无论跳帧、倒放或离线逐帧导出，
 // 结果只依赖于这一帧的角色位置，与上一次画面显示在哪一帧无关。
 export function directedAttention(a,r,s,t,pose,plan,eye,eyeOf,continued=false,incoming=null){
- if(!directedHuman(a,r)||a.manualAttention||a.gaze?.length||!a.attention?.length)return null;
+ if(!directedGaze(a,r,s)||a.manualAttention||a.gaze?.length||!a.attention?.length)return null;
  const secs=Math.max(0,(s.frames-1)/24);
  const locked=a.manualBodyFacing||['manual','手动'].includes(a.directionMode);
  // 走完且站稳后才能转胯正对身后的人。刚减速的几帧延续回望，避免停车帧突然翻面。
@@ -173,7 +183,8 @@ export function continuesAttention(p,s,a){
  const before=p.shots[p.shots.indexOf(s)-1],first=a.attention?.[0];
  if(!before||before.scene!==s.scene||s.jumpCut||s.continuityBreak||first?.at!==0)return false;
  const previous=before.actions.find(v=>v.actor===a.actor);
- if(!previous?.directedPerformance||previous.manualAttention||previous.gaze?.length)return false;
+ const role=p.roles?.find(r=>r.id===a.actor);
+ if(!previous||(!previous.directedPerformance&&!(role&&directedGaze(previous,role,before)))||previous.manualAttention||previous.gaze?.length)return false;
  const last=previous.attention?.at(-1);
  return !!last&&['target','yaw','pitch','release'].every(k=>last[k]===first[k])&&
   (1-last.at)*(before.frames-1)/24>=.65;

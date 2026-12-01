@@ -102,3 +102,32 @@ assert.deepEqual(repeatedContacts([{...shot,scene:'岸上'},other]),[]);
 const recurring=repeatedContacts([{...shot,scene:'码头'},other]);
 assert.equal(recurring.length,2);
 assert.deepEqual(recurring[0].shots.map(x=>x.id),['A','B']);
+
+// 导出一镜时，按镜号和帧数继承已有几何检查；未检查过的等长镜头不得通过。
+const scopeProject={...p,shots:[section,{id:'B',frames:48}],visualReview:{version:reviewVersion,rows:[{id:'A',checks},{id:'B',checks}]}};
+const scoped=(cache,shot)=>buildProductionReport(scopeProject,[],cache,metered,[shot]);
+const scannedA={frames:48,rows:[],shotScans:[{id:'A',frames:48,uncovered:['海浪']}]};
+assert.equal(scoped(scannedA,section).scannedFrames,48);
+assert.equal(scoped(scannedA,section).gaps[0].label,'海浪');
+assert.equal(scoped(scannedA,scopeProject.shots[1]).scanned,false);
+assert.equal(scoped(scannedA,scopeProject.shots[1]).scannedFrames,0);
+assert.equal(scoped(scannedA,{...section,frames:49}).scanned,false);
+const both={...scannedA,frames:96,shotScans:[...scannedA.shotScans,{id:'B',frames:48,uncovered:[]}]};
+assert.equal(scoped(both,scopeProject.shots[1]).accepted,true);
+assert.equal(scoped(both,scopeProject.shots[1]).scannedFrames,48);
+assert.equal(scoped(clear,scopeProject.shots[1]).accepted,false);
+assert.deepEqual(scoped(both,scopeProject.shots[1]).gaps,[]);
+console.log('通过：同长镜头不会借用他镜扫描，单镜导出可继承本镜证据、排除他镜覆盖缺口。');
+
+{
+ // 配音延长后的长镜不能绕过真实路程检查，旧片也无须具备 rollingTravel 元数据。
+ const p={fps:24,roles:[{id:'r',name:'岩球'}],shots:[{id:'R',frames:240,name:'穿过空地',
+  directorCard:{seconds:7,previs:{motions:[{object:'岩球',mode:'现实',distanceM:31,startSeconds:0,durationSeconds:7}]}},
+  actions:[{actor:'r',ballForm:{from:true,to:true}}]}]};
+ const before=JSON.stringify(p);
+ const measured={object:'岩球',kind:'角色',meters:.55,meanMps:.05,firstSampleFrame:0,lastSampleFrame:239,sampledIntervals:239};
+ const report=buildProductionReport(p,[],null,()=>({issues:[],readings:[measured]}));
+ const wrong=report.shots[0].findings.filter(f=>f.area==='physics'&&f.kind==='motion');
+ assert.equal(wrong.length,1);assert.equal(wrong[0].code,'rolling-distance');assert(wrong[0].repair);assert.equal(wrong[0].actualM,.55);
+ assert.equal(JSON.stringify(p),before);console.log('配音延长后的滚动距离按最终帧核验、同因仅报告一项、工程无修改。');
+}

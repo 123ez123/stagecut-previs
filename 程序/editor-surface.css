@@ -64,7 +64,7 @@
 .transport #loopShot[aria-pressed=true]{background:var(--accent-wash);color:var(--accent-ink);border-color:var(--accent-border)}
 #screen.actorEditing canvas:not(#mapCanvas){cursor:grab}
 #screen.actorEditing canvas:not(#mapCanvas):active{cursor:grabbing}
-.mixToolbar:has(#foldVoices[aria-expanded=false]) :is(#newMixTrack,#audioSnap,.laneHeight){display:none}
+.mixToolbar:has(#foldVoices[aria-expanded=false]) :is(#newMixTrack,#importNarration,#audioSnap,.laneHeight){display:none}
 .singleShotHome :is(#nav [data-page],.historyTools,#projectMenu,#export),
 .singleShotEditor :is(#nav [data-page="script"],#nav [data-page="review"],.railTools,.between,#open,#examples){display:none!important}
 .cleanPreview .monitor>.strip,.cleanPreview .monitor>.transport{display:none!important}

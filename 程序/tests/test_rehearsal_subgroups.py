@@ -36,6 +36,12 @@ def cards_in(prompt):
     return json.JSONDecoder().raw_decode(text)[0]
 
 class BoundedRehearsalTests(unittest.TestCase):
+    def test_unique_parenthetical_prop_name_survives_motion_check(self):
+        cast=['巡检车（含顶灯）','小林','厢车（红）','厢车（蓝）']
+        plan={'motions':[{'object':v} for v in ('巡检车','巡检车（另辆）','车','小林','厢车')]}
+        planner.normalize_motion_names(plan,cast)
+        self.assertEqual([r['object'] for r in plan['motions']],['巡检车（含顶灯）','巡检车（另辆）','车','小林','厢车'])
+
     def test_descriptions_of_moving_objects_use_the_same_directory_name(self):
         names=['备用电池摆渡车','物资摆渡车']
         labels=['载有备用电池的摆渡车','物资摆渡车','载有工具的摆渡车','装电池的箱车']

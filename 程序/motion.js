@@ -1,3 +1,5 @@
+import {visualTimeline} from './export-shot.js';
+import {bindRollingTravel,rollSpeed} from './rolling-travel.js';
 import {directedHuman,humanPath,pivotTime,shoulderOrders} from './human-facing.js';
 import {stepOffTime} from './support-step.js';
 import {prescribedSlide} from './fixture-motion.js';
@@ -44,7 +46,7 @@ function track(a,r){
 function limits(a,r,path){
  const preset=physics(r);
  const running=a.action==='跑'||a.action==='跳越';
- const explicit=a.targetMps??(r.float?r.floatMps:running?r.runMps:r.walkMps);
+ const explicit=a.targetMps??rollSpeed(a,r)??(r.float?r.floatMps:running?r.runMps:r.walkMps);
  const nominal=explicit??(r.float?1.8:running?preset.run:preset.walk);
  // 类型上限只约束默认排演。已经给出米/秒或米/秒²的实测值时，保留工程设定；
  // 不论选哪一种，仍要根据本段弯曲程度、路程和可用加速度求真实峰速。
@@ -62,6 +64,10 @@ function edgeSpeed(p,s,a,r,path,enter){
  if(Number.isFinite(pinned))return Math.min(pinned,free);
  const natural=manual===true?Math.min(free,path.total*fps/Math.max(1,s.frames)):0;
  const index=p.shots.indexOf(s),other=p.shots[index+(enter?-1:1)];
+ const roll=rollSpeed(a,r);
+ // 入画和切出时球仍在运动。时间插叙、不同场景的剪点没有共同瞬间，不能从邻镜借一次无缘故的刹停。
+ if(roll!=null&&(!other||s.scene!==other.scene||(enter?s:other).jumpCut))
+  return Math.min(own.v,path.total*fps/s.frames);
  if(!other||s.scene!==other.scene)return natural;
  const b=other.actions.find(v=>v.actor===a.actor);
  if(!b||b.teleport||directorRests(other,b,r,!enter)||(enter?b.holdOut:b.holdIn)>0||(enter?b.leaveMoving:b.enterMoving)===false)return 0;
@@ -230,6 +236,7 @@ function bindDirectorMotions(p,shots){
  }
 }
 export function motion(p,s,a){
+ p=visualTimeline(p);
  const seat=a.rideOn&&s.actions.find(b=>b.actor===a.rideOn.actor&&!b.rideOn);
  if(seat){
   // 骑手由座位带动。沿用载具的速度、加速段和时长，而非以人的奔跑上限重算。
@@ -307,7 +314,7 @@ export function motion(p,s,a){
    const fraction=(lo+(dist-path.dist[lo])/Math.max(1e-9,path.dist[hi]-path.dist[lo]))/path.divisions;
    return {position:point(a,role,fraction),pathU:fraction,fraction:d>1e-7?dist/d:0,speed};
  }
- const label=d<.005?'原地':role.float?'悬浮移动':a.action==='跑'&&peak<2?'短距起动':a.action==='跑'?'快速移动':'移动';
+ const label=d<.005?'原地':rollSpeed(a,role)!=null?'滚动':role.float?'悬浮移动':a.action==='跑'&&peak<2?'短距起动':a.action==='跑'?'快速移动':'移动';
  const frameAt=t=>at(w>0?t*(s.frames-1)/s.frames:t);
  const shoulders=a.attention?.length&&directedHuman(a,role)?shoulderOrders(s.source,role.name,p.roles):null;
  return {at,frameAt,distance:d,seconds,peak,time,begin,walkFacing,pivot,shoulderOrders:shoulders,acc,minFrames,entry:u,exit:w,label,cap:v,stepOff:stepOffTime(p,s,a,role,frameAt)};
@@ -341,11 +348,14 @@ export function wheelPhase(p,s,a,role,plan,fraction,scale){
 }
 
 export function conform(p,{recordInitial=false,bindDirectorWindows=false,onlyShot=null}={}){
- axleOrigins.delete(p);
+ axleOrigins.delete(visualTimeline(p));
  const shots=onlyShot?[onlyShot]:p.shots;
  const adjusted=new Set();
  // 打开已有工程也会检查最短时长。仅在导演单新排演时绑定，保护旧片手调过的节奏。
- if(bindDirectorWindows)bindDirectorMotions(p,shots);
+ if(bindDirectorWindows){
+  if(!onlyShot)bindRollingTravel(p,shots,track);
+  bindDirectorMotions(p,shots);
+ }
  // 保存初次排演前的剪点，方便导演核对哪些动作超过了导演单预留的时长。
  const original=recordInitial&&!p.initialTiming&&p.planDraft?p.shots.map(s=>s.frames):null;
  // 某镜延长可能降低相邻剪点衔接速度，复核到所有镜头均可按物理参数到达。

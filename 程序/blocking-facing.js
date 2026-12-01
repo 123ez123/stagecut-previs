@@ -4,20 +4,20 @@ import {Group,Vector3} from 'three';
 import {motion} from './motion.js';
 import {perform} from './performance.js';
 import {stageActor} from './reaction.js';
-import {directedHuman,directedAttention,continuesAttention,resolveGlanceBeat,signedAngle} from './human-facing.js';
+import {directedGaze,directedAttention,continuesAttention,resolveGlanceBeat,signedAngle} from './human-facing.js';
 import {aimHumanRig} from './human-rig.js';
 import {poseAt} from './posebeats.js';
 const rad=Math.PI/180;
 const mixPair=(pair,t)=>pair?pair[0]+(pair[1]-pair[0])*t:0;
 function blockingSamples(p,s,t,readHeads=false){
  const samples=[],eyes=new Map(),bearings=new Map(),heads=new Map();
- if(!s.actions.some(a=>a.directedPerformance))return {bearings,heads};
+ if(!s.actions.some(a=>a.directedPerformance||a.attention?.length))return {bearings,heads};
  for(const a of s.actions){
   const r=p.roles.find(role=>role.id===a.actor);if(!r)continue;
   const src=stageActor(p,s,a,t),plan=motion(src.p,src.shot,src.a);
   const pose=perform(src.a,r,src.shot,src.t,plan),[x,y,z]=pose.pos.position;
   eyes.set(a.actor,[x,y+pose.altitude+r.height*pose.scale*(src.a.action==='坐着'?.79:.86),z]);
-  if(directedHuman(src.a,r))samples.push({src,plan,pose,r});
+  if(directedGaze(src.a,r,src.shot))samples.push({src,plan,pose,r});
  }
  for(const {src,plan,pose,r} of samples){
   const {a,shot,t}=src;
