@@ -1,3 +1,4 @@
+import {handPropWindow,readHandProp} from './hand-prop-frame.js';
 import {airIntent,propSurfaceEvent} from './prop-action.js';
 import {occupiedVenues} from './occupied-venue.js';
 import {actorFrameTask,readActorFrame} from './actor-framing.js';
@@ -68,6 +69,7 @@ export function inspect(p,stage){
    const last=s.frames-1,quarterFrames=new Set([0,.25,.5,.75,1].map(q=>Math.round(q*last))),samples=[];
    const attention=attentionChecks(p,s);
    const frames=new Set(continuityFrames(s,p.fps));
+   const propFrames=new Set(handPropWindow(p,s)||[]);let missedProp=0;
    const screen=s.directorCard?.screen,checkpointFrames=new Set();let checkpointMiss=0;
    const task=!fixture&&!handDetail?actorFrameTask(p,s):null;
    const actorFrames=new Set(task?.times.map(t=>Math.round(t*last))||[]);let actorMiss=0;
@@ -79,8 +81,9 @@ export function inspect(p,stage){
      }
    }
    if(wheel)for(const sec of [.25,.45,.65,.85,1.05,1.25,1.5])frames.add(Math.min(last,Math.round(sec*p.fps)));
-   for(const f of [...new Set([...frames,...checkpointFrames,...actorFrames,...attention.keys()])].sort((a,b)=>a-b)){
+   for(const f of [...new Set([...frames,...checkpointFrames,...actorFrames,...propFrames,...attention.keys()])].sort((a,b)=>a-b)){
      stage.at(p,s,f/Math.max(1,last),false);
+     if(propFrames.has(f)&&!readHandProp(stage).readable)missedProp++;
      if(actorFrames.has(f)&&readActorFrame(stage,task))actorMiss++;
      readAttention(stage,attention.get(f));
      if(f===0)out.push(...cutFaceIssues(p,prev,s,previousFaces,cutFaces(stage,s)));
@@ -105,6 +108,8 @@ export function inspect(p,stage){
    else if(fixtureMiss&&!checkpointFrames.size)add(s,'拍摄对象「'+fixture.name+'」在 '+fixtureMiss+'/'+quarterFrames.size+' 个采样点遇到画框边缘或遮挡。','道具构图');
    if(propHidden>=3)add(s,'道具「'+s.prop.name+'」在 '+propHidden+'/'+quarterFrames.size+' 个采样点被实体遮住。','道具遮挡');
    if(propEdge)add(s,'关键道具在 '+propEdge+'/'+quarterFrames.size+' 个采样点贴近画框边缘。','道具构图');
+   if(missedProp)out.push({id:s.id,code:'hand-prop-window',level:'道具构图',severity:stage.hasWebGL&&missedProp===propFrames.size?'repair':'review',
+    msg:(stage.hasWebGL?'':'几何预审 · ' )+'导演指定看清「'+s.prop.name+'」的时段有 '+missedProp+'/'+propFrames.size+' 个采样帧没有足够可见的道具表面。请核对遮挡、占幅及道具实际位置。'});
    if(actorFrames.size&&actorMiss===actorFrames.size)out.push({id:s.id,code:'actor-window-unreadable',level:'构图',severity:'repair',msg:'导演指定看清「'+screen.subject+'」的时段，'+actorMiss+'/'+actorFrames.size+' 个采样帧主体被挡、出画或在画面中的大小不合适。'});
    if(!(actorMiss&&actorMiss===actorFrames.size)&&!fixture&&occlusion>=3)add(s,'主体头胸在 '+occlusion+'/'+quarterFrames.size+' 个采样点被其他人物或布景同时遮住。','遮挡');
    if(off&&!fixture&&!(s.lens==='细节'&&s.prop&&!isSignalTransfer(p,s)))add(s,'主体上身有 '+off+'/'+quarterFrames.size+' 个采样点出画。','构图');

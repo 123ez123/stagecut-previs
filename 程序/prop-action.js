@@ -46,3 +46,16 @@ export function propSurfaceEvent(s){
   return !motions.some(m=>m.object===e.target&&m.object!==s.prop.name&&m.mode!=='静止'&&m.distanceM>0);
  })||null;
 }
+
+// 同一镜的“取出，再放入”需要两个实体接点。多件东西同时在动时只接受明确绑定到持物的事件。
+export function surfaceTransfer(s){
+ const item=s.prop;
+ if(!item||item.manualPlacement||item.offscreen||item.airMotion||item.restOn||item.fromActor!==item.toActor)return null;
+ const contact=(s.events||[]).filter(e=>['滑动','取物','放下'].includes(e.kind));
+ const [take,place]=contact;
+ if(contact.length!==2||take.kind!=='取物'||place.kind!=='放下'||take.target===place.target||!(take.at<place.at))return null;
+ if(take.forProp&&place.forProp)return {take,place};
+ if(contact.some(e=>e.forProp))return null;
+ const motions=s.directorCard?.previs?.motions||[],moving=motions.filter(m=>m.distanceM>0);
+ return moving.length>0&&moving.every(m=>m.object===item.name)?{take,place}:null;
+}

@@ -97,8 +97,8 @@ function captureCamera(shot){
  const fields=Object.fromEntries(povCameraFields.filter(k=>Object.hasOwn(shot,k)).map(k=>[k,structuredClone(shot[k])]));
  return {fields,cameraWindow:structuredClone(shot.takeWindows?.camera??null)};
 }
-function prepareEyeCamera(shot){
- clearAimRigs(shot);clearCloseupFocus(shot);
+function prepareEyeCamera(shot,project){
+ clearAimRigs(shot);clearCloseupFocus(shot,project);
  for(const k of ['cameraParts','cameraBend','camHoldIn','camHoldOut'])delete shot[k];
  if(shot.takeWindows)delete shot.takeWindows.camera;
  Object.assign(shot,{cameraPath:'直线',move:'跟拍',camEase:'匀速',support:'平稳',directorCamera:true});
@@ -115,7 +115,7 @@ export function applyPOVCamera(stage,project,shot,ownerId){
   if(!pose)throw Error('没有读到角色的眼位，请确认该角色在本镜出场。');
   return {eye:pose.eye.toArray(),aim:pose.aim.toArray(),fov:73};
  });
- prepareEyeCamera(shot);
+ prepareEyeCamera(shot,project);
  shot.cameras=cameras;
  // world 避免渲染器再次累加身高；真正的眼位在 applyTracking 中按当帧的头部坐标补偿。
  shot.viewRig={actor:ownerId,eyes:true,anchor:'world',roll:.43,hideCarrier:!!role.model,
@@ -137,7 +137,7 @@ export function removePOVCamera(stage,project,shot){
   stage.at(project,shot,t,false);
   return {...stage.cameraData(),roll:(stage.currentRoll||0)*180/Math.PI};
  });
- prepareEyeCamera(shot);
+ prepareEyeCamera(shot,project);
  shot.cameras=cameras;
  shot.move=v(cameras[0].eye).distanceToSquared(v(cameras[1].eye))<1e-8?'固定':'横移';
 }
@@ -224,7 +224,7 @@ export function applyCameraKit(stage,p,s,name,selected){
   end.add(v(follow.points[1]).sub(v(follow.points[0])));
   end.y=start.y+to.y-from.y;
  }
- clearAimRigs(s);clearCloseupFocus(s);
+ clearAimRigs(s);clearCloseupFocus(s,p);
  s.cameraLook=watch;
  const follows=name==='ground'||name==='follow';
  if(follows)s.cameraFollow=follow;

@@ -1,6 +1,6 @@
 import {visualTimeline} from './export-shot.js';
 import {samplePropAir} from './prop-air.js';
-import {propSurfaceEvent} from './prop-action.js';
+import {propSurfaceEvent,surfaceTransfer} from './prop-action.js';
 import {eyeOpenAt} from './dialogue-reaction.js';
 import {applyContactLimbs} from './contact-limbs.js';
 import {ballAmount} from './ball-form.js';
@@ -221,14 +221,16 @@ function architecture(set,route){
     const bodyY=h-headH/2,r=Math.min(wide?headW*.20:headW*.35,wide?headH*.36:headH*.18);
     if(h>headH)box(solid,'#455159',0,(h-headH)/2,0,headW*.16,h-headH,d*.39);
     box(solid,'#24323b',0,bodyY,0,headW,headH,d*.62);
-    const lamps=base.userData.lamps={};
-    for(const [state,color,sign] of [['red','#ff302d',1],['green','#14ff72',-1]]){
+    const lamps=base.userData.lamps={};base.userData.warmLight=!!item.warmLight;
+    const colors=[['red','#ff302d',1],['green','#14ff72',-1]];
+    if(item.warmLight)colors.push(['amber','#ffcc60',0]);
+    for(const [state,color,sign] of colors){
      const x=wide?-sign*headW*.24:0,y=wide?bodyY:bodyY+sign*headH*.235;
      const lit=lamps[state]=group(solid);
      const key='signal-'+state;
      if(!materialCache.has(key))materialCache.set(key,new T.MeshBasicMaterial({color,toneMapped:false}));
      for(const face of [-1,1]){
-      ball(solid,'#364047',x,y,face*d*.31,r,r,d*.13);
+      if(state!=='amber')ball(solid,'#364047',x,y,face*d*.31,r,r,d*.13);
       const lamp=ball(lit,color,x,y,face*d*.36,r*.93,r*.93,d*.12);
       lamp.material=materialCache.get(key);
       // 细侧灯给侧拍与过肩机位同样的红绿提示。
@@ -492,7 +494,9 @@ export class Stage{
       fixture.position.copy(fixture.userData.origin);fixture.rotation.set(0,fixture.userData.yaw,0);fixture.userData.animated=false;
     }
     if(fixture.userData.lamps){
-     const color=signalState(p,shot,fixture.userData.label,t);
+     const color=signalState(p,shot,fixture.userData.label,t,fixture.userData.warmLight?'off':'red');
+     fixture.userData.heldWarmLight=false;
+     if(fixture.userData.lamps.amber)fixture.userData.lamps.amber.visible=color==='amber';
      fixture.userData.lamps.red.visible=color==='red';fixture.userData.lamps.green.visible=color==='green';
     }
     const damaged=eventState(p,shot,fixture.userData.label,t,'损坏');parts.solid.visible=!damaged;parts.broken.visible=damaged;
@@ -522,7 +526,7 @@ export class Stage{
    n.body.scale.set(wide,tall,wide);n.p.rotation.y=rad(yaw);n.p.position.set(x,air+pose.altitude,z);
    if(n.signal){
     const color=signalState(p,shot,role.name,t,'off');
-    n.signal.visible=color!=='off';n.signal.material.color.set(color==='green'?'#77ffb1':'#ff6048');
+    n.signal.visible=color!=='off';n.signal.material.color.set(color==='green'?'#77ffb1':color==='amber'?'#ffcc60':'#ff6048');
    }
    const angle=(field)=>{const [first,last]=poseKeys(a,field);return mix(first,last,smooth);};
    // 只做一次起势和收势。沿身体前方的加速位移可以产生小幅倾斜，停住时完全静止。
@@ -738,7 +742,20 @@ export class Stage{
     };
     this.prop.position.lerpVectors(from,to,blendAt(from,to,'交接',prop.at));
     const ev=propSurfaceEvent(shot);
-    if(ev){const f=p.sets.find(v=>v.id===shot.scene).blocks?.find(b=>b.name===ev.target);
+    const route=surfaceTransfer(shot),blocks=p.sets.find(v=>v.id===shot.scene)?.blocks||[];
+    const origin=route&&blocks.find(f=>f.name===route.take.target),end=route&&blocks.find(f=>f.name===route.place.target);
+    if(origin&&end){
+     const point=f=>fixturePoint(f,from,f.y+f.h*f.scale+.018,.36,.32,[0,0],fixtureNode(f));
+     const first=point(origin),last=point(end),distance=first.distanceTo(last);
+     const minimum=propTransfer(distance,'交接',prop),seconds=Math.max(minimum,(route.place.at-route.take.at)*shotSeconds);
+     const u=clamp((t-route.take.at)*shotSeconds/Math.max(seconds,.0001),0,1);
+     const travel=u*u*(3-2*u);
+     this.prop.position.lerpVectors(first,last,travel);
+     // 镜尾仍在路上就保留实测距离和时间，审片页可以据此改站位或延长镜头。
+     const available=(1-route.take.at)*shotSeconds;
+     if(t>=1-1e-7&&minimum>available+1/48)this.prop.userData.unfinishedTransfer={meters:distance,neededSeconds:minimum,availableSeconds:available};
+     surfacePhase=(t >= route.take.at && u < 1) ? .5 : 0;
+    }else if(ev){const f=blocks.find(b=>b.name===ev.target);
       if(f){const holder=this.cast[(ev.kind==='取物'?prop.toActor:prop.fromActor)]?.contact;
         if(holder){const hand=holder.getWorldPosition(V()),target=V(f.x,f.y+(f.kind==='浴缸'?.42:1)*f.h*f.scale+(f.kind==='浴缸'?0:.018),f.z);
           if(ev.kind==='滑动'){
@@ -775,6 +792,19 @@ export class Stage{
         if(reaching){const pt=this.prop.position.clone();pt.x+=ev.kind==='滑动'?.08:.038;pt.y+=.015;
           node.contact.position.copy(node.body.worldToLocal(pt));node.contact.updateMatrixWorld(true);}
       }
+    }
+   }
+  }
+  // 灯从台面换到手上时，发光面跟随实际持物；同名布景不留一个重复亮点。
+  if(this.handLamp)this.handLamp.visible=false;
+  if(this.prop.visible&&prop){
+   const lamp=this.set.children.find(n=>n.userData.warmLight&&n.userData.label===prop.name);
+   if(lamp){
+    lamp.userData.heldWarmLight=true;lamp.visible=false;
+    const color=signalState(p,shot,prop.name,t,'off');
+    if(color!=='off'){
+     if(!this.handLamp){this.handLamp=ball(this.prop,'#ffcc60',0,.035,.058,.055);this.handLamp.material=new T.MeshBasicMaterial({toneMapped:false});}
+     this.handLamp.material.color.set(color==='amber'?'#ffcc60':color==='red'?'#ff6048':'#77ffb1');this.handLamp.visible=true;
     }
    }
   }
@@ -940,5 +970,5 @@ export class Stage{
   }
   return new Promise((ok,fail)=>surface.toBlob(b=>b?ok(b):fail(Error('画面读取失败')),'image/jpeg',.91));
  }
- dispose(){this.suspendPreview();disposeRaceCourse(this.set);this.crowd?.mesh.dispose();this.orbit?.dispose();this.r.dispose();this.r.forceContextLoss();this.r.domElement.remove();}
+ dispose(){this.suspendPreview();this.handPropProbe?.target.dispose();disposeRaceCourse(this.set);this.crowd?.mesh.dispose();this.orbit?.dispose();this.r.dispose();this.r.forceContextLoss();this.r.domElement.remove();}
 }

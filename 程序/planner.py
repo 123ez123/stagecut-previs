@@ -4,6 +4,7 @@ from script_structure import director_structure_prompt,scene_headers,footage_tex
 from shot_contract import authored_lines,card_speech,check_screen_scene,missing_spoken_lines,speech_units
 import episode_direction
 from support_layout import platform_brief
+from portable_support import bind_portable_supports
 from directing import CAT as LAYOUT_CATALOG
 from directing import frame_open_window
 """剧本拆解与镜头表编译。几何单位为米，时间统一为 24 fps 的整数帧。"""
@@ -438,6 +439,7 @@ def compile_rehearsal(raw,outline,script,settings,*,partial=False):
     separate_parallel_lanes(project)
     enable_directed_performance(project['shots'],project['roles'])
     bind_support_contacts(project,raw['shots'])
+    bind_portable_supports(project)
     return normalize_project_attention(project)
 
 
@@ -696,7 +698,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         prompt_context=locked+json.dumps(shot_context,ensure_ascii=False)
         legacy_context=locked+json.dumps({k:v for k,v in shot_context.items() if k!='beatSources'},ensure_ascii=False)
         prompt+=prompt_context
-        prompt+='\nbeat 是节拍序号（1起），单镜能承接多个节拍，alsoCovers 列出覆盖的其余节拍。为每镜决定独立的 scale 景别、angle 高度、cut 为什么此刻切、performance 留给成片演员的表演（写动作意图与先后；绝对坐标、精确秒数和机位参数由排演器实算）。entry 与 exit 用简短的叙事状态，避免复述摄影数值、support 稳定度。舒缓对白允许一镜内留白，不在每句台词后机械切镜；追赶需要建立方向和变化，短插镜、反应或手持必须有动机。dialogue 仅填本镜实际说出的原文（speaker,text,pause台词前停顿秒数），全片按原序覆盖所有对白，不能改写或重复。信号灯变色须写亮红灯或亮绿灯事件，target 填信号灯的实际布景名，at 是本镜变色瞬间，亮起后状态跨镜保持。event 只写该镜内实际发生的互动，target 与必要布景同名，at 是0~1进度。放下、取物、滑动时 event.target 填桌子或浴缸等支撑物，不能等于手持物名称。取物时 prop 填真正的手持物，持有人来到取物点伸手可及处，取物后保留物品归属。反应开始的延迟 reactionDelay 用秒。settleSeconds 是镜尾摄影机停止的秒数，结尾需有落幅，动作进行中切出填0。普通转身通常0.5~1秒，其余时间可留给反应或静止。避免用同一种景别解决所有动作，避免任意跨轴。重要道具特写可以调整机位。镜头中的人物不要站到实心道具里。同场先编排一条贯穿全场的动作，再决定在哪个动作中途切。下一镜回应上一镜已出现的信号、视线或变化。追逐要令观众看得清由谁追谁、距离如何缩短，以及地标何时被越过。同向追拍中保留沿途可重复辨认的地标；不要让人物每逢切镜就停下重演。'
+        prompt+='\nbeat 是节拍序号（1起），单镜能承接多个节拍，alsoCovers 列出覆盖的其余节拍。为每镜决定独立的 scale 景别、angle 高度、cut 为什么此刻切、performance 留给成片演员的表演（写动作意图与先后；绝对坐标、精确秒数和机位参数由排演器实算）。entry 与 exit 用简短的叙事状态，避免复述摄影数值、support 稳定度。舒缓对白允许一镜内留白，不在每句台词后机械切镜；追赶需要建立方向和变化，短插镜、反应或手持必须有动机。dialogue 仅填本镜实际说出的原文（speaker,text,pause台词前停顿秒数），全片按原序覆盖所有对白，不能改写或重复。按剧本颜色写亮红灯、亮绿灯或亮黄灯事件，暖色手灯可用亮黄灯，target 填信号灯的实际布景名，at 是本镜变色瞬间，亮起后状态跨镜保持。event 只写该镜内实际发生的互动，target 与必要布景同名，at 是0~1进度。放下、取物、滑动时 event.target 填桌子或浴缸等支撑物，不能等于手持物名称。取物时 prop 填真正的手持物，持有人来到取物点伸手可及处，取物后保留物品归属。反应开始的延迟 reactionDelay 用秒。settleSeconds 是镜尾摄影机停止的秒数，结尾需有落幅，动作进行中切出填0。普通转身通常0.5~1秒，其余时间可留给反应或静止。避免用同一种景别解决所有动作，避免任意跨轴。重要道具特写可以调整机位。镜头中的人物不要站到实心道具里。同场先编排一条贯穿全场的动作，再决定在哪个动作中途切。下一镜回应上一镜已出现的信号、视线或变化。追逐要令观众看得清由谁追谁、距离如何缩短，以及地标何时被越过。同向追拍中保留沿途可重复辨认的地标；不要让人物每逢切镜就停下重演。'
         prompt+=' 每镜单独填 perspective；同一节拍的前后镜分别写下这一瞬才发生的变化。rhythm.phase 是观看节奏，signal 是帧中可以指出的剪点信号，carry 是下一镜开头仍能认出的事物或声音。重要台词可以先看听者再揭示证据。时长按所说的字数、动作路程和需要辨认的画面决定。'
         cards=outline['cards']
         cast_names=[role['name'] for role in outline['cast']]
@@ -706,6 +708,7 @@ def split_ai(script,settings='',library=None,progress=None,checkpoint=None,outli
         prompt+=' targetActor 是在场注视对象的精确角色姓名；注视道路、道具或空处填空字符串，viewSubject 可以写描述。不得用视点主体代替被看的人。每条 directorId 逐字抄对应导演卡 id，演员的米制站位、真实路程、身体和头部朝向、动作起止、机位视线均须落实 blocking；沿用给定观察者和接点。'
         if any('screen' in c for c in cards):
             prompt+=' screen 是本镜看点和对白排程。对准 subject，让 change 在 revealAt 前后开始可读并保留 readFor 秒；不为填满镜长匀速拖慢动作。dialogue 的 speaker 和 text 逐字使用 screen.lines，画外也填原说话者。pause 只给台词和表演需要的真正停顿。阻挡物与被揭露主体用目录里的实体搭出。拍到现有角色的局部时，明确局部属于谁、与哪个表面接触，供工作台在本镜派生局部白模和关键帧；不要新增一个扮演脚爪或壳片的独立演员。'
+        prompt+=' 同一镜先放下上一件再拿另一件，各写清物名、支承物和接触时刻。后镜从容器取物，沿用它实际放下的位置；排演的取物距离须与导演运动表相符。'
         prompt+=' 机位必须使用本场布景和角色的同一套米制坐标。先检查摄影机到目标的视线是否穿过实体（亭壁、墙、台面等）；全景中保留能读懂动作的前景地标，不要为了纳入整条路线不断后退。每个局部特写在 screen.readFor 时段都要有实际可见的接触点或简模。若动作依赖变形或部件，明确用本工具能显示的缩放、姿态、独立道具或布景表现前后差异，机位对准它；不能只在镜头标题里写动作。'
         if any(c.get('cameraIntent') for c in cards):
             prompt+=' 有 cameraIntent 时，必须拍清 target，不用同框交代替代。反应特写的 focus 用 owner，机位瞄其面部，构图以头或头肩为主；另一人仍可在画外发声。用固定角度或很小的移动，让脸在反应段持续可读。细节大特写瞄准指定局部。人物眼位拍 target 的真实所见，不从目标反看观察者。'

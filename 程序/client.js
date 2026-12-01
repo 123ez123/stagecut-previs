@@ -941,6 +941,7 @@ function renameFixture(scene,b,name){
  if((scene.blocks||[]).some(v=>v!==b&&v.name===name))throw Error('本场已经有同名道具。');
  for(const sh of p.shots.filter(sh=>sh.scene===scene.id)){
   for(const e of sh.events||[])if(e.target===b.name)e.target=name;
+  if(sh.fixtureFocus===b.id&&sh.viewSubject===b.name)sh.viewSubject=name;
   if(sh.prop?.restOn===b.name)sh.prop.restOn=name;
   if(sh.entryDamage)sh.entryDamage=sh.entryDamage.map(v=>v===b.name?name:v);
   if(sh.entrySignals&&Object.hasOwn(sh.entrySignals,b.name)&&b.name!==name){sh.entrySignals[name]=sh.entrySignals[b.name];delete sh.entrySignals[b.name];}
@@ -1139,13 +1140,13 @@ async function fitPreset(s,lens,move,shoulder=s.shoulderActor){
  const draft={...s,lens,move,scale};
  if(lens==='过肩'&&shoulder&&shoulder!==s.focus&&s.actions.some(a=>a.actor===shoulder))draft.shoulderActor=shoulder;
  else delete draft.shoulderActor;
- clearAimRigs(draft);clearCloseupFocus(draft);draft.cameras=await api('reframe',{shot:draft,roles:p.roles});
+ clearAimRigs(draft);clearCloseupFocus(draft,p);draft.cameras=await api('reframe',{shot:draft,roles:p.roles});
  if(request!==framingRequest||shot()!==s)return;
  const off=new Stage(document.createElement('div'),{offscreen:true});
  try{off.resize(320,180);await coverage({...p,shots:[draft]},off);}
  finally{off.dispose();}
  if(request===framingRequest&&shot()===s)edit(()=>{
-  clearAimRigs(s);clearCloseupFocus(s);delete s.cameraParts;
+  clearAimRigs(s);clearCloseupFocus(s,p);delete s.cameraParts;
   if(draft.shoulderActor)s.shoulderActor=draft.shoulderActor;else delete s.shoulderActor;
   Object.assign(s,{lens,move,scale,cameras:draft.cameras});
  },{retime:false});
@@ -1229,7 +1230,7 @@ function compositionPanel(s,host){
 }
 function interactionPanel(s,host){
  const blocks=set().blocks||[],actors=s.actions.map(a=>p.roles.find(r=>r.id===a.actor)).filter(Boolean);
- const events=s.events||[],lighting=['亮红灯','亮绿灯','熄灯'];
+ const events=s.events||[],lighting=['亮红灯','亮绿灯','亮黄灯','熄灯'];
  const types=blocks.length?['靠近','取物','放下','滑动','损坏',...lighting]:lighting;
  const options=events.map((e,i)=>opt(String(i),e.kind+' · '+e.target,String(0))).join('')+opt('new','＋ 新互动',events.length?'':'new');
  host.insertAdjacentHTML('beforeend','<details><summary>本镜与布景互动</summary>'+select('互动','eventIndex',options)+
@@ -1247,7 +1248,7 @@ function interactionPanel(s,host){
   if(!target)return status('请先选择作用对象。');
   edit(()=>{
    s.events??=[];
-   if(signalEventColor(kind)){const lamp=[...blocks,...actors].find(b=>b.name===target);if(lamp)lamp.signal=true;}
+   if(signalEventColor(kind)){const lamp=[...blocks,...actors].find(b=>b.name===target);if(lamp){lamp.signal=true;if(kind==='亮黄灯')lamp.warmLight=true;}}
    const e={target,kind,at,...(['取物','滑动','放下'].includes(kind)?{forProp:true}:{})};if(e.forProp&&s.prop)delete s.prop.airMotion;if(mode==='new')s.events.push(e);else s.events[Number(mode)]=e;s.events.sort((a,b)=>a.at-b.at);
   });
  };
@@ -1276,7 +1277,7 @@ function pointCamera(s,hit,closer,subjectId=null,partName=null){
  edit(()=>{
   if(other){delete other.aimTrim;s.cameras[opposite]=other;}
   if(partName||s.cameraParts){s.cameraParts??=[null,null];s.cameraParts[key]=partName;}
-  if(subjectId){s.focus=subjectId;who=subjectId;clearCloseupFocus(s);}clearAimRigs(s);s.cameras[key]=cam;setMode('navigate');},{retime:false});
+  if(subjectId){s.focus=subjectId;who=subjectId;clearCloseupFocus(s,p);}clearAimRigs(s);s.cameras[key]=cam;setMode('navigate');},{retime:false});
 }
 function bindShotSubject(s,panel){
  const watching=subjectValue(s.cameraLook)||s.lookLock||'',following=subjectValue(s.cameraFollow)||s.trackingId||'';
@@ -1542,7 +1543,7 @@ function inspector(){
    host.innerHTML='<h3>'+esc(scene.name)+'</h3>'+select('镜头所在场次','changeScene',p.sets.map(v=>opt(v.id,v.name,scene.id)).join(''))+button('newScene','＋ 新场次')+select('本场简模','kind',['gallery','court','empty'].map((v,i)=>opt(v,['拱廊','露台','空场地'][i],scene.kind)).join(''))+scenePropControls()+
     (a?'<details><summary>导入的场景资产</summary>'+select('本场资产','assetChoice',assets.map(v=>opt(v.id,v.name,a.id)).join(''))+position(a,'')+'<div class="duo">'+field('缩放','scale',a.scale,'number','step=".1"')+field('旋转 °','yaw',a.yaw,'number','step=".1"')+'</div>'+button('removeAsset','移除此资产')+'</details>':'');
    host.insertAdjacentHTML('beforeend',block?'<div class="sep"></div><div class="scenePropSelection">'+select('已放置道具','blockChoice',blocks.map(v=>opt(v.id,v.name+(s.closeupProps?.includes(v)?' · 本镜':' · 本场'),block.id)).join(''))+button('locateBlock','定位')+'</div>'+
-    (Object.hasOwn(closeupPresets,block.kind)?button('frameCloseup','拍特写'):'')+(block.whitebox?button('saveWhitebox','保存为项目预设'):'')+position(block,'block-')+field('名称','blockName',block.name,'text','maxlength="60"')+colorField('布景颜色','blockTint','blockHex',block.color||'#98a59d')+
+    button('frameCloseup','拍特写')+(block.whitebox?button('saveWhitebox','保存为项目预设'):'')+position(block,'block-')+field('名称','blockName',block.name,'text','maxlength="60"')+colorField('布景颜色','blockTint','blockHex',block.color||'#98a59d')+
     (local?'':'<details><summary>跨场共用尺寸</summary>'+field('同一物件填写同一名称','sharedSize',block.sharedSize||'')+'</details>')+
     '<div class="trip">'+[['w','宽（米）'],['h','高（米）'],['d','厚（米）'],['yaw','旋转 °'],['scale',local?'本镜倍率':'全场倍率']].map(([k,n])=>field(n,'block-'+k,block[k],'number','step="'+(local?'.01':'.1')+'"')).join('')+'</div>'+button('removeBlock','移除此块'):'');
    wireScenePropCreation(scene,s);
@@ -1569,7 +1570,7 @@ function inspector(){
      };
      }
      if($('frameCloseup'))$('frameCloseup').onclick=()=>edit(()=>{
-      setMap(false);setMode('navigate');stage.at(p,s,key,false);
+      setMap(false);setMode('navigate');stage.at(p,s,frame/Math.max(1,s.frames-1),false);
       const camera=frameCloseup(stage,block);
       clearAimRigs(s);delete s.cameraParts;delete s.cameraBend;delete s.requiredOnScreen;
       if(s.takeWindows)delete s.takeWindows.camera;
@@ -1598,10 +1599,11 @@ function inspector(){
      bind('block-yaw',v=>edit(()=>{block.yaw=Number(v)||0;}));
      $('removeBlock').onclick=()=>edit(()=>{
       if(local){
-       if(s.fixtureFocus===block.id)clearCloseupFocus(s);
+       if(s.fixtureFocus===block.id)clearCloseupFocus(s,p);
        s.closeupProps=s.closeupProps.filter(v=>v!==block);return;
       }
       scene.blocks=scene.blocks.filter(v=>v!==block);for(const sh of p.shots.filter(sh=>sh.scene===scene.id)){
+       if(sh.fixtureFocus===block.id){delete sh.fixtureFocus;if(sh.viewSubject===block.name)delete sh.viewSubject;}
        sh.events=(sh.events||[]).filter(e=>e.target!==block.name);if(sh.prop?.restOn===block.name)sh.prop=null;
      }});
    }
@@ -2081,7 +2083,7 @@ async function reviewOneDraft(i,value,job,source,revision){
   if(patch.eyes){
    applyPOVCamera(thumbStage,test,s,patch.actor);
   }else{
-   clearAimRigs(s);clearCloseupFocus(s);
+   clearAimRigs(s);clearCloseupFocus(s,p);
    for(const k of ['fixtureFocus','cameraBend','cameraParts','camHoldIn','camHoldOut'])delete s[k];
    if(s.takeWindows)delete s.takeWindows.camera;
    Object.assign(s,{cameras:patch.cameras,focus:patch.actor,move:patch.move,cameraPath:'直线',directorCamera:true});

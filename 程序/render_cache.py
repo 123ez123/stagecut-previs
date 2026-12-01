@@ -44,7 +44,7 @@ def render_keys(p):
         for key,poses in (s.get('fixtureKeys') or {}).items():
             if poses and key in s.get('fixtureCarry',[]):inherited[key]=poses[-1][1:]
             elif poses:inherited.pop(key,None)
-        colors={'亮绿灯':'green','亮红灯':'red','熄灯':'off'}
+        colors={'亮绿灯':'green','亮红灯':'red','亮黄灯':'amber','熄灯':'off'}
         for e in sorted((e for e in s.get('events',[]) if e['kind'] in colors),key=lambda e:e.get('at',0)):
             lights[e['target']]=colors[e['kind']]
         pending.update(e['target'] for e in s.get('events',[]) if e['kind']=='损坏')

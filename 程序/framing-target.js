@@ -7,7 +7,7 @@ export function detailFixture(p,shot){
  const blocks=sceneBlocks(p.sets.find(s=>s.id===shot.scene),shot);
  if(shot.fixtureFocus)return blocks.find(b=>b.id===shot.fixtureFocus);
  if(shot.viewRig?.eyes&&!shot.viewRig.gazeActor&&shot.viewSubject){
-  const targets=new Set((shot.events||[]).filter(e=>['亮绿灯','亮红灯','熄灯'].includes(e.kind)&&shot.viewSubject.includes(e.target)).map(e=>e.target));
+  const targets=new Set((shot.events||[]).filter(e=>['亮绿灯','亮红灯','亮黄灯','熄灯'].includes(e.kind)&&shot.viewSubject.includes(e.target)).map(e=>e.target));
   const lights=blocks.filter(b=>targets.has(b.name));if(lights.length===1)return lights[0];
  }
  if((shot.prop&&!isSignalTransfer(p,shot)) || !['近景','特写'].includes(shot.scale)||!shot.viewSubject)return null;

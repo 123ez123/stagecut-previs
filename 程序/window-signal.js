@@ -1,7 +1,7 @@
 // 新排演专用。摄影机、人物、车道和窗框由导演决定；只在实物无净空或灯态读不到时试摆独立信标。
 import {Raycaster,Vector3} from 'three';
+import {litSignal,signalEventColor} from './signal-state.js';
 const V=()=>new Vector3();
-const events={亮红灯:'red',亮绿灯:'green',熄灯:'off'};
 const uvSamples=[[0,0],[-.54,0],[.54,0],[0,-.54],[0,.54],[-.38,.38],[.38,.38]];
 
 export function windowSignalSubject(project,shot){
@@ -9,7 +9,7 @@ export function windowSignalSubject(project,shot){
  const scene=project.sets.find(row=>row.id===shot.scene);
  if(!scene||scene.assets?.length||scene.coast||scene.crowds?.length)return null;
  const windows=scene.blocks.filter(b=>b.kind==='窗框');
- const named=(shot.events||[]).filter(e=>e.kind in events&&shot.viewSubject.includes(e.target));
+ const named=(shot.events||[]).filter(e=>signalEventColor(e.kind)&&shot.viewSubject.includes(e.target));
  if(windows.length!==1||named.length!==1)return null;
  const signal=scene.blocks.find(b=>b.name===named[0].target&&b.signal&&b.kind==='其他'&&b.y===0&&b.source);
  if(!signal||signal.supportId||signal.motionActor||signal.whitebox||signal.frontImage||signal.backImage)return null;
@@ -41,7 +41,7 @@ function reading(stage,p,s,subject,frame,pt,side){
  const initial=lamp.position.clone();
  try{
   lamp.position.x=pt.x;lamp.position.z=pt.z;lamp.updateMatrixWorld(true);
-  const lit=lamp.userData.lamps,active=lit.red.visible?lit.red:lit.green.visible?lit.green:null;
+  const lit=lamp.userData.lamps,active=lit[litSignal(lit)];
   // 熄灯后看的是原来发亮处的深色灯面。即使已暗，这个位置也必须仍在窗内、可见。
   const faceGroup=active||lit[subject.lastColor]||lit.red;
   const faces=faceGroup.children.filter(n=>n.geometry.type==='SphereGeometry');
@@ -112,15 +112,15 @@ export async function fitWindowSignal(p,s,stage){
  stage.at(p,s,first/(s.frames-1),false);
  const lamp=stage.set.children.find(n=>n.userData.fixture===signal.id),win=stage.set.children.find(n=>n.userData.fixture===window.id);
  if(!lamp?.userData.lamps||!win)return false;
- sub.lastColor=lamp.userData.lamps.green.visible?'green':'red';
+ sub.lastColor=litSignal(lamp.userData.lamps);
  const side=aperture(stage,win,window,lamp.localToWorld(new Vector3(0,signal.h*.7,0)));
  if(!side)return false;
  if(first===off)return false;
  // 开关状态也要真实改变。镜中本来就熄着的灯不能仅凭看清灯壳算完成熄灯表演。
- const before=lamp.userData.lamps.red.visible?'red':lamp.userData.lamps.green.visible?'green':'off';
+ const before=litSignal(lamp.userData.lamps);
  stage.at(p,s,off/(s.frames-1),false);
- const after=lamp.userData.lamps.red.visible?'red':lamp.userData.lamps.green.visible?'green':'off';
- if(after!==events[event.kind]||before===after)return false;
+ const after=litSignal(lamp.userData.lamps);
+ if(after!==signalEventColor(event.kind)||before===after)return false;
  const corridors=bodyCorridors(p,sub.same);if(!corridors)return false;
  for(const block of scene.blocks.filter(b=>b!==signal&&b.kind!=='标线')){
   const yaw=block.yaw*Math.PI/180,hw=block.w*block.scale/2,hd=block.d*block.scale/2;

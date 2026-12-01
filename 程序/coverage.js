@@ -1,3 +1,4 @@
+import {handPropWindow,fitFreshHandProp} from './hand-prop-frame.js';
 import {stagePropAir} from './prop-air.js';
 import {propSurfaceEvent} from './prop-action.js';
 import {conformSpokenReactions} from './dialogue-reaction.js';
@@ -44,6 +45,9 @@ export async function coverage(p,stage,{firstRehearsal=false,onProgress}={}){
   if(s.repairLocks?.camera){report.push({id:s.id,cameraLocked:true});continue;}
   const insert=firstRehearsal?await applyFreshInsert(p,s,stage):null;
   if(insert){report.push({id:s.id,detailInsert:insert.kind,keyFrames:insert.keyFrames});continue;}
+  if(firstRehearsal&&fitFreshHandProp(p,s,stage,handPropWindow(p,s))){
+   report.push({id:s.id,framedHandProp:s.prop.name});continue;
+  }
   if(firstRehearsal&&fitMovingCover(p,s,stage)){report.push({id:s.id,movingCover:true});continue;}
   if(firstRehearsal&&fitContactReveal(p,s,stage)){report.push({id:s.id,framedSupportContact:true});continue;}
   const signal=firstRehearsal?await fitWindowSignal(p,s,stage):false;

@@ -23,7 +23,7 @@ def schemas(obj,seq,enum,S,N):
     fixture=obj(dict(scene=S,name=S,kind=enum(list(CAT['fixtures'])),source=S,x=N,z=N,yaw=N,sizeMeters=seq(N)))
     cast=obj(dict(name=S,profile=enum(list(CAT['profiles'])),colorName=enum(list(CAT['colors']))))
     plan=obj(dict(beats=seq(beat),fixtures=seq(fixture),cast=seq(cast)))
-    event=obj(dict(target=S,kind=enum(['取物','放下','滑动','损坏','靠近','亮红灯','亮绿灯']),at=N))
+    event=obj(dict(target=S,kind=enum(['取物','放下','滑动','损坏','靠近','亮红灯','亮绿灯','亮黄灯']),at=N))
     line=obj(dict(speaker=S,text=S,pause=N))
     shot=dict(perspective=emotion, rhythm=obj(dict(phase=enum(['建立','等待','抢拍','揭示','余韵']),signal=S,carry=S)),beat=N,alsoCovers=seq(N),viewChoice=enum(['眼睛所见','依附人物','客观交代']),viewSubject=S,scale=enum(['远景','全景','中景','近景','特写']),angle=enum(['平视','俯视','低机位']),cut=S,performance=S,
               support=enum(['平稳','轻手持','追拍手持']),settleSeconds=N,event=seq(event),dialogue=seq(line),reactionDelay=N)
@@ -93,7 +93,7 @@ def match_fixture(text,fixtures):
     if len(matches)==1:return matches[0]
     return None
 
-LIGHT_EVENTS={'亮红灯','亮绿灯','熄灯'}
+LIGHT_EVENTS={'亮红灯','亮绿灯','亮黄灯','熄灯'}
 
 
 def resolve_events(raw,fixtures):
@@ -184,7 +184,9 @@ def apply_outline(project,plan,raw,script,*,partial=False):
         for event in s['events']:
             if event['kind'] in LIGHT_EVENTS:
                 for block in fixtures:
-                    if block['name']==event['target']:block['signal']=True
+                    if block['name']==event['target']:
+                        block['signal']=True
+                        if event['kind']=='亮黄灯':block['warmLight']=True
                 if event['target'] not in known:
                     emitter=next((r for r in project['roles'] if r['name']==event['target'] and
                                   any(a['actor']==r['id'] for a in s['actions'])),None)

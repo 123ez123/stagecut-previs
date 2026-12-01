@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+const root=new URL('../程序/',import.meta.url),require=createRequire(new URL('package.json',root));
+const {outputFiles}=await require('esbuild').build({stdin:{resolveDir:fileURLToPath(root),contents:"export {surfaceTransfer} from './prop-action.js';export {signalEventColor,signalState,litSignal} from './performance.js';"},bundle:true,format:'esm',write:false});
+const {surfaceTransfer,signalEventColor,signalState,litSignal}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+const s={scene:'a',prop:{name:'铜片',fromActor:'a',toActor:'a'},events:[{kind:'取物',at:.2,target:'箱'},{kind:'放下',at:.6,target:'托盘'}],directorCard:{previs:{motions:[{object:'铜片',distanceM:.6}]}}};
+assert.equal(surfaceTransfer(s).place.target,'托盘');
+s.directorCard.previs.motions.push({object:'另一件',distanceM:1});assert.equal(surfaceTransfer(s),null);
+s.events.forEach(e=>e.forProp=true);assert.ok(surfaceTransfer(s));
+s.prop.manualPlacement=true;assert.equal(surfaceTransfer(s),null);
+const lamp={scene:'a',events:[{kind:'亮黄灯',target:'灯',at:.6}]},second={scene:'a',events:[]},p={shots:[lamp,second]};
+assert.equal(signalEventColor('亮黄灯'),'amber');assert.equal(signalState(p,lamp,'灯',.599,'off'),'off');
+assert.equal(signalState(p,lamp,'灯',.6,'off'),'amber');assert.equal(signalState(p,second,'灯',0,'off'),'amber');
+assert.equal(litSignal({amber:{visible:true}}),'amber');
+console.log('具名道具取放、歧义保护、暖灯启亮帧与继承通过。');

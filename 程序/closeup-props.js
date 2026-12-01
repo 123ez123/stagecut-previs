@@ -12,8 +12,10 @@ export function sceneBlocks(scene,shot){
  return local?.length?[...shared,...local]:shared;
 }
 
-export function clearCloseupFocus(shot){
- const part=shot.closeupProps?.find(b=>b.id===shot.fixtureFocus);
+export function clearCloseupFocus(shot,project){
+ if(!shot.fixtureFocus)return;
+ const blocks=sceneBlocks(project?.sets?.find(v=>v.id===shot.scene),shot);
+ const part=blocks.find(b=>b.id===shot.fixtureFocus);
  if(!part)return;
  delete shot.fixtureFocus;
  if(shot.viewSubject===part.name)delete shot.viewSubject;
@@ -71,11 +73,14 @@ export function placeSceneProp(scene,shot,kind,size,camera,{name=kind,whitebox,a
 
 export function frameCloseup(stage,block){
  const node=stage.set.children.find(n=>n.userData.fixture===block.id);
- const model=node?.userData.parts?.solid;
- if(!model)throw Error('本镜尚未显示这个道具。');
+ const parts=node?.userData.parts;
+ const model=parts?.solid?.visible?parts.solid:parts?.broken;
+ if(!node?.visible||!model?.visible)throw Error('这个道具在当前帧不可见。请先移到它出现的帧。');
  model.updateWorldMatrix(true,true);
- const {center,radius}=new Box3().setFromObject(model,true).getBoundingSphere(new Sphere());
- const angle=block.yaw*Math.PI/180,side=new Vector3(Math.cos(angle),0,-Math.sin(angle));
+ const bounds=new Box3().setFromObject(model,true);
+ if(bounds.isEmpty())throw Error('当前道具没有可用于取景的形体。');
+ const {center,radius}=bounds.getBoundingSphere(new Sphere());
+ const angle=(block.yaw||0)*Math.PI/180,side=new Vector3(Math.cos(angle),0,-Math.sin(angle));
  if(side.dot(stage.cam.position.clone().sub(center))<0)side.negate();
  // 从斜上方看，手掌和前臂的轮廓能同时留在画面里。
  side.y=.64;side.normalize();

@@ -592,6 +592,12 @@ async function run(){
   for(let i=0;i<4;i++)await click('#undo');
   console.log('通过：倾斜滑条只修改选中的关键帧，布景预设、滑条、数字输入、俯视选中和撤销均可用。');
 
+  const pickedBlock=await evaluate("document.querySelector('#blockChoice').value");
+  const neighborCameras=await evaluate('stagecut.project.shots[1].cameras');
+  await click('#frameCloseup');
+  assert.equal(await evaluate('stagecut.project.shots[0].fixtureFocus'),pickedBlock);
+  assert.deepEqual(await evaluate('stagecut.project.shots[1].cameras'),neighborCameras);
+  await click('#undo');
   const sceneBlocksBefore=await evaluate('stagecut.project.sets[0].blocks');
   await evaluate("(()=>{const type=document.querySelector('#blockType');type.value='手和前臂';type.dispatchEvent(new Event('change'));})()");
   assert.equal(await evaluate("document.querySelector('#placeBlock').textContent"),'确定添加');

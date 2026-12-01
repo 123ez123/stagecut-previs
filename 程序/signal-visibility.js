@@ -1,5 +1,5 @@
 import {Raycaster,Vector3} from 'three';
-import {signalEventColor,signalState} from './performance.js';
+import {signalEventColor,signalState} from './signal-state.js';
 
 function visible(node){
  for(let n=node;n;n=n.parent)if(!n.visible)return false;
@@ -16,6 +16,7 @@ function viewRequires(shot,name,spec){
 }
 function lampParts(stage,p,shot,name,color){
  const fixture=stage.set?.children.find(n=>n.userData.label===name&&n.userData.lamps);
+ if(fixture?.userData.heldWarmLight&&stage.prop.visible)return stage.handLamp?.visible?[stage.handLamp]:[];
  if(fixture)return fixture.userData.lamps[color]?.children||[];
  const r=p.roles.find(r=>r.name===name&&r.signal);
  const lamp=r&&stage.cast?.[r.id]?.signal;
@@ -48,7 +49,7 @@ export function signalVisibilityIssues(p,shot,stage){
  for(const {e,color,frame} of [...events.values()].sort((a,b)=>a.frame-b.frame)){
   const name=e.target,spec=sets.find(b=>b.name===name),role=p.roles?.find(r=>r.name===name&&r.signal);
   if((!spec&&!role)||!viewRequires(shot,name,spec))continue;
-  const initial=spec?'red':'off',before=signalState(p,shot,name,(frame-1)/last,initial);
+  const initial=spec&&!spec.warmLight?'red':'off',before=signalState(p,shot,name,(frame-1)/last,initial);
   const after=signalState(p,shot,name,frame/last,initial);
   if(after!==color)continue;
   if(before===after){
